@@ -6,8 +6,10 @@ import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.GradientPaint;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.Shape;
 import java.awt.TexturePaint;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
@@ -41,7 +43,6 @@ final class TerrainPainter {
     private static final Color FROST = new Color(0xb4c2d8);
     private static final Color POLE = new Color(0x3a2a1c);
 
-    private static TexturePaint rock;
     private static MapData edgeCacheMap;
     private static Path2D edgeCache;
 
@@ -55,10 +56,7 @@ final class TerrainPainter {
     static void paintBackground(Graphics2D g, int w, int h, CameraView cam, MapData map, long now) {
         double frac = 0;
         if (cam != null && map != null && map.height() > 0) frac = Math.max(0, Math.min(1, cam.centerY() / map.height()));
-        Color top = UiStyle.mix(new Color(0x0a0910), new Color(0x1a1d38), frac);
-        Color bottom = UiStyle.mix(new Color(0x050407), new Color(0x0e0f1e), frac);
-        g.setPaint(new GradientPaint(0, 0, top, 0, h, bottom));
-        g.fillRect(0, 0, w, h);
+        g.drawImage(skyImage(w, h, frac), 0, 0, null);
         // 천천히 떠다니는 먼지 (카메라보다 느리게 움직여 깊이감)
         Random rnd = new Random(42);
         double camX = cam != null ? cam.centerX() * cam.pixelsPerMeter() * 0.3 : 0;
@@ -75,6 +73,30 @@ final class TerrainPainter {
         }
     }
 
+    private static BufferedImage sky;
+    private static int skyStep = -1;
+
+    /**
+     * 배경 그라데이션 그림. 매 프레임 새로 칠하면 느려서, 높이를 32단계로 나눠
+     * 단계가 바뀔 때만 다시 만든다 (EDT 에서만 부름).
+     */
+    private static BufferedImage skyImage(int w, int h, double frac) {
+        int step = (int) Math.round(frac * 32);
+        if (sky == null || sky.getWidth() != w || sky.getHeight() != h || step != skyStep) {
+            double f = step / 32.0;
+            Color top = UiStyle.mix(new Color(0x0a0910), new Color(0x1a1d38), f);
+            Color bottom = UiStyle.mix(new Color(0x050407), new Color(0x0e0f1e), f);
+            BufferedImage img = new BufferedImage(Math.max(1, w), Math.max(1, h), BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            g.setPaint(new GradientPaint(0, 0, top, 0, h, bottom));
+            g.fillRect(0, 0, w, h);
+            g.dispose();
+            sky = img;
+            skyStep = step;
+        }
+        return sky;
+    }
+
     private static double mod(double a, double m) {
         double r = a % m;
         return r < 0 ? r + m : r;
@@ -84,69 +106,96 @@ final class TerrainPainter {
     // 지형 (월드 좌표)
     // ------------------------------------------------------------------
 
-    static void paintTerrain(Graphics2D g, MapData map) {
-        if (map == null) return;
-        Graphics2D g2 = (Graphics2D) g.create();
-        g2.setPaint(rockPaint());
-        for (Shape s : map.terrain()) g2.fill(s);
-        // 가장자리 안쪽 그림자: 모양 안쪽으로만 굵은 반투명 선 (입체감)
+    /**
+     * 지형 그리기 (화면 좌표의 Graphics2D 에).
+     * 바위 모양은 월드 좌표라서 카메라 변환으로 화면 좌표 모양으로 바꾼 뒤 칠한다.
+     * 질감(TexturePaint)을 변환 없이 1:1 픽셀로 칠해야 Java2D 가 빠른 길로 그려서
+     * (월드 변환을 건 채로 질감을 칠하면 프레임마다 5ms 넘게 걸렸다) 이렇게 했다.
+     */
+    static void paintTerrain(Graphics2D g, MapData map, CameraView cam, int w, int h) {
+        if (map == null || cam == null) return;
+        double ppm = cam.pixelsPerMeter();
+        AffineTransform wt = cam.worldToScreen(w, h);
+        Rectangle2D screen = new Rectangle2D.Double(-40, -40, w + 80, h + 80);
+        List<Shape> shown = new ArrayList<>();
         for (Shape s : map.terrain()) {
-            Graphics2D gc = (Graphics2D) g2.create();
-            gc.clip(s);
-            gc.setStroke(new BasicStroke(0.45f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            gc.setColor(new Color(0, 0, 0, 110));
-            gc.draw(s);
-            gc.dispose();
+            Shape ss = wt.createTransformedShape(s);
+            if (ss.getBounds2D().intersects(screen)) shown.add(ss); // 화면 밖 바위는 건너뜀
         }
+        Graphics2D g2 = (Graphics2D) g.create();
+        // 질감: 2.5m 크기 타일. 월드 원점이 화면에서 있는 곳에 맞춰 놓아서 지형과 함께 움직인다
+        int tile = Math.max(16, (int) Math.round(2.5 * ppm));
+        Point2D.Double origin = cam.toScreen(0, 0, w, h);
+        g2.setPaint(new TexturePaint(rockTile(tile),
+                new Rectangle2D.Double(Math.floor(origin.x), Math.floor(origin.y), tile, tile)));
+        for (Shape s : shown) g2.fill(s);
+        // 가장자리 그림자: 굵은 반투명 선으로 입체감 (바깥쪽으로 번진 부분은 어두운 배경에 묻힌다)
+        g2.setStroke(new BasicStroke((float) Math.max(2, 0.45 * ppm), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.setColor(new Color(0, 0, 0, 110));
+        for (Shape s : shown) g2.draw(s);
         // 윤곽선
-        g2.setStroke(new BasicStroke(0.07f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.setStroke(new BasicStroke((float) Math.max(1, 0.07 * ppm), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g2.setColor(ROCK_EDGE);
-        for (Shape s : map.terrain()) g2.draw(s);
+        for (Shape s : shown) g2.draw(s);
         // 윗면 서리 (밟을 수 있는 면이 잘 보이게)
-        g2.setStroke(new BasicStroke(0.09f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g2.setStroke(new BasicStroke((float) Math.max(1.5, 0.09 * ppm), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g2.setColor(UiStyle.alpha(FROST, 0.75));
-        g2.draw(topEdges(map));
+        g2.draw(wt.createTransformedShape(topEdges(map)));
         g2.dispose();
     }
 
-    /** 바위 질감 그림 (160×160 px 을 2.5m×2.5m 크기로 반복) */
-    private static synchronized TexturePaint rockPaint() {
-        if (rock == null) {
-            int n = 160;
-            BufferedImage img = new BufferedImage(n, n, BufferedImage.TYPE_INT_RGB);
+    private static BufferedImage rockBase;
+    private static BufferedImage rockScaled;
+
+    /** 바위 질감 타일을 size×size 픽셀로 (크기가 바뀔 때만 다시 만든다) */
+    private static synchronized BufferedImage rockTile(int size) {
+        if (rockBase == null) rockBase = makeRockTexture();
+        if (rockScaled == null || rockScaled.getWidth() != size) {
+            BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB);
             Graphics2D g = img.createGraphics();
-            UiStyle.smooth(g);
-            g.setColor(new Color(0x3a332e));
-            g.fillRect(0, 0, n, n);
-            Random rnd = new Random(3);
-            for (int i = 0; i < 70; i++) {
-                int v = rnd.nextInt(26) - 13;
-                g.setColor(new Color(0x3a + v, 0x33 + v, 0x2e + v));
-                double x = rnd.nextDouble() * n, y = rnd.nextDouble() * n, r = 6 + rnd.nextDouble() * 22;
-                // 가장자리에 걸치면 반대편에도 그려서 이음매가 안 보이게
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dy = -1; dy <= 1; dy++) {
-                        g.fill(new Ellipse2D.Double(x + dx * n - r, y + dy * n - r * 0.7, r * 2, r * 1.4));
-                    }
-                }
-            }
-            g.setStroke(new BasicStroke(1.4f));
-            for (int i = 0; i < 9; i++) {
-                g.setColor(new Color(0x221d1a));
-                double x = rnd.nextDouble() * n, y = rnd.nextDouble() * n;
-                Path2D crack = new Path2D.Double();
-                crack.moveTo(x, y);
-                for (int k = 0; k < 4; k++) {
-                    x += rnd.nextDouble() * 18 - 9;
-                    y += rnd.nextDouble() * 14 + 3;
-                    crack.lineTo(x, y);
-                }
-                g.draw(crack);
-            }
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g.drawImage(rockBase, 0, 0, size, size, null);
             g.dispose();
-            rock = new TexturePaint(img, new Rectangle2D.Double(0, 0, 2.5, 2.5));
+            rockScaled = img;
         }
-        return rock;
+        return rockScaled;
+    }
+
+    /** 바위 질감 원본 (160×160 px): 얼룩진 회갈색 + 금 */
+    private static BufferedImage makeRockTexture() {
+        int n = 160;
+        BufferedImage img = new BufferedImage(n, n, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        UiStyle.smooth(g);
+        g.setColor(new Color(0x3a332e));
+        g.fillRect(0, 0, n, n);
+        Random rnd = new Random(3);
+        for (int i = 0; i < 70; i++) {
+            int v = rnd.nextInt(26) - 13;
+            g.setColor(new Color(0x3a + v, 0x33 + v, 0x2e + v));
+            double x = rnd.nextDouble() * n, y = rnd.nextDouble() * n, r = 6 + rnd.nextDouble() * 22;
+            // 가장자리에 걸치면 반대편에도 그려서 이음매가 안 보이게
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    g.fill(new Ellipse2D.Double(x + dx * n - r, y + dy * n - r * 0.7, r * 2, r * 1.4));
+                }
+            }
+        }
+        g.setStroke(new BasicStroke(1.4f));
+        for (int i = 0; i < 9; i++) {
+            g.setColor(new Color(0x221d1a));
+            double x = rnd.nextDouble() * n, y = rnd.nextDouble() * n;
+            Path2D crack = new Path2D.Double();
+            crack.moveTo(x, y);
+            for (int k = 0; k < 4; k++) {
+                x += rnd.nextDouble() * 18 - 9;
+                y += rnd.nextDouble() * 14 + 3;
+                crack.lineTo(x, y);
+            }
+            g.draw(crack);
+        }
+        g.dispose();
+        return img;
     }
 
     /**

@@ -91,6 +91,12 @@ class GamePanelRenderTest {
             double corner = brightness(img, 40, 60, 200, 200);
             assertTrue(center > corner + 15, "가운데 " + center + " / 구석 " + corner);
             assertTrue(corner < 25, "구석은 어두워야 함: " + corner);
+            // 한 장 그리는 시간 (초당 60번 그리려면 16ms 보다 충분히 작아야 함)
+            for (int i = 0; i < 40; i++) s.draw(T0 + 12_400 + i * 16); // 몸풀기 (JIT)
+            long t = System.nanoTime();
+            for (int i = 0; i < 60; i++) s.draw(T0 + 13_100 + i * 16);
+            double ms = (System.nanoTime() - t) / 1e6 / 60;
+            System.out.println("[perf] GamePanel.render 평균 " + String.format("%.1f", ms) + "ms");
             s.panel.stop();
         });
     }

@@ -46,6 +46,7 @@ import mommy.common.Role;
  * 그리기 순서 (render, 뒤 → 앞)
  *   1) 배경 (밤하늘 그라데이션 + 먼지)                         화면 좌표
  *   2) 지형 → 체크포인트 → 상대 캐릭터 → 내 캐릭터             월드 좌표 (worldToScreen 변환)
+ *      (지형만은 속도 때문에 모양을 화면 좌표로 바꿔서 칠한다)
  *   3) 내 등불의 따뜻한 빛
  *   4) 어둠 (내 주변은 크게, 상대 주변은 작게, 등불 자리만 뚫림)  화면 좌표
  *   5) 이름표·체크포인트 이름·화면 밖 상대 화살표                화면 좌표 (글자는 변환 없이!)
@@ -447,10 +448,10 @@ public class GamePanel extends JPanel {
         TerrainPainter.paintBackground(g, w, h, cam, map, now);
 
         if (cam != null) {
-            // 2) 월드 좌표로 그리기
+            // 2) 지형 (모양만 월드→화면으로 바꿔 화면 좌표로 칠함) → 나머지는 월드 좌표로 그리기
+            TerrainPainter.paintTerrain(g, map, cam, w, h);
             AffineTransform screen = g.getTransform();
             g.transform(cam.worldToScreen(w, h));
-            TerrainPainter.paintTerrain(g, map);
             TerrainPainter.paintCheckpoints(g, map, reached, now);
             if (opp != null) CharacterPainter.paint(g, opp, oppRole, 0.88f);
             if (me != null) CharacterPainter.paint(g, me, myRole, 1f);
