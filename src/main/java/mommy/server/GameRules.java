@@ -1,0 +1,107 @@
+package mommy.server;
+
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+
+/**
+ * 서버 판정 규칙 모음 (docs/protocol.md 4장). 숫자는 모두 GameConfig 에서 가져온다.
+ *
+ * 여기 있는 메서드는 소켓도 락도 모르는 "계산만 하는" 함수라서
+ * 서버를 띄우지 않고도 단위 테스트로 확인할 수 있다(GameRulesTest).
+ *
+ * 담당: 서버팀
+ */
+public final class GameRules {
+
+    private GameRules() {
+    }
+
+    /** 실수 비교 여유. 5.3 - 4.3 = 0.9999999999999996 처럼 1.0 이 살짝 모자라게 나오는 것을 막는다. */
+    private static final double EPSILON = 1e-6;
+
+    /** 인형은 더 낮은 사람의 현재 위치에서 오른쪽으로 이만큼 (m) */
+    public static final double DOLL_OFFSET_X = 1.5;
+    /** 인형은 더 낮은 사람의 현재 위치에서 위로 이만큼 (m) */
+    public static final double DOLL_OFFSET_Y = 1.0;
+
+    // ------------------------------------------------------------------
+    // 로그인
+    // ------------------------------------------------------------------
+
+    /**
+     * 닉네임 검사. 1~12자.
+     * @return 문제가 없으면 null, 있으면 LOGIN_FAIL 에 넣을 이유
+     */
+    public static String nicknameProblem(String nickname) {
+        if (nickname == null || nickname.isEmpty()) {
+            return "닉네임을 입력하세요";
+        }
+        if (nickname.length() > GameConfig.NICKNAME_MAX) {
+            return "닉네임은 " + GameConfig.NICKNAME_MAX + "자까지입니다";
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------
+    // 끌어올려주기
+    // ------------------------------------------------------------------
+
+    /**
+     * 두 사람의 위치로 끌어올려주기가 되는지 본다.
+     *   - 도와주는 사람이 HELP_MIN_HEIGHT_DIFF(1.0m) 이상 위에 있어야 하고
+     *   - 두 사람(항아리 중심) 거리가 HELP_RANGE(8.0m) 이하여야 한다.
+     * (등반 중인지, 정상 전인지는 Room 이 따로 본다)
+     *
+     * @return 되면 null, 안 되면 이유
+     */
+    public static String helpPositionProblem(PlayerState helper, PlayerState target) {
+        if (helper == null || target == null) {
+            return "아직 위치 정보가 없습니다";
+        }
+        double heightDiff = helper.y() - target.y();
+        if (heightDiff + EPSILON < GameConfig.HELP_MIN_HEIGHT_DIFF) {
+            return "손을 내미는 사람이 " + GameConfig.HELP_MIN_HEIGHT_DIFF + "m 이상 위에 있어야 합니다";
+        }
+        double distance = Math.hypot(helper.x() - target.x(), helper.y() - target.y());
+        if (distance - EPSILON > GameConfig.HELP_RANGE) {
+            return "두 사람이 너무 멉니다 (" + GameConfig.HELP_RANGE + "m 이내)";
+        }
+        return null;
+    }
+
+    /** 손을 내민 지 HELP_TIMEOUT_MS(10초)가 지났는지 */
+    public static boolean helpExpired(long offeredAtMs, long nowMs) {
+        return nowMs - offeredAtMs > GameConfig.HELP_TIMEOUT_MS;
+    }
+
+    // ------------------------------------------------------------------
+    // 인형 위협
+    // ------------------------------------------------------------------
+
+    /**
+     * 인형을 내보낼 때인지.
+     *   - 마지막으로 누군가 1m 이상 올라간 때(idleSinceMs)부터 idleMs 이상 지났고
+     *   - 지난 인형이 나온 뒤 THREAT_COOLDOWN_SECONDS(20초)도 지났으면 true.
+     *
+     * @param lastThreatMs 지난 인형이 나온 시각. 한 번도 안 나왔으면 음수
+     */
+    public static boolean threatDue(long nowMs, long idleSinceMs, long lastThreatMs, long idleMs) {
+        if (nowMs - idleSinceMs < idleMs) {
+            return false;
+        }
+        long cooldownMs = GameConfig.THREAT_COOLDOWN_SECONDS * 1000L;
+        return lastThreatMs < 0 || nowMs - lastThreatMs >= cooldownMs;
+    }
+
+    // ------------------------------------------------------------------
+    // 기타
+    // ------------------------------------------------------------------
+
+    /** STATE 값이 모두 정상 숫자인지 (NaN, 무한대 거르기) */
+    public static boolean isFinite(PlayerState s) {
+        return Double.isFinite(s.x()) && Double.isFinite(s.y())
+                && Double.isFinite(s.bodyAngle()) && Double.isFinite(s.hammerAngle())
+                && Double.isFinite(s.hammerLen())
+                && Double.isFinite(s.vx()) && Double.isFinite(s.vy());
+    }
+}

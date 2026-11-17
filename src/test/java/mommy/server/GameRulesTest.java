@@ -1,0 +1,58 @@
+package mommy.server;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.Test;
+
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+
+/**
+ * 판정 규칙(GameRules) 단위 테스트. 소켓 없이 계산만 확인한다.
+ *
+ * 담당: 서버팀
+ */
+class GameRulesTest {
+
+    private static PlayerState at(double x, double y) {
+        return new PlayerState(x, y, 0, 0, 1, 0, 0);
+    }
+
+    @Test
+    void nickname() {
+        assertNull(GameRules.nicknameProblem("허윤"));
+        assertNull(GameRules.nicknameProblem("123456789012")); // 12자
+        assertNotNull(GameRules.nicknameProblem(""));
+        assertNotNull(GameRules.nicknameProblem("1234567890123")); // 13자
+    }
+
+    @Test
+    void helpNeedsHeightDifferenceAndRange() {
+        assertNull(GameRules.helpPositionProblem(at(2, 10), at(3, 5)));
+        assertNull(GameRules.helpPositionProblem(at(0, 5.3), at(0, 4.3)), "딱 1.0m 차이는 허용 (실수 오차 무시)");
+        assertNotNull(GameRules.helpPositionProblem(at(0, 5.2), at(0, 4.3)), "0.9m 차이");
+        assertNotNull(GameRules.helpPositionProblem(at(0, 4), at(0, 10)), "아래 사람이 요청");
+        assertNull(GameRules.helpPositionProblem(at(0, 8), at(0, 0)), "딱 8.0m 거리는 허용");
+        assertNotNull(GameRules.helpPositionProblem(at(8, 10), at(0, 5)), "거리 9.4m");
+        assertNotNull(GameRules.helpPositionProblem(null, at(0, 0)), "위치 모름");
+    }
+
+    @Test
+    void helpExpiresAfterTimeout() {
+        assertFalse(GameRules.helpExpired(1000, 1000 + GameConfig.HELP_TIMEOUT_MS));
+        assertTrue(GameRules.helpExpired(1000, 1001 + GameConfig.HELP_TIMEOUT_MS));
+    }
+
+    @Test
+    void threatNeedsIdleTimeAndCooldown() {
+        long idle = 45_000;
+        long cooldown = GameConfig.THREAT_COOLDOWN_SECONDS * 1000L;
+        assertFalse(GameRules.threatDue(44_999, 0, -1, idle), "아직 45초 안 됨");
+        assertTrue(GameRules.threatDue(45_000, 0, -1, idle), "45초, 처음");
+        assertFalse(GameRules.threatDue(50_000, 0, 45_000, idle), "쿨다운 중");
+        assertTrue(GameRules.threatDue(45_000 + cooldown, 0, 45_000, idle), "쿨다운 끝");
+    }
+}
