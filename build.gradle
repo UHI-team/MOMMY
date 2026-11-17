@@ -1,0 +1,109 @@
+// MOMMY 빌드 설정
+// - Java 21, Swing + 소켓(직접 구현)
+// - dyn4j : 2D 물리 계산 (항아리 몸통·망치 충돌, 중력)
+// - OpenJFX : 컷신 재생 (JFXPanel 로 Swing 창 안에 표시)
+// 이 파일은 팀장만 고친다. 의존성이 더 필요하면 팀장에게 요청.
+
+plugins {
+    id 'java'
+    id 'application'
+    id 'eclipse'
+    id 'org.openjfx.javafxplugin' version '0.1.0'
+}
+
+group = 'uhi'
+version = '0.1.0'
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+// 맥·윈도우 모두 한글 주석이 깨지지 않도록 UTF-8 고정 (윈도우 기본값은 MS949)
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+tasks.withType(Javadoc).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+// OpenJFX: 빌드하는 PC의 OS(맥/윈도우/리눅스)에 맞는 JavaFX jar 를 플러그인이 알아서 받는다.
+javafx {
+    version = '21.0.13'
+    modules = ['javafx.controls', 'javafx.swing', 'javafx.media']
+}
+
+dependencies {
+    implementation 'org.dyn4j:dyn4j:5.0.2'
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+test {
+    useJUnitPlatform()
+    // 테스트는 화면 없이 돌린다 (서버·프로토콜·물리 계산 위주)
+    systemProperty 'java.awt.headless', 'true'
+    testLogging {
+        events = ['failed']
+        exceptionFormat = 'full'
+    }
+}
+
+// ---------------------------------------------------------------
+// 실행 진입점 2개
+//   클라이언트: mommy.client.app.ClientMain
+//   서버      : mommy.server.ServerMain
+// ---------------------------------------------------------------
+application {
+    mainClass = 'mommy.client.app.ClientMain'
+    applicationName = 'mommy-client'
+}
+
+// ./gradlew runServer            (옵션 예: --args="--port 30000 --nogui")
+tasks.register('runServer', JavaExec) {
+    group = 'mommy'
+    description = '게임 서버를 실행한다 (기본 포트 30000)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'mommy.server.ServerMain'
+    standardInput = System.in
+}
+
+// ./gradlew runClient            (옵션 예: --args="--host 127.0.0.1 --port 30000 --nick 허윤")
+tasks.register('runClient', JavaExec) {
+    group = 'mommy'
+    description = '게임 클라이언트를 실행한다'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'mommy.client.app.ClientMain'
+}
+
+// ./gradlew installDist 를 하면 build/install/mommy-client/bin 아래에
+// mommy-client, mommy-server 실행 스크립트(맥·리눅스용, 윈도우용 .bat)가 같이 생긴다.
+// Gradle 없이 클라이언트를 여러 개 띄울 때 쓴다.
+def serverStartScripts = tasks.register('serverStartScripts', CreateStartScripts) {
+    mainClass = 'mommy.server.ServerMain'
+    applicationName = 'mommy-server'
+    outputDir = layout.buildDirectory.dir('server-scripts').get().asFile
+    classpath = tasks.named('startScripts').get().classpath
+}
+distributions {
+    main {
+        contents {
+            from(serverStartScripts) {
+                into 'bin'
+            }
+        }
+    }
+}
+
+eclipse {
+    project {
+        name = 'MOMMY'
+    }
+}

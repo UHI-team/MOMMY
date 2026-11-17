@@ -1,0 +1,49 @@
+package mommy.client.api;
+
+import mommy.common.Role;
+import mommy.common.SceneId;
+
+/**
+ * 사용자가 화면에서 한 행동 (UI → 컨트롤러). 구현: 팀장의 ClientController.
+ * UI 는 버튼·키 이벤트(EDT)에서 이 메서드를 부르기만 하고, 네트워크를 직접 만지지 않는다.
+ *
+ * 담당: 팀장
+ */
+public interface UserActions {
+
+    /** 접속 화면의 [접속] 버튼 */
+    void connect(String host, int port, String nickname);
+
+    /** 로비의 [새로고침] */
+    void refreshRooms();
+
+    /** 로비의 [방 만들기] */
+    void createRoom(String roomName);
+
+    /** 로비에서 방 선택 후 [입장] */
+    void joinRoom(int roomId);
+
+    /** 대기실의 [나가기] */
+    void leaveRoom();
+
+    /** 대기실의 [엄마] / [아빠] 버튼 */
+    void selectRole(Role role);
+
+    /** 대기실의 [준비] 토글 */
+    void setReady(boolean ready);
+
+    /** 컷신을 끝까지 봤거나 [건너뛰기]를 눌렀을 때. 장면마다 한 번 */
+    void cutsceneFinished(SceneId scene);
+
+    /** 등반 중 [E] 손 내밀기 (P2) */
+    void requestHelp();
+
+    /** 상대가 내민 손 [수락] (P2) */
+    void acceptHelp();
+
+    /** 채팅 보내기·빠른 신호("여기!", "기다려!") (P2) */
+    void sendChat(String text);
+
+    /** 창 닫기 */
+    void quit();
+}

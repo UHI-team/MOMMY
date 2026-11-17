@@ -1,0 +1,98 @@
+package mommy.client.app;
+
+import java.awt.GraphicsEnvironment;
+import java.awt.Rectangle;
+import java.awt.Window;
+import java.io.File;
+import java.util.Random;
+
+import javax.swing.SwingUtilities;
+
+import mommy.client.game.PotClimbGame;
+import mommy.client.net.ServerConnection;
+import mommy.client.ui.SwingClientUi;
+import mommy.common.GameConfig;
+import mommy.common.Role;
+
+/**
+ * 클라이언트 실행 진입점. 네트워크·게임·화면 구현을 만들어 컨트롤러에 꽂는다.
+ *
+ * 옵션 (모두 생략 가능)
+ *   --host 127.0.0.1   서버 주소
+ *   --port 30000       서버 포트
+ *   --nick 허윤        닉네임 기본값
+ *   --pos left|right   창을 화면 왼쪽/오른쪽 절반에 놓기 (한 PC에서 2개 띄울 때)
+ *
+ * 자동 테스트 옵션 (AutoPilot)
+ *   --auto create|join   자동 진행 켜기 (방 만들기 / 있는 방에 들어가기)
+ *   --room 이름          만들 방 이름 / 들어갈 방 이름
+ *   --role MOM|DAD       고를 역할
+ *   --scene-ms 2500      컷신을 몇 ms 보고 넘길지
+ *   --auto-climb         체크포인트로 순간이동하며 정상까지 자동 진행
+ *   --climb-step-ms 2500 순간이동 간격
+ *   --snap 폴더          단계마다 창 화면을 PNG 로 저장
+ *
+ * 담당: 팀장
+ */
+public class ClientMain {
+
+    public static void main(String[] args) {
+        String host = GameConfig.DEFAULT_HOST;
+        int port = GameConfig.DEFAULT_PORT;
+        String nick = "플레이어" + (10 + new Random().nextInt(90));
+        String pos = null;
+        AutoPilot.Mode autoMode = null;
+        String room = null;
+        Role role = Role.MOM;
+        int sceneMs = 2500;
+        boolean autoClimb = false;
+        int climbStepMs = 2500;
+        File snap = null;
+
+        for (int i = 0; i < args.length; i++) {
+            String a = args[i];
+            String v = (i + 1 < args.length) ? args[i + 1] : null;
+            switch (a) {
+                case "--host" -> { host = v; i++; }
+                case "--port" -> { port = Integer.parseInt(v); i++; }
+                case "--nick" -> { nick = v; i++; }
+                case "--pos" -> { pos = v; i++; }
+                case "--auto" -> { autoMode = "join".equalsIgnoreCase(v) ? AutoPilot.Mode.JOIN : AutoPilot.Mode.CREATE; i++; }
+                case "--room" -> { room = v; i++; }
+                case "--role" -> { role = Role.parse(v) != null ? Role.parse(v) : Role.MOM; i++; }
+                case "--scene-ms" -> { sceneMs = Integer.parseInt(v); i++; }
+                case "--auto-climb" -> autoClimb = true;
+                case "--climb-step-ms" -> { climbStepMs = Integer.parseInt(v); i++; }
+                case "--snap" -> { snap = new File(v); i++; }
+                default -> System.err.println("모르는 옵션 무시: " + a);
+            }
+        }
+
+        final String fHost = host, fNick = nick, fPos = pos;
+        final int fPort = port;
+        final AutoPilot auto = (autoMode == null) ? null
+                : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
+                        role, sceneMs, autoClimb, climbStepMs, snap);
+
+        SwingUtilities.invokeLater(() -> {
+            ServerConnection net = new ServerConnection();
+            PotClimbGame game = new PotClimbGame();
+            SwingClientUi ui = new SwingClientUi();
+            ClientController controller = new ClientController(net, game, ui, auto);
+            controller.start(fHost, fPort, fNick);
+            placeWindow(ui.getWindow(), fPos);
+        });
+    }
+
+    /** --pos left/right 이면 창을 화면 절반에 놓는다 */
+    private static void placeWindow(Window w, String pos) {
+        if (w == null || pos == null) return;
+        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        int half = screen.width / 2;
+        int x = "right".equalsIgnoreCase(pos) ? screen.x + half : screen.x;
+        w.setLocation(x, screen.y);
+        if (w.getWidth() > half) {
+            w.setSize(half, Math.min(w.getHeight(), screen.height));
+        }
+    }
+}

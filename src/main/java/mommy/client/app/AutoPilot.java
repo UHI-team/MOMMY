@@ -1,0 +1,224 @@
+package mommy.client.app;
+
+import java.awt.Graphics2D;
+import java.awt.Window;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.util.List;
+
+import javax.imageio.ImageIO;
+import javax.swing.JRootPane;
+import javax.swing.RootPaneContainer;
+import javax.swing.Timer;
+
+import mommy.client.api.ClientUi;
+import mommy.client.api.ClimbGame;
+import mommy.client.api.MapData;
+import mommy.common.GameConfig;
+import mommy.common.Protocol;
+import mommy.common.Role;
+import mommy.common.RoomState;
+import mommy.common.RoomSummary;
+import mommy.common.SceneId;
+
+/**
+ * 통합 테스트용 자동 조종. 사람이 클릭하지 않아도 클라이언트가
+ * 접속 → 방 만들기/입장 → 역할 → 준비 → 컷신 넘기기 → (체크포인트로 순간이동하며) 등반
+ * 을 끝까지 진행한다. 서버 1개 + 클라이언트 2개 흐름을 한 번에 확인할 때 쓴다.
+ *
+ * 실행 예)
+ *   --auto create --nick 엄마봇 --role MOM --auto-climb --snap snapshots
+ *   --auto join   --nick 아빠봇 --role DAD --auto-climb --snap snapshots
+ *
+ * --snap 폴더를 주면 단계마다 창 화면을 PNG 로 저장한다(화면 확인용).
+ *
+ * 모든 메서드는 EDT 에서 불린다 (javax.swing.Timer 도 EDT 에서 돈다).
+ *
+ * 담당: 팀장 (테스트 도구)
+ */
+public class AutoPilot {
+
+    public enum Mode { CREATE, JOIN }
+
+    private final Mode mode;
+    private final String host;
+    private final int port;
+    private final String nickname;
+    private final String roomName;
+    private Role wantRole;
+    private final int sceneMs;
+    private final boolean autoClimb;
+    private final int climbStepMs;
+    private final File snapDir;
+
+    private ClientController c;
+    private ClimbGame game;
+    private ClientUi ui;
+
+    private boolean joinRequested;
+    private boolean readySent;
+    private boolean gameStarted;
+    private Role roleRequested;
+    private int snapSeq;
+    private Timer climbTimer;
+
+    public AutoPilot(Mode mode, String host, int port, String nickname, String roomName, Role wantRole,
+                     int sceneMs, boolean autoClimb, int climbStepMs, File snapDir) {
+        this.mode = mode;
+        this.host = host;
+        this.port = port;
+        this.nickname = nickname;
+        this.roomName = roomName;
+        this.wantRole = wantRole;
+        this.sceneMs = sceneMs;
+        this.autoClimb = autoClimb;
+        this.climbStepMs = climbStepMs;
+        this.snapDir = snapDir;
+    }
+
+    void attach(ClientController controller, ClimbGame game, ClientUi ui) {
+        this.c = controller;
+        this.game = game;
+        this.ui = ui;
+        if (snapDir != null) snapDir.mkdirs();
+        log("자동 조종 시작: " + mode + ", 역할 " + wantRole);
+        later(800, () -> {
+            snapshot("connect");
+            c.connect(host, port, nickname);
+        });
+    }
+
+    void onLobby() {
+        later(300, () -> snapshot("lobby"));
+        if (mode == Mode.CREATE) {
+            later(500, () -> c.createRoom(roomName));
+        } else {
+            later(500, c::refreshRooms);
+        }
+    }
+
+    void onRoomList(List<RoomSummary> rooms) {
+        if (mode != Mode.JOIN || joinRequested) return;
+        for (RoomSummary r : rooms) {
+            if (r.joinable() && (roomName == null || roomName.isBlank() || r.name().equals(roomName))) {
+                joinRequested = true;
+                log("방 입장 시도: " + r.roomId() + " " + r.name());
+                c.joinRoom(r.roomId());
+                return;
+            }
+        }
+        // 아직 방이 없으면 1초 뒤 다시 목록 요청
+        later(1000, c::refreshRooms);
+    }
+
+    void onRoomState(RoomState room) {
+        if (gameStarted) return; // 한 판만 자동으로
+        RoomState.Player me = room.find(c.myId());
+        if (me == null) return;
+        if (me.role() == null) {
+            Role r = wantRole;
+            if (room.isRoleTakenByOther(r, me.playerId())) r = r.other();
+            if (r != roleRequested) {
+                roleRequested = r;
+                Role pick = r;
+                later(400, () -> c.selectRole(pick));
+            }
+        } else if (!me.ready() && !readySent) {
+            readySent = true;
+            later(600, () -> {
+                snapshot("room");
+                c.setReady(true);
+            });
+        }
+    }
+
+    void onError(String code) {
+        if (Protocol.ERR_ROLE_TAKEN.equals(code)) {
+            wantRole = wantRole.other();
+            roleRequested = null;
+        }
+    }
+
+    void onScenePlay(SceneId scene) {
+        gameStarted = true;
+        stopClimbTimer();
+        later(Math.min(800, sceneMs / 2), () -> snapshot("scene_" + scene));
+        later(sceneMs, () -> c.cutsceneFinished(scene));
+    }
+
+    void onClimbStart() {
+        later(1200, () -> snapshot("climb_start"));
+        if (!autoClimb) return;
+        stopClimbTimer();
+        climbTimer = new Timer(climbStepMs, e -> climbStep());
+        climbTimer.setInitialDelay(climbStepMs);
+        climbTimer.start();
+    }
+
+    /** 다음 체크포인트 위로 순간이동 (물리 조작 대신, 흐름 확인용) */
+    private void climbStep() {
+        if (!c.isClimbing() || game.isAtSummit()) {
+            stopClimbTimer();
+            return;
+        }
+        MapData map = game.getMap();
+        if (map == null) return;
+        int next = game.getReachedCheckpoint() + 1;
+        if (next > GameConfig.SUMMIT_INDEX) {
+            stopClimbTimer();
+            return;
+        }
+        MapData.Checkpoint cp = map.checkpoint(next);
+        if (cp == null) return;
+        snapshot("climb_cp" + (next - 1));
+        log("자동 등반: 체크포인트 " + next + " (" + cp.label() + ") 로 이동");
+        game.teleport(cp.x(), cp.y() + 0.5);
+    }
+
+    private void stopClimbTimer() {
+        if (climbTimer != null) {
+            climbTimer.stop();
+            climbTimer = null;
+        }
+    }
+
+    // ------------------------------------------------------------------
+
+    /** 창 화면을 PNG 로 저장 (화면 녹화 권한 없이 Swing 이 직접 그린 것을 저장) */
+    void snapshot(String tag) {
+        if (snapDir == null || ui == null) return;
+        Window w = ui.getWindow();
+        if (!(w instanceof RootPaneContainer rpc) || !w.isShowing()) return;
+        JRootPane root = rpc.getRootPane();
+        int width = root.getWidth(), height = root.getHeight();
+        if (width <= 0 || height <= 0) return;
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        try {
+            root.paint(g);
+        } finally {
+            g.dispose();
+        }
+        File f = new File(snapDir, String.format("%s_%02d_%s.png", safe(nickname), snapSeq++, tag));
+        try {
+            ImageIO.write(img, "png", f);
+        } catch (IOException e) {
+            log("스크린샷 저장 실패: " + e.getMessage());
+        }
+    }
+
+    private static String safe(String s) {
+        return s.replaceAll("[^0-9A-Za-z가-힣_-]", "_");
+    }
+
+    private static void later(int ms, Runnable r) {
+        Timer t = new Timer(ms, e -> r.run());
+        t.setRepeats(false);
+        t.start();
+    }
+
+    private void log(String s) {
+        System.out.println("[AUTO " + nickname + "] " + s);
+    }
+}

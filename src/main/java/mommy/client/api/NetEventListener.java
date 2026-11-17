@@ -1,0 +1,91 @@
+package mommy.client.api;
+
+import java.util.List;
+
+import mommy.common.RoomState;
+import mommy.common.RoomSummary;
+import mommy.common.SceneId;
+
+/**
+ * 서버에서 온 이벤트를 받는 쪽 (구현: 팀장의 ClientController).
+ * NetworkClient 구현은 모든 메서드를 Swing EDT 에서 불러야 한다.
+ * STATE 는 여기로 오지 않는다(NetworkClient.sampleOpponent 로 꺼내 감).
+ *
+ * 메시지 ↔ 메서드 대응은 docs/protocol.md 참고.
+ *
+ * 담당: 팀장
+ */
+public interface NetEventListener {
+
+    /** LOGIN_OK|playerId|닉네임 */
+    default void onLoginOk(int myPlayerId, String nickname) {
+    }
+
+    /** LOGIN_FAIL|이유 */
+    default void onLoginFail(String reason) {
+    }
+
+    /** ROOM_LIST */
+    default void onRoomList(List<RoomSummary> rooms) {
+    }
+
+    /** ROOM_STATE */
+    default void onRoomState(RoomState room) {
+    }
+
+    /** START|방번호 */
+    default void onGameStart(int roomId) {
+    }
+
+    /** SCENE_PLAY|장면 */
+    default void onScenePlay(SceneId scene) {
+    }
+
+    /** SCENE_PROGRESS|장면|다본인원|전체 */
+    default void onSceneProgress(SceneId scene, int done, int total) {
+    }
+
+    /** CLIMB_START */
+    default void onClimbStart() {
+    }
+
+    /** CHECKPOINT|playerId|번호 (나 자신 포함, 두 사람 모두에게 온다) */
+    default void onCheckpoint(int playerId, int index) {
+    }
+
+    /** CLEAR|걸린시간ms */
+    default void onClear(long elapsedMs) {
+    }
+
+    /** GAME_OVER */
+    default void onGameOver() {
+    }
+
+    /** HELP_REQ|playerId|닉네임 (상대가 손을 내밂) */
+    default void onHelpRequest(int fromPlayerId, String fromNickname) {
+    }
+
+    /** HELP_RESULT|대상|성공|x|y|이유 */
+    default void onHelpResult(int targetPlayerId, boolean ok, double x, double y, String reason) {
+    }
+
+    /** THREAT|종류|x|y|지속ms */
+    default void onThreat(String kind, double x, double y, int durationMs) {
+    }
+
+    /** CHAT|playerId|닉네임|내용 (내가 보낸 것도 돌아온다) */
+    default void onChat(int playerId, String nickname, String text) {
+    }
+
+    /** LEAVE|playerId|닉네임 (상대가 나갔거나 끊김) */
+    default void onPlayerLeft(int playerId, String nickname) {
+    }
+
+    /** ERROR|코드|설명 */
+    default void onError(String code, String description) {
+    }
+
+    /** 서버와 연결이 끊김 (서버 종료, 네트워크 오류) */
+    default void onDisconnected(String reason) {
+    }
+}

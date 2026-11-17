@@ -1,0 +1,348 @@
+package mommy.common;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * MOMMY 통신 프로토콜. 자세한 표는 docs/protocol.md.
+ *
+ * 형식: 한 메시지 = 한 줄 텍스트 "명령|값1|값2|..."
+ * 전송: DataOutputStream.writeUTF(줄) / DataInputStream.readUTF()
+ *       (10주차 실험: TCP 는 메시지 경계를 지켜 주지 않으므로 길이를 앞에 붙이는 writeUTF 사용)
+ * 구분자: '|' (닉네임·채팅에 공백이 들어갈 수 있어서 공백 대신 '|')
+ *
+ * C→S : 클라이언트가 서버로 보냄, S→C : 서버가 클라이언트로 보냄.
+ * 같은 이름이 양방향에 쓰이는 명령(STATE, CHECKPOINT, HELP_REQ, CHAT, LEAVE)은
+ * 서버가 보낼 때 맨 앞에 "누가 했는지(playerId)"를 붙인다.
+ *
+ * 메시지를 만들 때는 아래의 정적 메서드(login(), state() 등)를 쓰고,
+ * 받은 메시지는 Message.parse() 로 나눈 뒤 parseXxx() 로 해석한다.
+ * 서버팀과 클라이언트팀이 같은 코드를 쓰므로 형식이 어긋날 일이 없다.
+ *
+ * 담당: 팀장(공통 코드)
+ */
+public final class Protocol {
+
+    private Protocol() {
+    }
+
+    /** 값 구분자 */
+    public static final String SEPARATOR = "|";
+    /** split 용 정규식 */
+    public static final String SEPARATOR_REGEX = "\\|";
+
+    // ======================= 로비 =======================
+    /** C→S LOGIN|닉네임 */
+    public static final String LOGIN = "LOGIN";
+    /** S→C LOGIN_OK|playerId|닉네임 */
+    public static final String LOGIN_OK = "LOGIN_OK";
+    /** S→C LOGIN_FAIL|이유 */
+    public static final String LOGIN_FAIL = "LOGIN_FAIL";
+    /** C→S ROOM_LIST  /  S→C ROOM_LIST|방개수|{방번호|방이름|인원|진행중(1/0)}×방개수 */
+    public static final String ROOM_LIST = "ROOM_LIST";
+    /** C→S ROOM_CREATE|방이름  (만든 사람은 자동 입장) */
+    public static final String ROOM_CREATE = "ROOM_CREATE";
+    /** C→S ROOM_JOIN|방번호 */
+    public static final String ROOM_JOIN = "ROOM_JOIN";
+    /** S→C ROOM_STATE|방번호|방이름|인원|{playerId|닉네임|역할|준비(1/0)}×인원 */
+    public static final String ROOM_STATE = "ROOM_STATE";
+    /** C→S ROLE|MOM 또는 ROLE|DAD */
+    public static final String ROLE = "ROLE";
+    /** C→S READY|1 (준비) / READY|0 (준비 취소) */
+    public static final String READY = "READY";
+    /** S→C START|방번호  (두 명 모두 준비 → 게임 시작, 곧 SCENE_PLAY|PROLOGUE 가 온다) */
+    public static final String START = "START";
+    /** C→S LEAVE (방 나가기)  /  S→C LEAVE|playerId|닉네임 (상대가 나감·끊김) */
+    public static final String LEAVE = "LEAVE";
+
+    // ======================= 진행 =======================
+    /** S→C SCENE_PLAY|장면이름 (SceneId) */
+    public static final String SCENE_PLAY = "SCENE_PLAY";
+    /** C→S SCENE_DONE|장면이름  (다 봤거나 건너뛰기) */
+    public static final String SCENE_DONE = "SCENE_DONE";
+    /** S→C SCENE_PROGRESS|장면이름|다본인원|전체인원  ("상대가 아직 보는 중 1/2") */
+    public static final String SCENE_PROGRESS = "SCENE_PROGRESS";
+    /** S→C CLIMB_START  (등반 시작 또는 체크포인트 스토리 뒤 재개) */
+    public static final String CLIMB_START = "CLIMB_START";
+    /** C→S STATE|x|y|몸통각|망치각|망치길이|vx|vy  /  S→C STATE|playerId|x|y|몸통각|망치각|망치길이|vx|vy */
+    public static final String STATE = "STATE";
+    /** C→S CHECKPOINT|번호  /  S→C CHECKPOINT|playerId|번호  (번호 SUMMIT_INDEX = 정상) */
+    public static final String CHECKPOINT = "CHECKPOINT";
+    /** S→C CLEAR|걸린시간ms  (둘 다 정상 도착, 곧 SCENE_PLAY|ENDING) */
+    public static final String CLEAR = "CLEAR";
+    /** S→C GAME_OVER  (에필로그까지 끝, 대기실로 돌아감. 뒤이어 ROOM_STATE 가 온다) */
+    public static final String GAME_OVER = "GAME_OVER";
+
+    // ======================= 협동·공포 (P2) =======================
+    /** C→S HELP_REQ (위에 있는 사람이 손 내밀기)  /  S→C HELP_REQ|playerId|닉네임 (아래 사람에게 전달) */
+    public static final String HELP_REQ = "HELP_REQ";
+    /** C→S HELP_ACCEPT (아래 사람이 수락) */
+    public static final String HELP_ACCEPT = "HELP_ACCEPT";
+    /** S→C HELP_RESULT|대상playerId|성공(1/0)|x|y|이유 */
+    public static final String HELP_RESULT = "HELP_RESULT";
+    /** S→C THREAT|종류|x|y|지속ms  (인형 등장) */
+    public static final String THREAT = "THREAT";
+    /** C→S CHAT|내용  /  S→C CHAT|playerId|닉네임|내용 */
+    public static final String CHAT = "CHAT";
+
+    // ======================= 공통 =======================
+    /** S→C ERROR|코드|설명 */
+    public static final String ERROR = "ERROR";
+
+    // ERROR 코드
+    public static final String ERR_BAD_REQUEST = "BAD_REQUEST";
+    public static final String ERR_NOT_LOGGED_IN = "NOT_LOGGED_IN";
+    public static final String ERR_ROOM_NOT_FOUND = "ROOM_NOT_FOUND";
+    public static final String ERR_ROOM_FULL = "ROOM_FULL";
+    public static final String ERR_ROOM_PLAYING = "ROOM_PLAYING";
+    public static final String ERR_NOT_IN_ROOM = "NOT_IN_ROOM";
+    public static final String ERR_ROLE_TAKEN = "ROLE_TAKEN";
+    public static final String ERR_ROLE_REQUIRED = "ROLE_REQUIRED";
+    public static final String ERR_HELP_INVALID = "HELP_INVALID";
+    public static final String ERR_HELP_EXPIRED = "HELP_EXPIRED";
+
+    /** THREAT 종류: 인형 */
+    public static final String THREAT_DOLL = "DOLL";
+
+    // =================================================================
+    // 기본 도구
+    // =================================================================
+
+    /**
+     * 명령과 값들을 '|'로 이어 한 줄을 만든다.
+     * double 은 소수 셋째 자리까지(Locale.ROOT, 소수점은 항상 '.'), boolean 은 1/0,
+     * enum 은 name(), null 은 빈 문자열, 문자열은 clean() 으로 '|'·줄바꿈을 없앤다.
+     */
+    public static String build(String command, Object... values) {
+        StringBuilder sb = new StringBuilder(command);
+        for (Object v : values) {
+            sb.append(SEPARATOR).append(format(v));
+        }
+        return sb.toString();
+    }
+
+    private static String format(Object v) {
+        if (v == null) return "";
+        if (v instanceof Double || v instanceof Float) {
+            return String.format(Locale.ROOT, "%.3f", ((Number) v).doubleValue());
+        }
+        if (v instanceof Boolean b) return b ? "1" : "0";
+        if (v instanceof Enum<?> e) return e.name();
+        if (v instanceof Number) return v.toString();
+        return clean(v.toString());
+    }
+
+    /** 사용자가 입력한 글에서 구분자 '|'와 줄바꿈을 없앤다 ('|' → '/'). */
+    public static String clean(String text) {
+        if (text == null) return "";
+        return text.replace('|', '/').replace('\r', ' ').replace('\n', ' ').trim();
+    }
+
+    /** clean 한 뒤 최대 길이로 자른다 */
+    public static String clean(String text, int maxLen) {
+        String s = clean(text);
+        return s.length() > maxLen ? s.substring(0, maxLen) : s;
+    }
+
+    // =================================================================
+    // C→S 메시지 만들기
+    // =================================================================
+
+    public static String login(String nickname) {
+        return build(LOGIN, clean(nickname, GameConfig.NICKNAME_MAX));
+    }
+
+    public static String roomListRequest() {
+        return ROOM_LIST;
+    }
+
+    public static String roomCreate(String roomName) {
+        return build(ROOM_CREATE, clean(roomName, GameConfig.ROOM_NAME_MAX));
+    }
+
+    public static String roomJoin(int roomId) {
+        return build(ROOM_JOIN, roomId);
+    }
+
+    public static String leave() {
+        return LEAVE;
+    }
+
+    public static String role(Role role) {
+        return build(ROLE, Role.toWire(role));
+    }
+
+    public static String ready(boolean ready) {
+        return build(READY, ready);
+    }
+
+    public static String sceneDone(SceneId scene) {
+        return build(SCENE_DONE, scene);
+    }
+
+    /** C→S STATE (내 상태, playerId 없음) */
+    public static String state(PlayerState s) {
+        return build(STATE, s.x(), s.y(), s.bodyAngle(), s.hammerAngle(), s.hammerLen(), s.vx(), s.vy());
+    }
+
+    public static String checkpoint(int index) {
+        return build(CHECKPOINT, index);
+    }
+
+    public static String helpRequest() {
+        return HELP_REQ;
+    }
+
+    public static String helpAccept() {
+        return HELP_ACCEPT;
+    }
+
+    public static String chat(String text) {
+        return build(CHAT, clean(text, GameConfig.CHAT_MAX));
+    }
+
+    // =================================================================
+    // S→C 메시지 만들기
+    // =================================================================
+
+    public static String loginOk(int playerId, String nickname) {
+        return build(LOGIN_OK, playerId, nickname);
+    }
+
+    public static String loginFail(String reason) {
+        return build(LOGIN_FAIL, reason);
+    }
+
+    public static String roomList(List<RoomSummary> rooms) {
+        StringBuilder sb = new StringBuilder(ROOM_LIST).append(SEPARATOR).append(rooms.size());
+        for (RoomSummary r : rooms) {
+            sb.append(SEPARATOR).append(r.roomId())
+              .append(SEPARATOR).append(clean(r.name()))
+              .append(SEPARATOR).append(r.playerCount())
+              .append(SEPARATOR).append(r.playing() ? "1" : "0");
+        }
+        return sb.toString();
+    }
+
+    public static String roomState(RoomState room) {
+        StringBuilder sb = new StringBuilder(ROOM_STATE)
+                .append(SEPARATOR).append(room.roomId())
+                .append(SEPARATOR).append(clean(room.name()))
+                .append(SEPARATOR).append(room.players().size());
+        for (RoomState.Player p : room.players()) {
+            sb.append(SEPARATOR).append(p.playerId())
+              .append(SEPARATOR).append(clean(p.nickname()))
+              .append(SEPARATOR).append(Role.toWire(p.role()))
+              .append(SEPARATOR).append(p.ready() ? "1" : "0");
+        }
+        return sb.toString();
+    }
+
+    public static String start(int roomId) {
+        return build(START, roomId);
+    }
+
+    /** S→C LEAVE|playerId|닉네임 */
+    public static String left(int playerId, String nickname) {
+        return build(LEAVE, playerId, nickname);
+    }
+
+    public static String scenePlay(SceneId scene) {
+        return build(SCENE_PLAY, scene);
+    }
+
+    public static String sceneProgress(SceneId scene, int done, int total) {
+        return build(SCENE_PROGRESS, scene, done, total);
+    }
+
+    public static String climbStart() {
+        return CLIMB_START;
+    }
+
+    /** S→C STATE (상대에게 중계, 맨 앞에 playerId) */
+    public static String relayState(int playerId, PlayerState s) {
+        return build(STATE, playerId, s.x(), s.y(), s.bodyAngle(), s.hammerAngle(), s.hammerLen(), s.vx(), s.vy());
+    }
+
+    /** S→C CHECKPOINT|playerId|번호 */
+    public static String checkpointReached(int playerId, int index) {
+        return build(CHECKPOINT, playerId, index);
+    }
+
+    public static String clear(long elapsedMs) {
+        return build(CLEAR, elapsedMs);
+    }
+
+    public static String gameOver() {
+        return GAME_OVER;
+    }
+
+    /** S→C HELP_REQ|playerId|닉네임 */
+    public static String helpOffered(int fromPlayerId, String fromNickname) {
+        return build(HELP_REQ, fromPlayerId, fromNickname);
+    }
+
+    public static String helpResult(int targetPlayerId, boolean ok, double x, double y, String reason) {
+        return build(HELP_RESULT, targetPlayerId, ok, x, y, reason);
+    }
+
+    public static String threat(String kind, double x, double y, int durationMs) {
+        return build(THREAT, kind, x, y, durationMs);
+    }
+
+    /** S→C CHAT|playerId|닉네임|내용 */
+    public static String chatFrom(int playerId, String nickname, String text) {
+        return build(CHAT, playerId, nickname, clean(text, GameConfig.CHAT_MAX));
+    }
+
+    public static String error(String code, String description) {
+        return build(ERROR, code, description);
+    }
+
+    // =================================================================
+    // 받은 메시지 해석 (복잡한 것만)
+    // =================================================================
+
+    /** C→S STATE|x|y|... 를 PlayerState 로 (서버가 씀) */
+    public static PlayerState parseClientState(Message m) {
+        return readState(m, 0);
+    }
+
+    /** S→C STATE|playerId|x|y|... 의 PlayerState 부분 (클라이언트가 씀). playerId 는 m.intArg(0) */
+    public static PlayerState parseRelayedState(Message m) {
+        return readState(m, 1);
+    }
+
+    private static PlayerState readState(Message m, int from) {
+        return new PlayerState(
+                m.doubleArg(from), m.doubleArg(from + 1), m.doubleArg(from + 2),
+                m.doubleArg(from + 3), m.doubleArg(from + 4),
+                m.doubleArg(from + 5), m.doubleArg(from + 6));
+    }
+
+    /** S→C ROOM_LIST 해석 */
+    public static List<RoomSummary> parseRoomList(Message m) {
+        int n = m.intArg(0);
+        List<RoomSummary> list = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            int base = 1 + i * 4;
+            list.add(new RoomSummary(m.intArg(base), m.arg(base + 1), m.intArg(base + 2), m.boolArg(base + 3)));
+        }
+        return list;
+    }
+
+    /** S→C ROOM_STATE 해석 */
+    public static RoomState parseRoomState(Message m) {
+        int roomId = m.intArg(0);
+        String name = m.arg(1);
+        int n = m.intArg(2);
+        List<RoomState.Player> players = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            int base = 3 + i * 4;
+            players.add(new RoomState.Player(m.intArg(base), m.arg(base + 1),
+                    Role.parse(m.arg(base + 2)), m.boolArg(base + 3)));
+        }
+        return new RoomState(roomId, name, players);
+    }
+}

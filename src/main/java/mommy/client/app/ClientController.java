@@ -1,0 +1,385 @@
+package mommy.client.app;
+
+import java.io.IOException;
+import java.util.List;
+
+import javax.swing.SwingUtilities;
+
+import mommy.client.api.ClientUi;
+import mommy.client.api.ClimbGame;
+import mommy.client.api.ClimbListener;
+import mommy.client.api.MapData;
+import mommy.client.api.NetEventListener;
+import mommy.client.api.NetworkClient;
+import mommy.client.api.OpponentView;
+import mommy.client.api.UserActions;
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+import mommy.common.Role;
+import mommy.common.RoomState;
+import mommy.common.RoomSummary;
+import mommy.common.SceneId;
+
+/**
+ * 클라이언트의 "연결 담당". 네트워크·게임·화면 세 모듈을 이어 준다.
+ *
+ *   UI ──UserActions──▶ 컨트롤러 ──▶ NetworkClient ──▶ 서버
+ *   서버 ──▶ NetworkClient ──NetEventListener(EDT)──▶ 컨트롤러 ──▶ ClientUi / ClimbGame
+ *   ClimbGame ──ClimbListener(게임 스레드)──▶ 컨트롤러 ──▶ NetworkClient
+ *
+ * 세 모듈은 서로를 모르고 이 클래스만 셋을 다 안다. 그래서 각 팀이 따로 개발할 수 있다.
+ * NetEventListener·UserActions 메서드는 모두 EDT 에서 불린다.
+ *
+ * 담당: 팀장
+ */
+public class ClientController implements UserActions, NetEventListener, ClimbListener {
+
+    private final NetworkClient net;
+    private final ClimbGame game;
+    private final ClientUi ui;
+    private final AutoPilot auto; // 자동 테스트용 (보통은 null)
+
+    // ---- 접속·방 상태 (EDT 에서만 바뀜) ----
+    private int myId = -1;
+    private String myNickname = "";
+    private RoomState room;
+    private Role myRole;
+    private volatile RoomState.Player opponent;
+
+    // ---- 게임 진행 상태 ----
+    private boolean inGame;
+    private boolean climbing;
+    private SceneId currentScene;
+    private boolean sceneDoneSent;
+
+    /** UI 가 매 프레임 부르는 상대 정보 */
+    private final OpponentView opponentView = new OpponentView() {
+        @Override
+        public PlayerState sample() {
+            return net.sampleOpponent(System.nanoTime());
+        }
+
+        @Override
+        public String nickname() {
+            RoomState.Player p = opponent;
+            return p != null ? p.nickname() : "상대";
+        }
+
+        @Override
+        public Role role() {
+            RoomState.Player p = opponent;
+            if (p != null && p.role() != null) return p.role();
+            return myRole != null ? myRole.other() : Role.DAD;
+        }
+    };
+
+    public ClientController(NetworkClient net, ClimbGame game, ClientUi ui, AutoPilot auto) {
+        this.net = net;
+        this.game = game;
+        this.ui = ui;
+        this.auto = auto;
+        net.setListener(this);
+        game.setListener(this);
+    }
+
+    /** 창을 띄운다 (EDT 에서 호출) */
+    public void start(String host, int port, String nickname) {
+        ui.init(this, host, port, nickname);
+        if (auto != null) auto.attach(this, game, ui);
+    }
+
+    // ------------------------------------------------------------------
+    // 조회 (AutoPilot·디버그용)
+    // ------------------------------------------------------------------
+    int myId() {
+        return myId;
+    }
+
+    RoomState room() {
+        return room;
+    }
+
+    Role myRole() {
+        return myRole;
+    }
+
+    boolean isClimbing() {
+        return climbing;
+    }
+
+    // ==================================================================
+    // UserActions (UI → 컨트롤러, EDT)
+    // ==================================================================
+
+    @Override
+    public void connect(String host, int port, String nickname) {
+        myNickname = nickname;
+        // connect() 는 블로킹이므로 EDT 가 멈추지 않게 별도 스레드에서
+        Thread t = new Thread(() -> {
+            try {
+                if (net.isConnected()) net.disconnect();
+                net.connect(host, port);
+                net.login(nickname);
+            } catch (IOException e) {
+                SwingUtilities.invokeLater(() ->
+                        ui.showConnectScreen("접속 실패: " + host + ":" + port + " (" + e.getMessage() + ")"));
+            }
+        }, "connect");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    @Override
+    public void refreshRooms() {
+        net.requestRoomList();
+    }
+
+    @Override
+    public void createRoom(String roomName) {
+        String name = (roomName == null || roomName.isBlank()) ? myNickname + "의 방" : roomName;
+        net.createRoom(name);
+    }
+
+    @Override
+    public void joinRoom(int roomId) {
+        net.joinRoom(roomId);
+    }
+
+    @Override
+    public void leaveRoom() {
+        net.leaveRoom();
+        endGameLocally();
+        room = null;
+        myRole = null;
+        ui.showLobby(myId, myNickname);
+        net.requestRoomList();
+    }
+
+    @Override
+    public void selectRole(Role role) {
+        net.selectRole(role);
+    }
+
+    @Override
+    public void setReady(boolean ready) {
+        net.setReady(ready);
+    }
+
+    @Override
+    public void cutsceneFinished(SceneId scene) {
+        // 같은 장면에 대해 한 번만 보낸다 (UI 와 자동 테스트가 둘 다 불러도 안전)
+        if (scene != null && scene == currentScene && !sceneDoneSent) {
+            sceneDoneSent = true;
+            net.sceneDone(scene);
+        }
+    }
+
+    @Override
+    public void requestHelp() {
+        if (climbing) net.requestHelp();
+    }
+
+    @Override
+    public void acceptHelp() {
+        if (climbing) net.acceptHelp();
+    }
+
+    @Override
+    public void sendChat(String text) {
+        if (text != null && !text.isBlank()) net.sendChat(text);
+    }
+
+    @Override
+    public void quit() {
+        try {
+            if (net.isConnected()) {
+                if (room != null) net.leaveRoom();
+                net.disconnect();
+            }
+            game.shutdown();
+        } finally {
+            System.exit(0);
+        }
+    }
+
+    // ==================================================================
+    // NetEventListener (서버 → 컨트롤러, EDT)
+    // ==================================================================
+
+    @Override
+    public void onLoginOk(int myPlayerId, String nickname) {
+        myId = myPlayerId;
+        myNickname = nickname;
+        ui.showLobby(myId, myNickname);
+        net.requestRoomList();
+        if (auto != null) auto.onLobby();
+    }
+
+    @Override
+    public void onLoginFail(String reason) {
+        net.disconnect();
+        ui.showConnectScreen("로그인 실패: " + reason);
+    }
+
+    @Override
+    public void onRoomList(List<RoomSummary> rooms) {
+        ui.updateRoomList(rooms);
+        if (auto != null) auto.onRoomList(rooms);
+    }
+
+    @Override
+    public void onRoomState(RoomState newRoom) {
+        room = newRoom;
+        RoomState.Player me = newRoom.find(myId);
+        myRole = me != null ? me.role() : null;
+        opponent = newRoom.opponentOf(myId);
+        if (!inGame) {
+            ui.showRoom(newRoom, myId);
+            if (auto != null) auto.onRoomState(newRoom);
+        }
+    }
+
+    @Override
+    public void onGameStart(int roomId) {
+        inGame = true;
+        climbing = false;
+        if (room != null) {
+            RoomState.Player me = room.find(myId);
+            if (me != null) myRole = me.role();
+            opponent = room.opponentOf(myId);
+        }
+        if (myRole == null) myRole = Role.MOM; // 서버가 막지만 혹시 몰라서
+        net.clearOpponent();
+        game.setup(myRole);
+    }
+
+    @Override
+    public void onScenePlay(SceneId scene) {
+        currentScene = scene;
+        sceneDoneSent = false;
+        if (climbing) {
+            climbing = false;
+            game.pause();
+            net.stopStateStream();
+        }
+        ui.playCutscene(scene, myRole);
+        if (auto != null) auto.onScenePlay(scene);
+    }
+
+    @Override
+    public void onSceneProgress(SceneId scene, int done, int total) {
+        ui.updateSceneProgress(scene, done, total);
+    }
+
+    @Override
+    public void onClimbStart() {
+        currentScene = null;
+        climbing = true;
+        ui.showClimb(game, opponentView, myNickname, myRole);
+        game.resume();
+        net.startStateStream(game::getLocalState);
+        if (auto != null) auto.onClimbStart();
+    }
+
+    @Override
+    public void onCheckpoint(int playerId, int index) {
+        String who = (playerId == myId) ? "내가" : opponentView.nickname() + "(" + opponentView.role().label() + ")이(가)";
+        ui.showNotice(who + " " + checkpointLabel(index) + "에 도착했다");
+    }
+
+    @Override
+    public void onClear(long elapsedMs) {
+        climbing = false;
+        game.pause();
+        net.stopStateStream();
+        ui.showClear(elapsedMs);
+    }
+
+    @Override
+    public void onGameOver() {
+        endGameLocally();
+        if (room != null) ui.showRoom(room, myId); // 곧 서버가 새 ROOM_STATE 를 보낸다
+    }
+
+    @Override
+    public void onHelpRequest(int fromPlayerId, String fromNickname) {
+        if (climbing) ui.showHelpRequest(fromNickname);
+    }
+
+    @Override
+    public void onHelpResult(int targetPlayerId, boolean ok, double x, double y, String reason) {
+        if (!ok) {
+            ui.showNotice("끌어올리기 실패: " + reason);
+            return;
+        }
+        if (targetPlayerId == myId) {
+            game.teleport(x, y);
+            ui.showNotice(opponentView.nickname() + "이(가) 끌어올려 주었다");
+        } else {
+            ui.showNotice(opponentView.nickname() + "을(를) 끌어올렸다");
+        }
+    }
+
+    @Override
+    public void onThreat(String kind, double x, double y, int durationMs) {
+        if (inGame) ui.showThreat(kind, x, y, durationMs);
+    }
+
+    @Override
+    public void onChat(int playerId, String nickname, String text) {
+        ui.showChat(nickname, text);
+    }
+
+    @Override
+    public void onPlayerLeft(int playerId, String nickname) {
+        if (playerId == myId) return;
+        boolean wasInGame = inGame;
+        endGameLocally();
+        opponent = null;
+        ui.showPlayerLeft(nickname);
+        if (wasInGame && room != null) ui.showRoom(room, myId); // 곧 서버가 새 ROOM_STATE 를 보낸다
+    }
+
+    @Override
+    public void onError(String code, String description) {
+        ui.showError(description + " (" + code + ")");
+        if (auto != null) auto.onError(code);
+    }
+
+    @Override
+    public void onDisconnected(String reason) {
+        endGameLocally();
+        room = null;
+        myRole = null;
+        myId = -1;
+        ui.showConnectScreen("서버와 연결이 끊겼습니다: " + reason);
+    }
+
+    // ==================================================================
+    // ClimbListener (게임 루프 스레드)
+    // ==================================================================
+
+    @Override
+    public void onCheckpointReached(int index) {
+        net.reachCheckpoint(index); // 송신 메서드는 스레드 안전
+    }
+
+    // ==================================================================
+
+    /** 게임을 이 클라이언트에서 정리한다 (서버에는 아무것도 보내지 않음) */
+    private void endGameLocally() {
+        inGame = false;
+        climbing = false;
+        currentScene = null;
+        net.stopStateStream();
+        net.clearOpponent();
+        game.shutdown();
+    }
+
+    private String checkpointLabel(int index) {
+        if (index == GameConfig.SUMMIT_INDEX) return "정상";
+        MapData map = game.getMap();
+        MapData.Checkpoint cp = map != null ? map.checkpoint(index) : null;
+        return cp != null ? cp.label() : "체크포인트 " + index;
+    }
+}
