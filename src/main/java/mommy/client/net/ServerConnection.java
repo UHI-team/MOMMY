@@ -1,102 +1,572 @@
 package mommy.client.net;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.util.List;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
+
+import javax.swing.SwingUtilities;
 
 import mommy.client.api.NetEventListener;
 import mommy.client.api.NetworkClient;
+import mommy.common.GameConfig;
+import mommy.common.Message;
 import mommy.common.PlayerState;
+import mommy.common.Protocol;
 import mommy.common.Role;
+import mommy.common.RoomState;
+import mommy.common.RoomSummary;
 import mommy.common.SceneId;
 
 /**
- * 서버와의 통신 (NetworkClient 구현).
- * [임시 뼈대] 클라이언트 네트워크팀이 이 파일을 실제 구현으로 바꾼다.
+ * 서버와의 통신 (NetworkClient 구현). 소켓 하나에 수신 스레드·송신 스레드를 따로 붙인다.
+ *
+ * 스레드 구조
+ *   [EDT·게임 루프]  login(), sendChat() ... ──offer──▶ 송신 큐 ──take──▶ [송신 스레드] writeUTF + flush
+ *   [STATE 타이머]  초당 30번 source.get() → STATE ──▶ 송신 큐 (대기 중인 STATE 는 최신 1개만)
+ *   [수신 스레드]   readUTF 반복 ─┬─ STATE  → 보간 버퍼(OpponentInterpolator), 리스너로는 안 감
+ *                               └─ 그 밖  → 해석 → SwingUtilities.invokeLater → [EDT] NetEventListener
+ *
+ * 왜 수신·송신 스레드를 나누나?
+ *   readUTF() 는 서버가 무언가 보낼 때까지 멈춰서 기다리고(블로킹), writeUTF() 도 네트워크가 밀리면 멈출 수 있다.
+ *   한 스레드로 둘 다 하면 "받기를 기다리는 동안 내 위치를 못 보내는" 일이 생긴다. 그래서 둘을 나눴다.
+ *   또 EDT·게임 루프가 writeUTF 를 직접 부르면 네트워크가 느릴 때 화면과 물리가 같이 멈춘다.
+ *   그래서 부르는 쪽은 큐에 넣고 바로 돌아가고, 실제 쓰기는 송신 스레드 혼자 한다
+ *   (쓰는 스레드가 하나뿐이라 두 메시지가 섞여 써질 일도 없다).
+ *
+ * 왜 리스너는 EDT 에서 부르나?
+ *   Swing 은 스레드 안전하지 않아서 화면은 EDT 에서만 바꿔야 한다. 컨트롤러도 "이벤트는 모두 EDT 에서 온다"는
+ *   약속 덕분에 자기 상태(방, 내 번호 등)를 락 없이 다룬다. 그래서 수신 스레드는 해석까지만 하고
+ *   리스너 호출은 invokeLater 로 EDT 에 넘긴다. 해석은 수신 스레드에서 끝내므로, 이상한 메시지는
+ *   여기서 로그만 찍고 건너뛸 수 있다(수신 스레드가 죽지 않는다).
+ *
+ * 끊김
+ *   서버가 끊거나 송수신 중 IOException 이 나면 정리하고 onDisconnected(이유)를 EDT 에서 한 번 부른다.
+ *   사용자가 disconnect() 를 부른 경우에는 부르지 않는다. 스레드는 모두 데몬이고 끊길 때 함께 끝난다.
  *
  * 담당: 클라이언트 네트워크팀
  */
 public class ServerConnection implements NetworkClient {
 
+    /** 접속 시간 제한 (ms). 주소를 잘못 넣었을 때 한없이 기다리지 않게 */
+    static final int CONNECT_TIMEOUT_MS = 5000;
+    /** 송신 큐 최대 길이. 꽉 차면 버리고 로그 (부르는 쪽을 절대 막지 않기 위해) */
+    static final int SEND_QUEUE_LIMIT = 1000;
+    /** disconnect() 때 큐에 남은 메시지(예: LEAVE)를 마저 보내도록 기다려 주는 최대 시간 (ms) */
+    static final int CLOSE_FLUSH_WAIT_MS = 300;
+    /** 통계 로그 간격 (초). STATE 송신 중일 때만 찍는다 */
+    static final int STATS_LOG_SECONDS = 5;
+
+    /** 송신 스레드에게 "여기까지 보내고 끝내라"를 알리는 표시. Protocol 이 만드는 메시지와 겹치지 않는다 */
+    private static final String CLOSE_MARK = "<CLOSE>";
+
+    /**
+     * 접속 한 번(connect ~ 끊김)에 쓰는 소켓·스트림·큐·스레드 묶음.
+     * 다시 접속하면 새 Session 을 만들기 때문에, 옛 연결의 스레드가 늦게 깨어나도 새 연결을 건드리지 못한다.
+     */
+    private static final class Session {
+        final Socket socket;
+        final DataInputStream in;
+        final DataOutputStream out;
+        final BlockingQueue<String> sendQueue = new LinkedBlockingQueue<>(SEND_QUEUE_LIMIT);
+        Thread receiveThread;
+        Thread sendThread;
+        /** 사용자가 disconnect() 를 불렀으면 true. 이 연결에서 온 이벤트(끊김 포함)는 리스너에 알리지 않는다 */
+        volatile boolean closedByUser;
+        private boolean closed;
+
+        Session(Socket socket) throws IOException {
+            this.socket = socket;
+            this.in = new DataInputStream(socket.getInputStream());
+            this.out = new DataOutputStream(socket.getOutputStream());
+        }
+
+        /** 닫힘으로 표시. 처음 부른 쪽만 true → 수신·송신 스레드와 disconnect() 가 겹쳐도 정리는 한 번만 */
+        synchronized boolean markClosed() {
+            if (closed) return false;
+            closed = true;
+            return true;
+        }
+
+        synchronized boolean isClosed() {
+            return closed;
+        }
+    }
+
+    private volatile NetEventListener listener;
+    /** 지금(또는 마지막) 연결. 한 번도 접속하지 않았으면 null */
+    private volatile Session session;
+
+    /** 상대 STATE 보간 버퍼 (수신 스레드가 넣고 EDT 가 꺼냄) */
+    private final OpponentInterpolator opponent = new OpponentInterpolator();
+    private final NetStats stats = new NetStats(System.nanoTime());
+    private volatile boolean statsLogging = true;
+
+    // ---- STATE 송신 타이머 (stateLock 으로 시작·정지를 한 번에 하나씩) ----
+    private final Object stateLock = new Object();
+    private ScheduledExecutorService stateTimer;
+    private volatile Supplier<PlayerState> stateSource;
+
     @Override
     public void setListener(NetEventListener listener) {
+        this.listener = listener;
     }
+
+    // ==================================================================
+    // 접속 · 끊기
+    // ==================================================================
 
     @Override
     public void connect(String host, int port) throws IOException {
-        throw new IOException("ServerConnection 아직 구현 전");
+        disconnect(); // 이미 연결돼 있으면 먼저 정리 (사용자 요청이므로 onDisconnected 는 안 부름)
+
+        Socket socket = new Socket();
+        Session s;
+        try {
+            // Nagle 알고리즘 끄기. 10주차 Nagle 실험에서 켜 둔(기본값) 상태로 작은 메시지를 연달아 보내면
+            // 앞 패킷의 ACK 를 기다리며 모아 보내느라 늦게 도착하는 것을 확인했다.
+            // STATE 는 50바이트 남짓을 초당 30번 보내므로 모으지 말고 바로 보내야 한다.
+            socket.setTcpNoDelay(true);
+            socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS); // 5초 넘으면 IOException
+            s = new Session(socket);
+        } catch (IOException e) {
+            closeQuietly(socket);
+            throw e;
+        } catch (IllegalArgumentException e) {
+            // 포트가 0~65535 밖이거나 주소가 비었을 때. 컨트롤러는 IOException 만 잡으므로 바꿔서 던진다
+            closeQuietly(socket);
+            throw new IOException("잘못된 주소 또는 포트: " + host + ":" + port, e);
+        }
+
+        s.receiveThread = newDaemonThread(() -> receiveLoop(s), "net-receive");
+        s.sendThread = newDaemonThread(() -> sendLoop(s), "net-send");
+        session = s;
+        s.receiveThread.start();
+        s.sendThread.start();
+        log("접속: " + host + ":" + port);
     }
 
     @Override
     public boolean isConnected() {
-        return false;
+        Session s = session;
+        return s != null && !s.isClosed();
     }
 
     @Override
     public void disconnect() {
+        Session s = session;
+        if (s == null) return;
+        // 이 연결에서 오는 이벤트는 이제 리스너로 보내지 않는다 (이미 EDT 에 예약된 끊김 알림도 막힌다)
+        s.closedByUser = true;
+        if (!s.markClosed()) return; // 서버 쪽에서 이미 끊겨 정리된 연결
+
+        stopStateStream();
+        // 큐에 남은 메시지(예: 종료 직전에 넣은 LEAVE)는 보내고 끝내도록 표시를 넣고 잠깐 기다린다
+        s.sendQueue.offer(CLOSE_MARK);
+        joinQuietly(s.sendThread, CLOSE_FLUSH_WAIT_MS);
+        // 소켓을 닫으면 readUTF 에서 기다리던 수신 스레드도 예외로 빠져나와 끝난다
+        closeQuietly(s.socket);
+        s.sendThread.interrupt();
+        opponent.clear();
+        log("접속 끊음 (사용자 요청)");
     }
 
-    @Override
-    public void login(String nickname) {
+    /** 서버가 끊었거나 송수신 중 오류: 정리하고 onDisconnected 를 EDT 에서 한 번 */
+    private void connectionLost(Session s, String reason) {
+        if (!s.markClosed()) return; // 이미 정리됨 (disconnect() 했거나 다른 스레드가 먼저 처리)
+
+        stopStateStream();
+        closeQuietly(s.socket);    // 다른 쪽 스레드(수신 또는 송신)도 예외로 빠져나오게
+        s.sendThread.interrupt();  // take() 에서 기다리는 송신 스레드 깨우기
+        opponent.clear();
+        log("연결 끊김: " + reason);
+        // 예약해 둔 알림이 EDT 에서 실행되기 전에 사용자가 disconnect() 를 불렀다면 post 가 알아서 건너뛴다
+        post(s, l -> l.onDisconnected(reason));
     }
 
-    @Override
-    public void requestRoomList() {
+    // ==================================================================
+    // 수신 스레드
+    // ==================================================================
+
+    private void receiveLoop(Session s) {
+        try {
+            while (true) {
+                String line = s.in.readUTF(); // 메시지 하나가 올 때까지 기다림 (블로킹)
+                if (s.isClosed()) break;      // 그 사이 정리된 연결이면 받은 것도 버린다
+                handleLine(s, line);
+            }
+        } catch (EOFException e) {
+            connectionLost(s, "서버가 연결을 끊었습니다");
+        } catch (IOException e) {
+            connectionLost(s, "수신 오류: " + e.getMessage());
+        }
     }
 
-    @Override
-    public void createRoom(String roomName) {
+    /** 받은 한 줄 처리. 형식이 이상하면 로그만 찍고 건너뛴다 (수신 스레드가 죽으면 안 됨) */
+    private void handleLine(Session s, String line) {
+        try {
+            Message m = Message.parse(line);
+            if (m.is(Protocol.STATE)) {
+                // 초당 30번 오므로 EDT 로 보내지 않고 받은 시각과 함께 보간 버퍼에만 넣는다
+                PlayerState state = Protocol.parseRelayedState(m);
+                long now = System.nanoTime();
+                opponent.add(now, state);
+                stats.stateReceived(now);
+            } else {
+                dispatch(s, m);
+            }
+        } catch (RuntimeException e) {
+            log("이상한 메시지 건너뜀: \"" + line + "\" (" + e.getMessage() + ")");
+        }
     }
 
-    @Override
-    public void joinRoom(int roomId) {
+    /**
+     * STATE 를 뺀 메시지를 해석해서 맞는 리스너 메서드를 EDT 에 예약한다.
+     * 값 꺼내기(intArg 등)는 여기, 수신 스레드에서 끝낸다. 실패하면 예외 → handleLine 이 로그 찍고 건너뜀.
+     */
+    private void dispatch(Session s, Message m) {
+        switch (m.command()) {
+            case Protocol.LOGIN_OK -> {
+                int id = m.intArg(0);
+                String nickname = m.arg(1);
+                post(s, l -> l.onLoginOk(id, nickname));
+            }
+            case Protocol.LOGIN_FAIL -> {
+                String reason = m.argOr(0, "");
+                post(s, l -> l.onLoginFail(reason));
+            }
+            case Protocol.ROOM_LIST -> {
+                List<RoomSummary> rooms = Protocol.parseRoomList(m);
+                post(s, l -> l.onRoomList(rooms));
+            }
+            case Protocol.ROOM_STATE -> {
+                RoomState room = Protocol.parseRoomState(m);
+                post(s, l -> l.onRoomState(room));
+            }
+            case Protocol.START -> {
+                int roomId = m.intArg(0);
+                post(s, l -> l.onGameStart(roomId));
+            }
+            case Protocol.SCENE_PLAY -> {
+                SceneId scene = sceneArg(m, 0);
+                post(s, l -> l.onScenePlay(scene));
+            }
+            case Protocol.SCENE_PROGRESS -> {
+                SceneId scene = sceneArg(m, 0);
+                int done = m.intArg(1);
+                int total = m.intArg(2);
+                post(s, l -> l.onSceneProgress(scene, done, total));
+            }
+            case Protocol.CLIMB_START -> post(s, NetEventListener::onClimbStart);
+            case Protocol.CHECKPOINT -> {
+                int playerId = m.intArg(0);
+                int index = m.intArg(1);
+                post(s, l -> l.onCheckpoint(playerId, index));
+            }
+            case Protocol.CLEAR -> {
+                long elapsedMs = m.longArg(0);
+                post(s, l -> l.onClear(elapsedMs));
+            }
+            case Protocol.GAME_OVER -> post(s, NetEventListener::onGameOver);
+            case Protocol.HELP_REQ -> {
+                int fromId = m.intArg(0);
+                String fromNickname = m.argOr(1, "");
+                post(s, l -> l.onHelpRequest(fromId, fromNickname));
+            }
+            case Protocol.HELP_RESULT -> {
+                int targetId = m.intArg(0);
+                boolean ok = m.boolArg(1);
+                double x = doubleArgOrZero(m, 2); // 실패면 좌표가 비어 올 수도 있어서
+                double y = doubleArgOrZero(m, 3);
+                String reason = m.argOr(4, "");
+                post(s, l -> l.onHelpResult(targetId, ok, x, y, reason));
+            }
+            case Protocol.THREAT -> {
+                String kind = m.arg(0);
+                double x = m.doubleArg(1);
+                double y = m.doubleArg(2);
+                int durationMs = m.intArg(3);
+                post(s, l -> l.onThreat(kind, x, y, durationMs));
+            }
+            case Protocol.CHAT -> {
+                int playerId = m.intArg(0);
+                String nickname = m.arg(1);
+                String text = m.argOr(2, "");
+                post(s, l -> l.onChat(playerId, nickname, text));
+            }
+            case Protocol.LEAVE -> {
+                int playerId = m.intArg(0);
+                String nickname = m.argOr(1, "");
+                post(s, l -> l.onPlayerLeft(playerId, nickname));
+            }
+            case Protocol.ERROR -> {
+                String code = m.arg(0);
+                String description = m.argOr(1, "");
+                post(s, l -> l.onError(code, description));
+            }
+            default -> log("모르는 메시지 건너뜀: \"" + m.raw() + "\"");
+        }
     }
 
-    @Override
-    public void leaveRoom() {
+    /**
+     * 리스너 호출을 EDT 에 예약한다 (SwingUtilities.invokeLater).
+     * 실행될 때 사용자가 이미 이 연결을 끊었으면(disconnect) 건너뛴다.
+     */
+    private void post(Session s, Consumer<NetEventListener> call) {
+        SwingUtilities.invokeLater(() -> {
+            NetEventListener l = listener;
+            if (l != null && !s.closedByUser) {
+                call.accept(l);
+            }
+        });
     }
 
-    @Override
-    public void selectRole(Role role) {
+    // ==================================================================
+    // 송신 스레드
+    // ==================================================================
+
+    private void sendLoop(Session s) {
+        try {
+            while (true) {
+                String line = s.sendQueue.take(); // 보낼 것이 생길 때까지 기다림
+                if (CLOSE_MARK.equals(line)) break; // disconnect(): 앞에 쌓인 것은 다 보냈으니 끝
+                s.out.writeUTF(line);
+                s.out.flush();
+                if (isStateLine(line)) stats.stateSent();
+            }
+        } catch (InterruptedException e) {
+            // 연결 정리 중에 깨움 → 그냥 끝낸다
+        } catch (IOException e) {
+            connectionLost(s, "송신 오류: " + e.getMessage());
+        }
     }
 
-    @Override
-    public void setReady(boolean ready) {
+    /** 송신 큐에 넣고 바로 돌아온다. 어느 스레드에서 불러도 안전하고 막히지 않는다. */
+    private void send(String line) {
+        Session s = session;
+        if (s == null || s.isClosed()) {
+            log("연결 안 됨, 보내지 않음: " + line);
+            return;
+        }
+        if (!s.sendQueue.offer(line)) {
+            log("송신 큐가 가득 차서 버림: " + line);
+        }
     }
 
-    @Override
-    public void sceneDone(SceneId scene) {
+    private static boolean isStateLine(String line) {
+        return line.startsWith(Protocol.STATE + Protocol.SEPARATOR);
     }
 
-    @Override
-    public void reachCheckpoint(int index) {
-    }
+    // ==================================================================
+    // STATE 송신 (초당 30번)
+    // ==================================================================
 
     @Override
     public void startStateStream(Supplier<PlayerState> source) {
+        if (source == null) {
+            log("startStateStream(null) 무시");
+            return;
+        }
+        synchronized (stateLock) {
+            if (stateTimer != null) {
+                stateSource = source; // 이미 돌고 있으면 source 만 바꾼다
+                return;
+            }
+            if (!isConnected()) {
+                log("연결 안 됨, STATE 송신을 시작하지 않음");
+                return;
+            }
+            stateSource = source;
+            stats.reset(System.nanoTime());
+            stateTimer = Executors.newSingleThreadScheduledExecutor(r -> newDaemonThread(r, "net-state-timer"));
+            long periodNanos = 1_000_000_000L / GameConfig.STATE_SEND_HZ; // 30Hz → 약 33.3ms
+            // scheduleAtFixedRate: 시작 시각 기준으로 일정 간격 (sleep 을 반복하는 것과 달리 오차가 쌓이지 않음)
+            stateTimer.scheduleAtFixedRate(this::sendStateTick, 0, periodNanos, TimeUnit.NANOSECONDS);
+            stateTimer.scheduleAtFixedRate(this::logStats, STATS_LOG_SECONDS, STATS_LOG_SECONDS, TimeUnit.SECONDS);
+        }
     }
 
     @Override
     public void stopStateStream() {
+        synchronized (stateLock) {
+            stateSource = null;
+            if (stateTimer != null) {
+                stateTimer.shutdownNow();
+                stateTimer = null;
+            }
+        }
     }
+
+    /** STATE 타이머 스레드가 초당 30번 부른다 */
+    private void sendStateTick() {
+        // 여기서 예외가 밖으로 나가면 scheduleAtFixedRate 가 조용히 멈춰 버리므로 전부 잡는다
+        try {
+            Supplier<PlayerState> source = stateSource;
+            Session s = session;
+            if (source == null || s == null || s.isClosed()) return;
+
+            PlayerState state = source.get();
+            if (state == null) return; // 게임이 아직 준비 전 → 이번 회차는 건너뜀
+
+            if (putLatestState(s.sendQueue, Protocol.state(state))) stats.stateDropped();
+        } catch (RuntimeException e) {
+            log("STATE 만들기 실패: " + e);
+        }
+    }
+
+    /**
+     * 네트워크가 밀려 아직 못 보낸 STATE 가 큐에 있으면 빼 버리고 새 STATE 를 넣는다.
+     * 위치는 최신 값만 의미가 있으므로, 이렇게 하면 큐에서 기다리는 STATE 는 항상 1개 이하다
+     * (다른 메시지는 그대로 순서대로 남는다).
+     * @return 오래된 STATE 를 버렸으면 true
+     */
+    static boolean putLatestState(BlockingQueue<String> queue, String stateLine) {
+        boolean dropped = queue.removeIf(ServerConnection::isStateLine);
+        if (!queue.offer(stateLine)) log("송신 큐가 가득 차서 STATE 버림");
+        return dropped;
+    }
+
+    private void logStats() {
+        try {
+            if (statsLogging) log(stats.report(System.nanoTime()));
+        } catch (RuntimeException e) {
+            log("통계 로그 실패: " + e);
+        }
+    }
+
+    /** 몇 초마다 STATE 통계를 로그로 찍을지 (기본 켬). 컨트롤러는 쓰지 않는 디버그용 */
+    public void setStatsLogging(boolean on) {
+        statsLogging = on;
+    }
+
+    // ==================================================================
+    // 상대 보간
+    // ==================================================================
 
     @Override
     public PlayerState sampleOpponent(long nowNanos) {
-        return null;
+        return opponent.sample(nowNanos);
     }
 
     @Override
     public void clearOpponent() {
+        opponent.clear();
+    }
+
+    // ==================================================================
+    // 보내기 (모두 Protocol 로 한 줄을 만들어 송신 큐에 넣는다)
+    // ==================================================================
+
+    @Override
+    public void login(String nickname) {
+        send(Protocol.login(nickname));
+    }
+
+    @Override
+    public void requestRoomList() {
+        send(Protocol.roomListRequest());
+    }
+
+    @Override
+    public void createRoom(String roomName) {
+        send(Protocol.roomCreate(roomName));
+    }
+
+    @Override
+    public void joinRoom(int roomId) {
+        send(Protocol.roomJoin(roomId));
+    }
+
+    @Override
+    public void leaveRoom() {
+        send(Protocol.leave());
+    }
+
+    @Override
+    public void selectRole(Role role) {
+        send(Protocol.role(role));
+    }
+
+    @Override
+    public void setReady(boolean ready) {
+        send(Protocol.ready(ready));
+    }
+
+    @Override
+    public void sceneDone(SceneId scene) {
+        send(Protocol.sceneDone(scene));
+    }
+
+    @Override
+    public void reachCheckpoint(int index) {
+        send(Protocol.checkpoint(index));
     }
 
     @Override
     public void requestHelp() {
+        send(Protocol.helpRequest());
     }
 
     @Override
     public void acceptHelp() {
+        send(Protocol.helpAccept());
     }
 
     @Override
     public void sendChat(String text) {
+        send(Protocol.chat(text));
+    }
+
+    // ==================================================================
+    // 작은 도구
+    // ==================================================================
+
+    /** 모르는 장면 이름이면 예외 (→ 그 메시지는 건너뜀) */
+    private static SceneId sceneArg(Message m, int i) {
+        SceneId scene = SceneId.parse(m.arg(i));
+        if (scene == null) throw new IllegalArgumentException("모르는 장면: " + m.arg(i));
+        return scene;
+    }
+
+    private static double doubleArgOrZero(Message m, int i) {
+        return m.argOr(i, "").isBlank() ? 0 : m.doubleArg(i);
+    }
+
+    /** 데몬 스레드: 창을 닫아 main 이 끝나면 같이 끝난다 (JVM 이 이 스레드를 기다리지 않음) */
+    private static Thread newDaemonThread(Runnable r, String name) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        return t;
+    }
+
+    private static void joinQuietly(Thread t, long millis) {
+        if (t == null || t == Thread.currentThread()) return;
+        try {
+            t.join(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {
+            // 닫다가 난 오류는 더 할 수 있는 게 없다
+        }
+    }
+
+    static void log(String msg) {
+        System.out.println("[net] " + msg);
     }
 }
