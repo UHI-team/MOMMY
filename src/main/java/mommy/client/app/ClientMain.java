@@ -31,6 +31,8 @@ import mommy.common.Role;
  *   --auto-climb         체크포인트로 순간이동하며 정상까지 자동 진행
  *   --climb-step-ms 2500 순간이동 간격
  *   --snap 폴더          단계마다 창 화면을 PNG 로 저장
+ *   --snap-every 2000    등반 중 2초마다 화면 저장 (인형 위협·채팅 연출 확인)
+ *   --chat 여기!         등반이 시작되면 이 채팅을 한 번 보냄
  *
  * 담당: 팀장
  */
@@ -48,6 +50,8 @@ public class ClientMain {
         boolean autoClimb = false;
         int climbStepMs = 2500;
         File snap = null;
+        int snapEvery = 0;
+        String chat = null;
 
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
@@ -64,6 +68,8 @@ public class ClientMain {
                 case "--auto-climb" -> autoClimb = true;
                 case "--climb-step-ms" -> { climbStepMs = Integer.parseInt(v); i++; }
                 case "--snap" -> { snap = new File(v); i++; }
+                case "--snap-every" -> { snapEvery = Integer.parseInt(v); i++; }
+                case "--chat" -> { chat = v; i++; }
                 default -> System.err.println("모르는 옵션 무시: " + a);
             }
         }
@@ -72,7 +78,7 @@ public class ClientMain {
         final int fPort = port;
         final AutoPilot auto = (autoMode == null) ? null
                 : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
-                        role, sceneMs, autoClimb, climbStepMs, snap);
+                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat);
 
         SwingUtilities.invokeLater(() -> {
             ServerConnection net = new ServerConnection();

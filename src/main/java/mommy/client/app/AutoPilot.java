@@ -62,6 +62,23 @@ public class AutoPilot {
     private Role roleRequested;
     private int snapSeq;
     private Timer climbTimer;
+    private Timer periodicTimer;
+    private int snapEveryMs;
+
+    private String chatText;
+    private boolean chatSent;
+
+    /** 등반 중 snapEveryMs 마다 스크린샷 (0 이면 안 함) */
+    public AutoPilot snapEvery(int ms) {
+        this.snapEveryMs = ms;
+        return this;
+    }
+
+    /** 첫 등반이 시작되면 이 채팅을 한 번 보낸다 (null 이면 안 함) */
+    public AutoPilot chatOnClimb(String text) {
+        this.chatText = text;
+        return this;
+    }
 
     public AutoPilot(Mode mode, String host, int port, String nickname, String roomName, Role wantRole,
                      int sceneMs, boolean autoClimb, int climbStepMs, File snapDir) {
@@ -150,6 +167,17 @@ public class AutoPilot {
 
     void onClimbStart() {
         later(1200, () -> snapshot("climb_start"));
+        if (snapEveryMs > 0 && periodicTimer == null) {
+            // 등반 중에는 일정 간격으로 계속 저장 (인형 위협·채팅 같은 연출 확인용)
+            periodicTimer = new Timer(snapEveryMs, e -> {
+                if (c.isClimbing()) snapshot("climb_t");
+            });
+            periodicTimer.start();
+        }
+        if (chatText != null && !chatSent) {
+            chatSent = true;
+            later(2000, () -> c.sendChat(chatText));
+        }
         if (!autoClimb) return;
         stopClimbTimer();
         climbTimer = new Timer(climbStepMs, e -> climbStep());
