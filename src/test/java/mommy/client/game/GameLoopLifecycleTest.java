@@ -1,0 +1,185 @@
+package mommy.client.game;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+
+import mommy.client.api.MapData;
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+import mommy.common.Role;
+
+/**
+ * 실제 60Hz 루프 스레드로 setup → resume → pause → resume → shutdown → setup ... 을 반복해 본다.
+ *
+ * 담당: 게임플레이팀
+ */
+@Timeout(30)
+class GameLoopLifecycleTest {
+
+    private static void sleep(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    void loopRunsAtAboutSixtyHertzAndPausesAndStops() {
+        PotClimbGame g = new PotClimbGame();
+        AtomicInteger ticks = new AtomicInteger();
+        AtomicReference<String> hookThread = new AtomicReference<>();
+        g.setRepaintHook(() -> {
+            ticks.incrementAndGet();
+            hookThread.set(Thread.currentThread().getName());
+        });
+        g.setup(Role.MOM);
+        sleep(150);
+        assertEquals(0, ticks.get(), "setup 만 하면 루프는 멈춰 있다");
+        assertFalse(g.isLoopAlive());
+
+        g.resume();
+        sleep(1000);
+        int perSecond = ticks.get();
+        assertTrue(perSecond >= 45 && perSecond <= 70, "초당 틱 수 " + perSecond);
+        assertEquals("game-loop", hookThread.get());
+
+        g.pause();
+        sleep(50);
+        int paused = ticks.get();
+        sleep(300);
+        assertEquals(paused, ticks.get(), "pause 중에는 틱이 없다");
+        assertTrue(g.isLoopAlive(), "pause 는 스레드를 끝내지 않는다");
+
+        g.resume();
+        sleep(300);
+        assertTrue(ticks.get() > paused + 10, "resume 후 다시 돈다");
+
+        g.shutdown();
+        assertFalse(g.isLoopAlive());
+        int stopped = ticks.get();
+        sleep(200);
+        assertEquals(stopped, ticks.get());
+        g.shutdown(); // 두 번 불러도 안전
+        g.pause();
+    }
+
+    @Test
+    void repeatedSetupResumePauseShutdownCycles() {
+        PotClimbGame g = new PotClimbGame();
+        AtomicInteger ticks = new AtomicInteger();
+        g.setRepaintHook(ticks::incrementAndGet);
+        for (int round = 0; round < 5; round++) {
+            Role role = (round % 2 == 0) ? Role.MOM : Role.DAD;
+            g.setup(role);
+            assertEquals(0, g.getReachedCheckpoint());
+            assertEquals(g.getMap().spawnX(role), g.getLocalState().x(), 1e-9);
+            g.resume();
+            sleep(120);
+            g.pause();
+            g.resume();
+            sleep(60);
+            if (round % 2 == 0) {
+                g.shutdown();
+            } // 홀수 판은 shutdown 없이 바로 setup (setup 이 이전 루프를 정리해야 한다)
+            assertTrue(ticks.get() > 0);
+        }
+        g.shutdown();
+        sleep(100);
+        assertFalse(g.isLoopAlive());
+        long loops = Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.getName().equals("game-loop") && t.isAlive()).count();
+        assertEquals(0, loops, "루프 스레드가 남으면 안 된다");
+    }
+
+    @Test
+    void pausedTeleportAppliesImmediatelyAndRunningTeleportOnNextTick() {
+        PotClimbGame g = new PotClimbGame();
+        List<Integer> reached = new CopyOnWriteArrayList<>();
+        List<String> listenerThreads = new CopyOnWriteArrayList<>();
+        g.setListener(i -> {
+            reached.add(i);
+            listenerThreads.add(Thread.currentThread().getName());
+        });
+        g.setup(Role.MOM);
+        MapData.Checkpoint cp1 = g.getMap().checkpoint(1);
+        g.teleport(cp1.x(), cp1.y() + 0.5);
+        assertEquals(cp1.y() + 0.5, g.getLocalState().y(), 1e-9, "멈춰 있을 때는 바로 반영");
+        assertTrue(reached.isEmpty(), "판정은 루프 틱에서");
+
+        g.resume();
+        sleep(200);
+        assertEquals(List.of(1), reached);
+        MapData.Checkpoint cp3 = g.getMap().checkpoint(3);
+        g.teleport(cp3.x(), cp3.y() + 0.5); // EDT 대신 테스트 스레드에서 (아무 스레드 허용)
+        sleep(200);
+        assertEquals(List.of(1, 2, 3), reached);
+        assertTrue(listenerThreads.stream().allMatch("game-loop"::equals), "콜백은 게임 루프 스레드에서");
+        g.shutdown();
+    }
+
+    @Test
+    void exceptionInListenerDoesNotStopTheLoop() {
+        PotClimbGame g = new PotClimbGame();
+        AtomicInteger ticks = new AtomicInteger();
+        g.setRepaintHook(ticks::incrementAndGet);
+        g.setListener(i -> {
+            throw new IllegalStateException("일부러 낸 오류 (테스트)");
+        });
+        g.setup(Role.MOM);
+        g.resume();
+        MapData.Checkpoint cp1 = g.getMap().checkpoint(1);
+        g.teleport(cp1.x(), cp1.y() + 0.5);
+        sleep(200);
+        int afterError = ticks.get();
+        sleep(200);
+        assertTrue(ticks.get() > afterError + 5, "콜백에서 예외가 나도 루프는 계속 돈다");
+        assertEquals(1, g.getReachedCheckpoint());
+        g.shutdown();
+    }
+
+    @Test
+    void readersOnOtherThreadsAlwaysSeeCompleteSnapshots() throws InterruptedException {
+        PotClimbGame g = new PotClimbGame();
+        g.setup(Role.DAD);
+        g.resume();
+        List<Throwable> errors = new CopyOnWriteArrayList<>();
+        List<Thread> threads = new ArrayList<>();
+        for (int k = 0; k < 3; k++) {
+            int seed = k;
+            Thread t = new Thread(() -> {
+                try {
+                    for (int i = 0; i < 400; i++) {
+                        PlayerState s = g.getLocalState();
+                        assertNotNull(s);
+                        assertNotNull(g.getCamera());
+                        assertTrue(s.hammerLen() >= GameConfig.HAMMER_MIN_LEN - 0.1
+                                && s.hammerLen() <= GameConfig.HAMMER_MAX_LEN + 0.1);
+                        g.setMouseScreenPosition(100 + (i * 7 + seed) % 600, 100 + (i * 13) % 400);
+                        if (i % 50 == 0) g.teleport(5 + seed, 3);
+                        if (i % 97 == 0) g.setViewportSize(800 + i, 600);
+                        Thread.sleep(1);
+                    }
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            });
+            threads.add(t);
+            t.start();
+        }
+        for (Thread t : threads) t.join();
+        g.shutdown();
+        assertTrue(errors.isEmpty(), "다른 스레드에서 읽기·입력 중 오류: " + errors);
+    }
+}
