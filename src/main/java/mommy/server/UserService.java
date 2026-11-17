@@ -109,7 +109,7 @@ public class UserService extends Thread {
         } catch (EOFException e) {
             reason = "상대가 연결을 닫음";
         } catch (IOException e) {
-            reason = e.getMessage();
+            reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
         } finally {
             cleanup(reason);
         }

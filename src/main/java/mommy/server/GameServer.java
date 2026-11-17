@@ -45,7 +45,6 @@ public class GameServer {
     private final boolean runTimer;
 
     private volatile ServerSocket serverSocket; // 창(EDT)에서도 getPort() 로 읽음
-    private AcceptServer acceptThread;
     private ScheduledExecutorService timer;
 
     // ---- 아래 목록은 서버 락(synchronized)으로 보호 ----
@@ -87,8 +86,7 @@ public class GameServer {
         serverSocket.setReuseAddress(true); // 서버를 껐다 바로 다시 켜도 같은 포트를 쓸 수 있게
         serverSocket.bind(new InetSocketAddress(requestedPort));
 
-        acceptThread = new AcceptServer(this, serverSocket);
-        acceptThread.start();
+        new AcceptServer(this, serverSocket).start(); // 접속 받기 시작
 
         if (runTimer) {
             timer = Executors.newSingleThreadScheduledExecutor(r -> {
