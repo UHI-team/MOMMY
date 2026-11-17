@@ -93,9 +93,8 @@ public class AutoPilot {
         later(300, () -> snapshot("lobby"));
         if (mode == Mode.CREATE) {
             later(500, () -> c.createRoom(roomName));
-        } else {
-            later(500, c::refreshRooms);
         }
+        // JOIN 은 LOGIN 직후 서버가 보내 주는 ROOM_LIST 를 보고 onRoomList 에서 처리한다
     }
 
     void onRoomList(List<RoomSummary> rooms) {
@@ -108,8 +107,10 @@ public class AutoPilot {
                 return;
             }
         }
-        // 아직 방이 없으면 1초 뒤 다시 목록 요청
-        later(1000, c::refreshRooms);
+        // 아직 방이 없으면 1초 뒤 다시 목록 요청 (그 사이 입장했으면 안 함)
+        later(1000, () -> {
+            if (!joinRequested) c.refreshRooms();
+        });
     }
 
     void onRoomState(RoomState room) {
