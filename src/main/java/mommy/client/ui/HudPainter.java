@@ -1,0 +1,141 @@
+package mommy.client.ui;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.awt.geom.RoundRectangle2D;
+
+/**
+ * 등반 화면 HUD (화면초안 ②). 모두 화면 좌표로, 어둠 위에 그린다.
+ *  - 위쪽 띠: "높이 32m | 아빠 41m | 정체 0:12"  (정체가 길어지면 노랑 → 빨강으로 경고)
+ *  - 오른쪽 세로 막대: 바닥(시작)~정상 사이에 두 사람 위치 점, 체크포인트 눈금
+ *  - 아래쪽 띠: 조작 안내 "[E] 끌어올리기 [1] 여기! [2] 기다려! [Enter] 채팅 [M] 소리"
+ *
+ * 담당: 연출·UI팀
+ */
+final class HudPainter {
+
+    static final int TOP_BAR_H = 36;
+    static final int BOTTOM_BAR_H = 34;
+
+    private HudPainter() {
+    }
+
+    /**
+     * 위쪽 띠.
+     *
+     * @param myHeight  내 높이 (m), 모르면 NaN
+     * @param oppLabel  상대 역할 이름 ("아빠")
+     * @param oppHeight 상대 높이 (m), 모르면 NaN
+     * @param stallMs   정체 시간 (ms)
+     * @param muted     음소거 여부
+     */
+    static void paintTopBar(Graphics2D g, int w, double myHeight, String oppLabel, double oppHeight,
+                            long stallMs, boolean muted) {
+        g.setColor(new Color(10, 8, 14, 215));
+        g.fillRect(0, 0, w, TOP_BAR_H);
+        g.setColor(new Color(255, 255, 255, 25));
+        g.drawLine(0, TOP_BAR_H, w, TOP_BAR_H);
+        g.setFont(UiFonts.bold(16));
+        FontMetrics fm = g.getFontMetrics();
+        int y = (TOP_BAR_H - fm.getHeight()) / 2 + fm.getAscent();
+        int x = 16;
+        String sep = "   |   ";
+        x = draw(g, "높이 " + meters(myHeight), x, y, UiStyle.TEXT);
+        x = draw(g, sep, x, y, UiStyle.TEXT_DIM);
+        x = draw(g, oppLabel + " " + meters(oppHeight), x, y, UiStyle.TEXT);
+        x = draw(g, sep, x, y, UiStyle.TEXT_DIM);
+        Color stallColor = stallMs >= 35_000 ? UiStyle.ACCENT_LIGHT : stallMs >= 20_000 ? UiStyle.WARN : UiStyle.TEXT;
+        draw(g, "정체 " + clock(stallMs), x, y, stallColor);
+        if (muted) {
+            String m = "소리 꺼짐";
+            g.setFont(UiFonts.plain(14));
+            g.setColor(UiStyle.TEXT_DIM);
+            g.drawString(m, w - g.getFontMetrics().stringWidth(m) - 50, y);
+        }
+    }
+
+    private static int draw(Graphics2D g, String s, int x, int y, Color c) {
+        g.setColor(c);
+        g.drawString(s, x, y);
+        return x + g.getFontMetrics().stringWidth(s);
+    }
+
+    /** 높이 글자 ("32m", 모르면 "?m") */
+    static String meters(double m) {
+        if (Double.isNaN(m)) return "?m";
+        return Math.round(Math.max(0, m)) + "m";
+    }
+
+    /** ms → "m:ss" */
+    static String clock(long ms) {
+        long s = Math.max(0, ms) / 1000;
+        return (s / 60) + ":" + String.format("%02d", s % 60);
+    }
+
+    /**
+     * 오른쪽 세로 진행 막대.
+     *
+     * @param myFrac  내 위치 0(시작)~1(정상)
+     * @param oppFrac 상대 위치, 모르면 NaN
+     * @param cpFracs 체크포인트 위치들 (0~1)
+     * @param reached 내가 도착한 체크포인트 개수
+     */
+    static void paintProgressBar(Graphics2D g, int w, int h, double myFrac, Color myColor,
+                                 double oppFrac, Color oppColor, double[] cpFracs, int reached) {
+        int x = w - 26, top = TOP_BAR_H + 28, bottom = h - BOTTOM_BAR_H - 28;
+        if (bottom - top < 60) return;
+        g.setColor(new Color(10, 8, 14, 170));
+        g.fill(new RoundRectangle2D.Double(x - 9, top - 10, 18, bottom - top + 20, 12, 12));
+        g.setStroke(new BasicStroke(2f));
+        g.setColor(new Color(255, 255, 255, 70));
+        g.draw(new Line2D.Double(x, top, x, bottom));
+        for (int i = 0; i < cpFracs.length; i++) {
+            double y = bottom - (bottom - top) * clamp(cpFracs[i]);
+            g.setColor(i < reached ? UiStyle.GOLD : new Color(255, 255, 255, 90));
+            g.draw(new Line2D.Double(x - 6, y, x + 6, y));
+        }
+        if (!Double.isNaN(oppFrac)) dot(g, x, bottom - (bottom - top) * clamp(oppFrac), 5, oppColor, false);
+        dot(g, x, bottom - (bottom - top) * clamp(myFrac), 6.5, myColor, true);
+    }
+
+    private static void dot(Graphics2D g, double x, double y, double r, Color c, boolean me) {
+        g.setColor(c);
+        g.fill(new Ellipse2D.Double(x - r, y - r, r * 2, r * 2));
+        g.setColor(me ? Color.WHITE : new Color(0, 0, 0, 160));
+        g.setStroke(new BasicStroke(me ? 2f : 1.2f));
+        g.draw(new Ellipse2D.Double(x - r, y - r, r * 2, r * 2));
+    }
+
+    private static double clamp(double v) {
+        return Double.isNaN(v) ? 0 : Math.max(0, Math.min(1, v));
+    }
+
+    /** 아래쪽 조작 안내 띠 */
+    static void paintKeyGuide(Graphics2D g, int w, int h, boolean muted) {
+        int y0 = h - BOTTOM_BAR_H;
+        g.setColor(new Color(10, 8, 14, 215));
+        g.fillRect(0, y0, w, BOTTOM_BAR_H);
+        g.setColor(new Color(255, 255, 255, 25));
+        g.drawLine(0, y0, w, y0);
+        String[][] keys = {{"[E]", "끌어올리기"}, {"[1]", "여기!"}, {"[2]", "기다려!"}, {"[Enter]", "채팅"},
+                {"[M]", muted ? "소리 켜기" : "소리 끄기"}, {"마우스", "망치"}};
+        g.setFont(UiFonts.plain(14));
+        FontMetrics fm = g.getFontMetrics();
+        int y = y0 + (BOTTOM_BAR_H - fm.getHeight()) / 2 + fm.getAscent();
+        int x = 16;
+        for (String[] k : keys) {
+            g.setFont(UiFonts.bold(14));
+            g.setColor(UiStyle.GOLD);
+            g.drawString(k[0], x, y);
+            x += g.getFontMetrics().stringWidth(k[0]) + 5;
+            g.setFont(UiFonts.plain(14));
+            g.setColor(UiStyle.TEXT);
+            g.drawString(k[1], x, y);
+            x += g.getFontMetrics().stringWidth(k[1]) + 22;
+        }
+    }
+}

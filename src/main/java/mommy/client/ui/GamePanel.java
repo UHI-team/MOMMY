@@ -1,0 +1,647 @@
+package mommy.client.ui;
+
+import java.awt.AlphaComposite;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Cursor;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RadialGradientPaint;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.function.LongSupplier;
+
+import javax.swing.AbstractAction;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.Timer;
+
+import mommy.client.api.CameraView;
+import mommy.client.api.ClimbGame;
+import mommy.client.api.MapData;
+import mommy.client.api.OpponentView;
+import mommy.client.api.UserActions;
+import mommy.client.ui.SoundManager.Sfx;
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+import mommy.common.Role;
+
+/**
+ * 등반 화면 (화면초안 ②). 게임플레이팀의 ClimbGame 이 계산한 값을 읽어서 그리기만 한다.
+ *
+ * 그리기 순서 (render, 뒤 → 앞)
+ *   1) 배경 (밤하늘 그라데이션 + 먼지)                         화면 좌표
+ *   2) 지형 → 체크포인트 → 상대 캐릭터 → 내 캐릭터             월드 좌표 (worldToScreen 변환)
+ *   3) 내 등불의 따뜻한 빛
+ *   4) 어둠 (내 주변은 크게, 상대 주변은 작게, 등불 자리만 뚫림)  화면 좌표
+ *   5) 이름표·체크포인트 이름·화면 밖 상대 화살표                화면 좌표 (글자는 변환 없이!)
+ *   6) 인형 위협
+ *   7) HUD (위 띠, 오른쪽 막대, 아래 안내)
+ *   8) 알림·채팅 기록·손 내밀기 상자·CLEAR
+ *
+ * 입력
+ *   - 마우스 이동/드래그 → game.setMouseScreenPosition (망치 조종)
+ *   - 패널 크기 변경 → game.setViewportSize
+ *   - 키는 SwingClientUi 의 KeyEventDispatcher 가 handleKey 로 넘겨준다 (포커스가 어디 있든 동작)
+ *
+ * 스레드: game 의 값은 게임 루프 스레드가 바꾸지만 불변 스냅샷이라 paintComponent(EDT)에서 읽어도 안전.
+ *         repaint 는 game.setRepaintHook(this::repaint) 로 게임 루프가 부르고, 게임이 멈춰 있을 때도
+ *         연출(알림이 사라지는 것 등)이 움직이도록 33ms 타이머도 repaint 한다.
+ *
+ * 담당: 연출·UI팀 (발표: 허윤)
+ */
+public class GamePanel extends JPanel {
+
+    /** 내 주변 밝은 원 반지름 (m) */
+    static final double LIGHT_RADIUS_M = 4.4;
+    /** 상대 주변 희미한 원 반지름 (m) */
+    static final double OPP_LIGHT_RADIUS_M = 1.8;
+    /** 빛이 없는 곳의 어둠 (0~1) */
+    static final float DARKNESS = 0.94f;
+    /** 최고 높이가 이만큼 올라야 "올랐다"로 본다 (정체 시간 초기화) */
+    private static final double RISE_EPS = 0.1;
+
+    private final UserActions actions;
+    private final SoundManager sound;
+
+    private ClimbGame game;
+    private OpponentView opponent;
+    private String myNickname = "";
+    private Role myRole = Role.MOM;
+    private boolean active;
+    private boolean needsReset = true;
+
+    // ---- 연출 상태 (EDT 에서만) ----
+    private final FadingMessages notices = new FadingMessages(3, 4200);
+    private final FadingMessages chatLog = new FadingMessages(6, 10_000);
+    private final DarknessPainter darkness = new DarknessPainter();
+    private ThreatEffect threat;
+    private String helpFrom;
+    private long helpShownAt;
+    private long clearElapsedMs = -1;
+    private long clearShownAt;
+    private int lastReached;
+
+    // ---- 정체 시간 계산 ----
+    private double bestY = Double.NaN;
+    private long lastRiseAt;
+    private long pausedAt = -1;
+
+    private final DarkButton acceptButton = new DarkButton("손 잡기  [F]", 15);
+    private final JTextField chatField = UiStyle.field("", 30);
+    private final Timer frameTimer = new Timer(33, e -> onFrame());
+    private final Set<Integer> heldKeys = new HashSet<>();
+    private LongSupplier clock = System::currentTimeMillis;
+
+    public GamePanel(UserActions actions, SoundManager sound) {
+        this.actions = actions;
+        this.sound = sound;
+        setLayout(null);
+        setOpaque(true);
+        setBackground(Color.BLACK);
+        setFocusable(true);
+        setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
+
+        acceptButton.setAccent(UiStyle.GOLD);
+        acceptButton.setVisible(false);
+        acceptButton.addActionListener(e -> acceptHelp());
+        add(acceptButton);
+
+        chatField.setVisible(false);
+        chatField.setFont(UiFonts.plain(15));
+        chatField.addActionListener(e -> sendChatFromField());
+        chatField.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "close");
+        chatField.getActionMap().put("close", new AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                closeChat();
+            }
+        });
+        add(chatField);
+
+        MouseAdapter mouse = new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                if (game != null) game.setMouseScreenPosition(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent e) {
+                if (game != null) game.setMouseScreenPosition(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (!chatField.isVisible()) requestFocusInWindow();
+            }
+        };
+        addMouseListener(mouse);
+        addMouseMotionListener(mouse);
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (game != null && getWidth() > 0) game.setViewportSize(getWidth(), getHeight());
+            }
+        });
+    }
+
+    // ==================================================================
+    // SwingClientUi 가 부르는 메서드 (EDT)
+    // ==================================================================
+
+    /** 등반 시작·재개 */
+    public void start(ClimbGame newGame, OpponentView opp, String nickname, Role role) {
+        long now = clock.getAsLong();
+        if (newGame != game || needsReset) {
+            resetStats(now);
+            needsReset = false;
+        } else if (pausedAt >= 0) {
+            lastRiseAt += now - pausedAt; // 컷신 보는 동안은 정체 시간에 넣지 않는다
+        }
+        pausedAt = -1;
+        game = newGame;
+        opponent = opp;
+        myNickname = nickname != null ? nickname : "";
+        myRole = role != null ? role : Role.MOM;
+        if (game != null) {
+            game.setRepaintHook(this::repaint);
+            if (getWidth() > 0) game.setViewportSize(getWidth(), getHeight());
+            lastReached = game.getReachedCheckpoint();
+        }
+        active = true;
+        frameTimer.start();
+        sound.loop(Sfx.DRONE);
+        requestFocusInWindow();
+        repaint();
+    }
+
+    /** 등반 화면을 떠날 때 (컷신·대기실로) */
+    public void stop() {
+        if (!active) return;
+        active = false;
+        pausedAt = clock.getAsLong();
+        frameTimer.stop();
+        sound.stop(Sfx.DRONE);
+        sound.stop(Sfx.HEARTBEAT);
+        threat = null;
+        hideHelp();
+        closeChat();
+        heldKeys.clear();
+        if (game != null) game.setRepaintHook(() -> { });
+    }
+
+    /** 다음 판을 위해 기록을 지운다 (대기실로 돌아갈 때) */
+    public void resetForNewGame() {
+        needsReset = true;
+        notices.clear();
+        chatLog.clear();
+        clearElapsedMs = -1;
+        threat = null;
+        helpFrom = null;
+    }
+
+    public void addNotice(String text, boolean error) {
+        notices.add(text, error ? FadingMessages.Kind.ERROR : FadingMessages.Kind.INFO, clock.getAsLong());
+        repaint();
+    }
+
+    public void addChat(String nickname, String text) {
+        boolean mine = nickname != null && nickname.equals(myNickname);
+        chatLog.add(nickname + ": " + text, mine ? FadingMessages.Kind.CHAT_ME : FadingMessages.Kind.CHAT_OTHER, clock.getAsLong());
+        repaint();
+    }
+
+    public void showHelpRequest(String fromNickname) {
+        helpFrom = fromNickname != null ? fromNickname : "상대";
+        helpShownAt = clock.getAsLong();
+        acceptButton.setVisible(true);
+        doLayout();
+        repaint();
+    }
+
+    public void showThreat(String kind, double x, double y, int durationMs) {
+        threat = new ThreatEffect(kind, x, y, clock.getAsLong(), durationMs);
+        sound.play(Sfx.MOMMY);
+        sound.loop(Sfx.HEARTBEAT);
+        repaint();
+    }
+
+    public void showClear(long elapsedMs) {
+        clearElapsedMs = elapsedMs;
+        clearShownAt = clock.getAsLong();
+        threat = null;
+        hideHelp();
+        sound.stop(Sfx.HEARTBEAT);
+        sound.stop(Sfx.DRONE);
+        sound.play(Sfx.CLEAR);
+        repaint();
+    }
+
+    boolean isActive() {
+        return active;
+    }
+
+    boolean isChatOpen() {
+        return chatField.isVisible();
+    }
+
+    boolean isHelpShown() {
+        return helpFrom != null;
+    }
+
+    /** 테스트용 시계 */
+    void setClock(LongSupplier clock) {
+        this.clock = clock;
+    }
+
+    // ==================================================================
+    // 키 입력 (SwingClientUi 의 KeyEventDispatcher 가 부름)
+    // ==================================================================
+
+    /** 키 하나 처리. 이 화면이 쓴 키면 true (다른 부품으로 안 넘김) */
+    boolean handleKey(KeyEvent e) {
+        if (!active) return false;
+        int code = e.getKeyCode();
+        if (e.getID() == KeyEvent.KEY_RELEASED) {
+            heldKeys.remove(code);
+            return false;
+        }
+        if (e.getID() != KeyEvent.KEY_PRESSED) return false;
+        if (isChatOpen()) {
+            // 채팅 입력 중에는 글자를 입력칸에 그대로 보낸다 (Esc 만 닫기)
+            if (code == KeyEvent.VK_ESCAPE) {
+                closeChat();
+                return true;
+            }
+            return false;
+        }
+        boolean repeat = !heldKeys.add(code); // 꾹 누르고 있을 때 반복되는 입력은 한 번만
+        if (code == KeyEvent.VK_E) {
+            if (!repeat) {
+                actions.requestHelp();
+                addNotice("손을 내밀었다! 상대가 [F]로 잡으면 끌어올린다", false);
+            }
+            return true;
+        }
+        if (code == KeyEvent.VK_F && helpFrom != null) {
+            if (!repeat) acceptHelp();
+            return true;
+        }
+        if (code == KeyEvent.VK_1 || code == KeyEvent.VK_NUMPAD1) {
+            if (!repeat) actions.sendChat("여기!");
+            return true;
+        }
+        if (code == KeyEvent.VK_2 || code == KeyEvent.VK_NUMPAD2) {
+            if (!repeat) actions.sendChat("기다려!");
+            return true;
+        }
+        if (code == KeyEvent.VK_ENTER) {
+            openChat();
+            return true;
+        }
+        if (code == KeyEvent.VK_M) {
+            if (!repeat) {
+                boolean muted = sound.toggleMute();
+                addNotice(muted ? "소리를 껐다" : "소리를 켰다", false);
+            }
+            return true;
+        }
+        if (!repeat && game != null) game.keyPressed(code); // F9 디버그 순간이동 등
+        return false;
+    }
+
+    private void acceptHelp() {
+        if (helpFrom == null) return;
+        actions.acceptHelp();
+        hideHelp();
+    }
+
+    private void hideHelp() {
+        helpFrom = null;
+        acceptButton.setVisible(false);
+    }
+
+    private void openChat() {
+        chatField.setText("");
+        chatField.setVisible(true);
+        doLayout();
+        chatField.requestFocusInWindow();
+        repaint();
+    }
+
+    private void closeChat() {
+        if (!chatField.isVisible()) return;
+        chatField.setVisible(false);
+        requestFocusInWindow();
+        repaint();
+    }
+
+    private void sendChatFromField() {
+        String text = chatField.getText().trim();
+        if (!text.isEmpty()) {
+            if (text.length() > GameConfig.CHAT_MAX) text = text.substring(0, GameConfig.CHAT_MAX);
+            actions.sendChat(text);
+        }
+        closeChat();
+    }
+
+    @Override
+    public void doLayout() {
+        int w = getWidth(), h = getHeight();
+        acceptButton.setBounds(helpBoxX() + (HELP_W - 190) / 2, helpBoxY() + 68, 190, 40);
+        int fw = Math.min(460, w - 32);
+        chatField.setBounds(16, h - HudPainter.BOTTOM_BAR_H - 46, fw, 36);
+    }
+
+    // 손 내밀기 상자: 오른쪽 아래 (가운데의 내 캐릭터와 위쪽의 상대를 가리지 않게)
+    private static final int HELP_W = 420, HELP_H = 120;
+
+    private int helpBoxX() {
+        return Math.max(16, getWidth() - 60 - HELP_W);
+    }
+
+    private int helpBoxY() {
+        return Math.max(HudPainter.TOP_BAR_H + 10, getHeight() - HudPainter.BOTTOM_BAR_H - 20 - HELP_H);
+    }
+
+    // ==================================================================
+    // 매 프레임 (33ms 타이머)
+    // ==================================================================
+
+    private void onFrame() {
+        long now = clock.getAsLong();
+        if (game != null) {
+            int r = game.getReachedCheckpoint();
+            if (r > lastReached) {
+                lastReached = r;
+                sound.play(Sfx.CHIME);
+            }
+        }
+        if (threat != null && !threat.isActive(now)) {
+            threat = null;
+            sound.stop(Sfx.HEARTBEAT);
+        }
+        if (helpFrom != null && now - helpShownAt > GameConfig.HELP_TIMEOUT_MS) hideHelp();
+        repaint();
+    }
+
+    private void resetStats(long now) {
+        bestY = Double.NaN;
+        lastRiseAt = now;
+        pausedAt = -1;
+        lastReached = 0;
+    }
+
+    /** 내 최고 높이가 올랐는지 보고 정체 시간 기준을 갱신 */
+    private void updateStall(PlayerState me, long now) {
+        if (me == null) return;
+        if (Double.isNaN(bestY)) {
+            bestY = me.y();
+            lastRiseAt = now;
+        } else if (me.y() > bestY + RISE_EPS) {
+            bestY = me.y();
+            lastRiseAt = now;
+        }
+    }
+
+    // ==================================================================
+    // 그리기
+    // ==================================================================
+
+    @Override
+    protected void paintComponent(Graphics g0) {
+        Graphics2D g = (Graphics2D) g0.create();
+        try {
+            render(g, getWidth(), getHeight(), clock.getAsLong());
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** 등반 화면 한 장 (테스트에서도 이 메서드로 BufferedImage 에 그린다) */
+    void render(Graphics2D g, int w, int h, long now) {
+        UiStyle.smooth(g);
+        MapData map = game != null ? game.getMap() : null;
+        CameraView cam = game != null ? game.getCamera() : null;
+        PlayerState me = game != null ? game.getLocalState() : null;
+        PlayerState opp = opponent != null ? opponent.sample() : null;
+        Role oppRole = opponent != null && opponent.role() != null ? opponent.role() : myRole.other();
+        int reached = game != null ? game.getReachedCheckpoint() : 0;
+        updateStall(me, now);
+
+        // 1) 배경
+        TerrainPainter.paintBackground(g, w, h, cam, map, now);
+
+        if (cam != null) {
+            // 2) 월드 좌표로 그리기
+            AffineTransform screen = g.getTransform();
+            g.transform(cam.worldToScreen(w, h));
+            TerrainPainter.paintTerrain(g, map);
+            TerrainPainter.paintCheckpoints(g, map, reached, now);
+            if (opp != null) CharacterPainter.paint(g, opp, oppRole, 0.88f);
+            if (me != null) CharacterPainter.paint(g, me, myRole, 1f);
+            g.setTransform(screen);
+
+            // 3) 내 등불의 따뜻한 빛
+            double ppm = cam.pixelsPerMeter();
+            float flicker = (float) (1 + 0.025 * Math.sin(now / 130.0) + 0.015 * Math.sin(now / 47.0));
+            double myR = Math.max(150, Math.min(Math.max(w, h) * 0.45, LIGHT_RADIUS_M * ppm)) * flicker;
+            Point2D.Double mp = me != null ? cam.toScreen(me.x(), me.y() + 0.3, w, h) : new Point2D.Double(w / 2.0, h / 2.0);
+            if (me != null) {
+                g.setPaint(new RadialGradientPaint(mp, (float) myR, new float[]{0f, 1f},
+                        new Color[]{new Color(255, 196, 130, 34), new Color(255, 196, 130, 0)}));
+                g.fill(new Ellipse2D.Double(mp.x - myR, mp.y - myR, myR * 2, myR * 2));
+            }
+
+            // 4) 어둠
+            List<DarknessPainter.Light> lights = new ArrayList<>(TerrainPainter.lanternLights(map, cam, w, h, reached, now));
+            if (me != null) lights.add(new DarknessPainter.Light(mp.x, mp.y, myR, 1f));
+            Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.3, w, h) : null;
+            if (op != null) lights.add(new DarknessPainter.Light(op.x, op.y, Math.max(60, OPP_LIGHT_RADIUS_M * ppm), 0.55f));
+            float dark = DARKNESS;
+            if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0)); // 동이 트듯 밝아짐
+            darkness.paint(g, w, h, lights, dark);
+
+            // 5) 글자들 (변환 없이 화면 좌표로)
+            TerrainPainter.paintCheckpointLabels(g, map, cam, w, h, reached);
+            if (opp != null) {
+                String oppName = (opponent != null ? opponent.nickname() : "상대") + " (" + oppRole.label() + ")";
+                if (op.x < 0 || op.x > w || op.y < HudPainter.TOP_BAR_H || op.y > h - HudPainter.BOTTOM_BAR_H) {
+                    paintOffscreenArrow(g, w, h, op, oppName, UiStyle.roleColor(oppRole), me != null ? opp.y() - me.y() : 0);
+                } else {
+                    CharacterPainter.paintNameTag(g, cam, w, h, opp, oppName, UiStyle.roleColor(oppRole), 0.95f);
+                }
+            }
+            if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
+
+            // 6) 인형 위협
+            if (threat != null) threat.paint(g, cam, w, h, now);
+        } else {
+            g.setColor(new Color(3, 2, 8));
+            g.fillRect(0, 0, w, h);
+            g.setFont(UiFonts.plain(18));
+            g.setColor(UiStyle.TEXT_DIM);
+            String s = "등반 준비 중…";
+            g.drawString(s, (w - g.getFontMetrics().stringWidth(s)) / 2, h / 2);
+        }
+
+        // 7) HUD
+        double base = map != null ? map.spawnY() : 0;
+        double summitY = summitY(map);
+        double myH = me != null ? me.y() - base : Double.NaN;
+        double oppH = opp != null ? opp.y() - base : Double.NaN;
+        long stall = (pausedAt >= 0 ? pausedAt : now) - lastRiseAt;
+        if (clearElapsedMs >= 0 || (game != null && game.isAtSummit())) stall = 0;
+        HudPainter.paintTopBar(g, w, myH, oppRole.label(), oppH, stall, sound.isMuted());
+        double range = Math.max(1, summitY - base);
+        double[] cps = new double[map != null ? map.checkpoints().size() : 0];
+        for (int i = 0; i < cps.length; i++) cps[i] = (map.checkpoints().get(i).y() - base) / range;
+        HudPainter.paintProgressBar(g, w, h,
+                me != null ? (me.y() - base) / range : 0, UiStyle.roleColor(myRole),
+                opp != null ? (opp.y() - base) / range : Double.NaN, UiStyle.roleColor(oppRole), cps, reached);
+        HudPainter.paintKeyGuide(g, w, h, sound.isMuted());
+
+        // 8) 알림·채팅·손 내밀기·CLEAR
+        ToastOverlay.paintToasts(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
+        paintChatLog(g, w, h, now);
+        if (helpFrom != null) paintHelpBox(g, w, now);
+        if (clearElapsedMs >= 0) paintClear(g, w, h, now);
+    }
+
+    private static double summitY(MapData map) {
+        if (map == null) return 1;
+        MapData.Checkpoint top = map.checkpoint(GameConfig.SUMMIT_INDEX);
+        return top != null ? top.y() : map.height();
+    }
+
+    /** 화면 밖에 있는 상대 쪽을 가리키는 화살표 + 이름 + 높이 차 */
+    private void paintOffscreenArrow(Graphics2D g, int w, int h, Point2D.Double p, String name, Color color, double dy) {
+        double cx = w / 2.0, cy = h / 2.0;
+        double ang = Math.atan2(p.y - cy, p.x - cx);
+        double margin = 34;
+        double ex = Math.max(margin, Math.min(w - margin - 30, p.x));
+        double ey = Math.max(HudPainter.TOP_BAR_H + margin, Math.min(h - HudPainter.BOTTOM_BAR_H - margin, p.y));
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.translate(ex, ey);
+        g2.rotate(ang);
+        Path2D tri = new Path2D.Double();
+        tri.moveTo(14, 0);
+        tri.lineTo(-8, -9);
+        tri.lineTo(-8, 9);
+        tri.closePath();
+        g2.setColor(color);
+        g2.fill(tri);
+        g2.setColor(Color.BLACK);
+        g2.setStroke(new BasicStroke(1.5f));
+        g2.draw(tri);
+        g2.dispose();
+        String label = name + (Math.abs(dy) >= 1 ? (dy > 0 ? "  ↑" : "  ↓") + Math.round(Math.abs(dy)) + "m" : "");
+        g.setFont(UiFonts.bold(13));
+        FontMetrics fm = g.getFontMetrics();
+        int tw = fm.stringWidth(label);
+        int tx = (int) Math.max(6, Math.min(w - tw - 40, ex - tw / 2.0));
+        int ty = (int) (ey + (ey < h / 2.0 ? 30 : -18));
+        g.setColor(new Color(0, 0, 0, 160));
+        g.fillRoundRect(tx - 6, ty - fm.getAscent() - 3, tw + 12, fm.getHeight() + 4, 8, 8);
+        g.setColor(color);
+        g.drawString(label, tx, ty);
+    }
+
+    /** 왼쪽 아래 채팅 기록 (최근 몇 줄, 서서히 사라짐) */
+    private void paintChatLog(Graphics2D g, int w, int h, long now) {
+        List<FadingMessages.Entry> lines = chatLog.visible(now);
+        if (lines.isEmpty()) return;
+        g.setFont(UiFonts.plain(15));
+        FontMetrics fm = g.getFontMetrics();
+        int lineH = fm.getHeight() + 6;
+        int y = h - HudPainter.BOTTOM_BAR_H - 14 - (isChatOpen() ? 46 : 0);
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            FadingMessages.Entry e = lines.get(i);
+            float a = chatLog.alpha(e, now);
+            String text = e.text();
+            int colon = text.indexOf(": ");
+            String nick = colon >= 0 ? text.substring(0, colon + 1) : "";
+            String body = colon >= 0 ? text.substring(colon + 1) : text;
+            int tw = fm.stringWidth(text);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setComposite(AlphaComposite.SrcOver.derive(a));
+            g2.setColor(new Color(0, 0, 0, 150));
+            g2.fillRoundRect(12, y - fm.getAscent() - 3, tw + 16, fm.getHeight() + 4, 8, 8);
+            g2.setColor(e.kind() == FadingMessages.Kind.CHAT_ME ? UiStyle.roleColor(myRole)
+                    : UiStyle.roleColor(opponent != null ? opponent.role() : myRole.other()));
+            g2.drawString(nick, 20, y);
+            g2.setColor(UiStyle.TEXT);
+            g2.drawString(body, 20 + fm.stringWidth(nick), y);
+            g2.dispose();
+            y -= lineH;
+        }
+    }
+
+    /** 상대가 손을 내밀었을 때의 안내 상자 + 남은 시간 막대 ([손 잡기] 버튼은 진짜 버튼) */
+    private void paintHelpBox(Graphics2D g, int w, long now) {
+        int bw = HELP_W, bh = HELP_H, x = helpBoxX(), y = helpBoxY();
+        float pulse = (float) (0.5 + 0.5 * Math.sin(now / 160.0));
+        g.setColor(new Color(12, 10, 16, 225));
+        g.fillRoundRect(x, y, bw, bh, 16, 16);
+        g.setStroke(new BasicStroke(2f));
+        g.setColor(UiStyle.mix(UiStyle.GOLD, Color.WHITE, pulse * 0.4));
+        g.drawRoundRect(x, y, bw, bh, 16, 16);
+        g.setFont(UiFonts.bold(18));
+        FontMetrics fm = g.getFontMetrics();
+        String roleName = opponent != null && opponent.role() != null ? opponent.role().label() : "상대";
+        String s = helpFrom + "(" + roleName + ")이(가) 손을 내밀었다!";
+        g.setColor(UiStyle.TEXT);
+        g.drawString(s, x + (bw - fm.stringWidth(s)) / 2, y + 32);
+        double left = 1 - (now - helpShownAt) / (double) GameConfig.HELP_TIMEOUT_MS;
+        left = Math.max(0, Math.min(1, left));
+        g.setColor(new Color(255, 255, 255, 40));
+        g.fillRoundRect(x + 30, y + 50, bw - 60, 8, 8, 8);
+        g.setColor(UiStyle.GOLD);
+        g.fillRoundRect(x + 30, y + 50, (int) ((bw - 60) * left), 8, 8, 8);
+    }
+
+    /** 둘 다 정상 도착: CLEAR + 걸린 시간 */
+    private void paintClear(Graphics2D g, int w, int h, long now) {
+        float t = (float) Math.min(1, (now - clearShownAt) / 1200.0);
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setComposite(AlphaComposite.SrcOver.derive(t));
+        g2.setColor(new Color(0, 0, 0, 120));
+        g2.fillRect(0, 0, w, h);
+        g2.setFont(UiFonts.bold(76));
+        FontMetrics fm = g2.getFontMetrics();
+        String title = "CLEAR";
+        int tx = (w - fm.stringWidth(title)) / 2, ty = h / 2 - 10;
+        g2.setPaint(new RadialGradientPaint(new Point2D.Double(w / 2.0, ty - 25), 260f,
+                new float[]{0f, 1f}, new Color[]{new Color(255, 210, 120, 90), new Color(255, 210, 120, 0)}));
+        g2.fill(new Ellipse2D.Double(w / 2.0 - 260, ty - 285, 520, 520));
+        g2.setColor(new Color(0, 0, 0, 180));
+        g2.drawString(title, tx + 3, ty + 3);
+        g2.setColor(UiStyle.GOLD);
+        g2.drawString(title, tx, ty);
+        g2.setFont(UiFonts.bold(22));
+        fm = g2.getFontMetrics();
+        String time = "걸린 시간  " + HudPainter.clock(clearElapsedMs);
+        g2.setColor(UiStyle.TEXT);
+        g2.drawString(time, (w - fm.stringWidth(time)) / 2, ty + 48);
+        g2.setFont(UiFonts.plain(17));
+        fm = g2.getFontMetrics();
+        String sub = "어둠이 걷히고, 아침이 밝아 온다…";
+        g2.setColor(UiStyle.TEXT_DIM);
+        g2.drawString(sub, (w - fm.stringWidth(sub)) / 2, ty + 82);
+        g2.dispose();
+    }
+}

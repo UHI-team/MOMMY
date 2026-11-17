@@ -1,0 +1,208 @@
+package mommy.client.ui;
+
+import java.io.BufferedInputStream;
+import java.io.InputStream;
+import java.net.URL;
+import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.AudioInputStream;
+import javax.sound.sampled.AudioSystem;
+import javax.sound.sampled.Clip;
+import javax.sound.sampled.LineEvent;
+
+/**
+ * 효과음·배경음 재생 (javax.sound.sampled).
+ *
+ * - 소리는 SoundSynth 가 코드로 합성한다. 단, src/main/resources/mommy/client/ui/sound/<이름>.wav 가
+ *   있으면 그 파일을 먼저 쓴다(나중에 진짜 "마미~" 녹음을 넣을 수 있게). 이름은 Sfx 의 fileName.
+ * - 재생 준비(Clip 열기)는 수십 ms 걸릴 수 있어서 "sound" 스레드 하나에서 처리한다. 그래서 EDT 가 멈추지 않는다.
+ * - 오디오 장치가 없거나 실패해도 예외를 밖으로 던지지 않는다(게임은 소리 없이 계속).
+ * - [M] 음소거: 반복 소리는 멈추되 "틀어야 하는 반복 소리" 목록은 기억했다가 음소거를 풀면 다시 튼다.
+ *
+ * 담당: 연출·UI팀
+ */
+public class SoundManager {
+
+    /** 소리 목록. fileName 은 덮어쓸 wav 파일 이름 */
+    public enum Sfx {
+        DRONE("drone"),         // 등반 배경음 (반복)
+        HEARTBEAT("heartbeat"), // 인형 위협 동안 심장 박동 (반복)
+        JUMPSCARE("jumpscare"), // 추락 컷신 점프스케어
+        MOMMY("mommy"),         // "마미~" 모티프
+        CHIME("chime"),         // 체크포인트 도착
+        CLEAR("clear"),         // 정상 도착
+        RING("ring");           // 프롤로그 전화벨
+
+        public final String fileName;
+
+        Sfx(String fileName) {
+            this.fileName = fileName;
+        }
+    }
+
+    /** 재생할 소리 한 개 (형식 + PCM 바이트) */
+    private record Sound(AudioFormat format, byte[] data) {
+    }
+
+    private final boolean enabled;
+    private final ExecutorService worker;
+
+    // 아래 셋은 sound 스레드에서만 만진다
+    private final Map<Sfx, Sound> cache = new EnumMap<>(Sfx.class);
+    private final Map<Sfx, Clip> loops = new EnumMap<>(Sfx.class);
+    private final Set<Sfx> wantedLoops = EnumSet.noneOf(Sfx.class);
+
+    private volatile boolean muted;
+    private volatile boolean broken;   // 오디오 장치를 못 쓰는 환경이면 true (다시 시도하지 않음)
+
+    public SoundManager() {
+        this(true);
+    }
+
+    private SoundManager(boolean enabled) {
+        this.enabled = enabled;
+        if (enabled) {
+            worker = Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "sound");
+                t.setDaemon(true);
+                return t;
+            });
+        } else {
+            worker = null;
+        }
+    }
+
+    /** 아무 소리도 내지 않는 버전 (테스트용) */
+    public static SoundManager silent() {
+        return new SoundManager(false);
+    }
+
+    /** 한 번 재생 */
+    public void play(Sfx sfx) {
+        run(() -> startClip(sfx, false));
+    }
+
+    /** 반복 재생 시작 (이미 돌고 있으면 그대로) */
+    public void loop(Sfx sfx) {
+        run(() -> {
+            wantedLoops.add(sfx);
+            if (!muted && !loops.containsKey(sfx)) {
+                Clip c = startClip(sfx, true);
+                if (c != null) loops.put(sfx, c);
+            }
+        });
+    }
+
+    /** 반복 재생 멈춤 */
+    public void stop(Sfx sfx) {
+        run(() -> {
+            wantedLoops.remove(sfx);
+            close(loops.remove(sfx));
+        });
+    }
+
+    /** 반복 소리 모두 멈춤 */
+    public void stopAllLoops() {
+        run(() -> {
+            wantedLoops.clear();
+            for (Clip c : loops.values()) close(c);
+            loops.clear();
+        });
+    }
+
+    /** 음소거 켜기/끄기. 바뀐 뒤 상태(true = 음소거)를 돌려준다 */
+    public boolean toggleMute() {
+        muted = !muted;
+        boolean nowMuted = muted;
+        run(() -> {
+            if (nowMuted) {
+                for (Clip c : loops.values()) close(c);
+                loops.clear();
+            } else {
+                for (Sfx s : wantedLoops) {
+                    if (!loops.containsKey(s)) {
+                        Clip c = startClip(s, true);
+                        if (c != null) loops.put(s, c);
+                    }
+                }
+            }
+        });
+        return nowMuted;
+    }
+
+    public boolean isMuted() {
+        return muted;
+    }
+
+    // ------------------------------------------------------------------
+
+    private void run(Runnable job) {
+        if (!enabled || broken) return;
+        try {
+            worker.execute(job);
+        } catch (Exception e) {
+            // 종료 중 등: 무시
+        }
+    }
+
+    /** sound 스레드에서: Clip 을 열고 재생. 실패하면 null */
+    private Clip startClip(Sfx sfx, boolean loop) {
+        if (muted || broken) return null;
+        try {
+            Sound s = load(sfx);
+            Clip clip = AudioSystem.getClip();
+            clip.open(s.format(), s.data(), 0, s.data().length);
+            if (loop) {
+                clip.loop(Clip.LOOP_CONTINUOUSLY);
+            } else {
+                clip.addLineListener(e -> {
+                    if (e.getType() == LineEvent.Type.STOP) run(() -> close(clip));
+                });
+                clip.start();
+            }
+            return clip;
+        } catch (IllegalArgumentException | SecurityException | LinkageError e) {
+            // 이 형식을 재생할 장치가 아예 없음 → 이후로는 시도하지 않는다
+            broken = true;
+            System.err.println("[UI] 소리를 낼 수 없어 소리 없이 진행합니다: " + e);
+            return null;
+        } catch (Exception e) {
+            // 장치가 잠깐 바쁨 등 → 이번 소리만 건너뜀
+            System.err.println("[UI] 소리 재생 실패 (" + sfx + "): " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** 소리 데이터: wav 리소스가 있으면 그것, 없으면 합성. 한 번 만들면 저장해 둔다 */
+    private Sound load(Sfx sfx) throws Exception {
+        Sound s = cache.get(sfx);
+        if (s != null) return s;
+        URL url = SoundManager.class.getResource("sound/" + sfx.fileName + ".wav");
+        if (url != null) {
+            try (InputStream in = new BufferedInputStream(url.openStream());
+                 AudioInputStream ais = AudioSystem.getAudioInputStream(in)) {
+                s = new Sound(ais.getFormat(), ais.readAllBytes());
+            }
+        } else {
+            s = new Sound(SoundSynth.FORMAT, SoundSynth.make(sfx));
+        }
+        cache.put(sfx, s);
+        return s;
+    }
+
+    private static void close(Clip c) {
+        if (c == null) return;
+        try {
+            c.stop();
+            c.close();
+        } catch (Exception e) {
+            // 무시
+        }
+    }
+}
