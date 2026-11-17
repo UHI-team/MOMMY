@@ -65,7 +65,7 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 | HELP_REQ | C→S | `HELP_REQ` | `HELP_REQ` | 위에 있는 사람이 E 키. 서버: 위치 확인 후 아래 사람에게 전달, 안 되면 ERROR HELP_INVALID |
 | HELP_REQ | S→C | `HELP_REQ\|playerId\|닉네임` | `HELP_REQ\|1\|허윤` | 아래 사람 화면에 [수락] 표시 |
 | HELP_ACCEPT | C→S | `HELP_ACCEPT` | `HELP_ACCEPT` | 서버: 10초 안인지, 거리·높이 조건을 최신 위치로 다시 판정 |
-| HELP_RESULT | S→C | `HELP_RESULT\|대상playerId\|성공\|x\|y\|이유` | `HELP_RESULT\|2\|1\|4.100\|31.300\|` | 성공이면 대상 클라이언트가 (x, y)로 순간이동 |
+| HELP_RESULT | S→C | `HELP_RESULT\|대상playerId\|성공\|x\|y\|이유` | `HELP_RESULT\|2\|1\|4.100\|31.300\|` / 실패 `HELP_RESULT\|2\|0\|0.000\|0.000\|너무 멀어요` | 성공이면 대상 클라이언트가 (x, y)로 순간이동. 성공해도 손 내민 사람에게 HELP_REQ 응답은 따로 없다 |
 | THREAT | S→C | `THREAT\|종류\|x\|y\|지속ms` | `THREAT\|DOLL\|3.000\|12.000\|4000` | 둘 다 오래 못 올라가면 두 화면에 동시에 인형 등장 |
 | CHAT | C→S | `CHAT\|내용` | `CHAT\|여기!` | 빠른 신호("여기!", "기다려!")도 채팅으로 보냄 |
 | CHAT | S→C | `CHAT\|playerId\|닉네임\|내용` | `CHAT\|2\|이성수\|기다려!` | 방 안 두 사람 모두에게 (보낸 사람 포함) |
@@ -102,7 +102,10 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 | 판정 | 조건 |
 |---|---|
 | 끌어올려주기 | 도와주는 사람 y − 도움받는 사람 y ≥ 1.0m, 두 사람 거리 ≤ 8.0m, 둘 다 정상 전, 손 내민 뒤 10초 안에 수락. 성공하면 도와준 사람 위치에서 1.3m 위로 이동 |
-| 인형 위협 | 등반 중 45초 동안 두 사람 모두 최고 높이를 1.0m 이상 못 올리면 THREAT. 위치는 더 낮은 사람 근처. 한 번 나오면 20초 쉼. 정상에 도착한 사람은 계산에서 뺌 |
+| 인형 위협 | 등반 중 45초 동안 두 사람 모두 최고 높이를 1.0m 이상 못 올리면 THREAT. 위치는 더 낮은 사람 위치에서 x+1.5m, y+1.0m. 한 번 나오면 20초 쉼. 정상에 도착한 사람은 계산에서 뺌 |
+
+전용 오류 코드가 없는 경우: 게임 중 ROLE·READY → `ROOM_PLAYING`, 방 안에서 ROOM_CREATE·ROOM_JOIN → `BAD_REQUEST`, 방 밖의 LEAVE·STATE → 조용히 무시.
+체크포인트 스토리 컷신 중에 도착한 CHECKPOINT 도 기록하고 CLIMB_START 직후 다시 판정하므로, CLIMB_START 바로 뒤에 CLEAR 가 올 수 있다.
 
 ## 5. 한 판 예시 (서버 로그 모양)
 
@@ -116,7 +119,8 @@ C2→S  ROLE|DAD   C1→S READY|1   C2→S READY|1
 S→C*  START|1
 S→C*  SCENE_PLAY|PROLOGUE
 C1→S  SCENE_DONE|PROLOGUE           S→C*  SCENE_PROGRESS|PROLOGUE|1|2
-C2→S  SCENE_DONE|PROLOGUE           S→C*  SCENE_PLAY|PIZZERIA
+C2→S  SCENE_DONE|PROLOGUE           S→C*  SCENE_PROGRESS|PROLOGUE|2|2
+                                    S→C*  SCENE_PLAY|PIZZERIA
 …
 S→C*  CLIMB_START
 C1→S  STATE|2.000|1.000|…           S→C2  STATE|1|2.000|1.000|…   (초당 30번씩 양쪽)

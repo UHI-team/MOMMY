@@ -176,7 +176,10 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void requestHelp() {
-        if (climbing) net.requestHelp();
+        if (!climbing) return;
+        net.requestHelp();
+        // 서버는 성공해도 손 내민 사람에게 답을 주지 않으므로(조건이 안 맞으면 ERROR 만 옴) 여기서 알린다
+        ui.showNotice(opponentView.nickname() + "에게 손을 내밀었다");
     }
 
     @Override
