@@ -83,6 +83,22 @@ tasks.register('runClient', JavaExec) {
     mainClass = 'mommy.client.app.ClientMain'
 }
 
+// ./gradlew runSandbox           게임플레이만 단독으로 (서버·UI 없이 항아리 조작 연습)
+tasks.register('runSandbox', JavaExec) {
+    group = 'mommy'
+    description = '항아리 조작만 단독으로 실행한다 (게임플레이팀 디버그 화면)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'mommy.client.game.GameSandbox'
+}
+
+// ./gradlew runUiPreview         가짜 데이터로 화면들을 미리 보기
+tasks.register('runUiPreview', JavaExec) {
+    group = 'mommy'
+    description = '가짜 데이터로 로비·등반·컷신 화면을 미리 본다 (연출·UI팀)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'mommy.client.ui.UiPreview'
+}
+
 // ./gradlew installDist 를 하면 build/install/mommy-client/bin 아래에
 // mommy-client, mommy-server 실행 스크립트(맥·리눅스용, 윈도우용 .bat)가 같이 생긴다.
 // Gradle 없이 클라이언트를 여러 개 띄울 때 쓴다.
