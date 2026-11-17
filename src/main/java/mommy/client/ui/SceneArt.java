@@ -1,0 +1,84 @@
+package mommy.client.ui;
+
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+
+/**
+ * 컷신 그림 공장. 그림 이름(Art)을 받아 Java2D 로 직접 그린 BufferedImage 를 만들어 준다.
+ * 화면(JavaFX·Swing)과 분리되어 있어서 화면 없는 테스트(headless)에서도 PNG 로 뽑아 확인할 수 있다.
+ * JavaFX 쪽에서는 SwingFXUtils.toFXImage 로 바꿔서 보여 준다.
+ *
+ * 모든 그림은 1280×720 기준 좌표로 그리고, 요청한 크기에 맞게 g.scale 로 늘리거나 줄인다.
+ * 실제 그리는 코드는 장(場)별로 나눠 두었다:
+ *   NightArt(밤의 집·전화·침실), PizzeriaArt(피자가게·인형·추락), MemoryArt(기억 조각), MorningArt(아침)
+ *
+ * 담당: 연출·UI팀
+ */
+public final class SceneArt {
+
+    public static final int BASE_W = 1280;
+    public static final int BASE_H = 720;
+
+    /** 컷신 그림 목록 */
+    public enum Art {
+        HOUSE_NIGHT,    // 밤, 불 켜진 창문에 엄마·아빠 실루엣
+        PHONE,          // 울리는 전화기
+        PIZZERIA_RAIN,  // 비 오는 밤의 피자가게 간판
+        DARK_INSIDE,    // 손전등 원뿔 속 어두운 가게 안
+        DOLL_IN_DARK,   // 손전등 끝에 앉아 있는 인형 실루엣, 빛나는 눈
+        DOLL_CLOSE,     // 더 가까이 다가온 인형
+        DOLL_SCARE,     // 점프스케어 (인형 얼굴이 화면 가득)
+        FALLING,        // 어둠 속으로 떨어지는 두 사람
+        CLIFF_BOTTOM,   // 낭떠러지 아래, 항아리에 들어간 엄마·아빠
+        MEMORY_DRAWING, // 기억 조각 1: 아들의 크레용 그림
+        MEMORY_PHOTO,   // 기억 조각 2: 인형을 안은 아들 사진
+        MEMORY_SHOE,    // 기억 조각 3: 바위 틈의 작은 운동화
+        SUNRISE,        // 정상의 일출
+        DOLL_SUNLIGHT,  // 햇빛 속의 인형
+        WALK_HOME,      // 셋이 집으로
+        BEDROOM_NIGHT,  // 밤의 침실, 잠에서 깬 엄마
+        BEDROOM_DOLL,   // 침실 구석 의자 위의 인형
+        BLACK           // 어둠 (빛나는 두 눈만)
+    }
+
+    private SceneArt() {
+    }
+
+    /** 그림 한 장을 w×h 크기로 그려서 돌려준다 */
+    public static BufferedImage render(Art art, int w, int h) {
+        BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        try {
+            UiStyle.smooth(g);
+            g.scale(w / (double) BASE_W, h / (double) BASE_H);
+            switch (art) {
+                case HOUSE_NIGHT -> NightArt.house(g);
+                case PHONE -> NightArt.phone(g);
+                case BEDROOM_NIGHT -> NightArt.bedroom(g, false);
+                case BEDROOM_DOLL -> NightArt.bedroom(g, true);
+                case BLACK -> NightArt.black(g);
+                case PIZZERIA_RAIN -> PizzeriaArt.exterior(g);
+                case DARK_INSIDE -> PizzeriaArt.inside(g);
+                case DOLL_IN_DARK -> PizzeriaArt.dollInDark(g, false);
+                case DOLL_CLOSE -> PizzeriaArt.dollInDark(g, true);
+                case DOLL_SCARE -> PizzeriaArt.scare(g);
+                case FALLING -> PizzeriaArt.falling(g);
+                case CLIFF_BOTTOM -> PizzeriaArt.cliffBottom(g);
+                case MEMORY_DRAWING -> MemoryArt.drawing(g);
+                case MEMORY_PHOTO -> MemoryArt.photo(g);
+                case MEMORY_SHOE -> MemoryArt.shoe(g);
+                case SUNRISE -> MorningArt.sunrise(g);
+                case DOLL_SUNLIGHT -> MorningArt.dollSunlight(g);
+                case WALK_HOME -> MorningArt.walkHome(g);
+            }
+            // 모든 그림에 공통으로: 가장자리 어둡게 + 필름 잡티
+            if (art != Art.BLACK) {
+                ArtKit.vignette(g, art == Art.DOLL_SCARE ? 0.9 : 0.65);
+                ArtKit.grain(g, art.ordinal() * 31L + 5, 2600, art == Art.DOLL_SCARE ? 90 : 40);
+            }
+        } finally {
+            g.dispose();
+        }
+        return img;
+    }
+}
