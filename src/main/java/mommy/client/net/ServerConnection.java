@@ -133,9 +133,11 @@ public class ServerConnection implements NetworkClient {
         Socket socket = new Socket();
         Session s;
         try {
-            // Nagle 알고리즘 끄기. 10주차 Nagle 실험에서 켜 둔(기본값) 상태로 작은 메시지를 연달아 보내면
-            // 앞 패킷의 ACK 를 기다리며 모아 보내느라 늦게 도착하는 것을 확인했다.
-            // STATE 는 50바이트 남짓을 초당 30번 보내므로 모으지 말고 바로 보내야 한다.
+            // Nagle 알고리즘 끄기. Nagle 은 앞에서 보낸 데이터의 ACK 를 못 받았을 때 작은 패킷을 모아 두었다 보낸다.
+            // 10주차 실험(LatencyTest, 33ms 간격 300번 왕복)에서는 localhost 라 켜고 끈 차이가 거의 없었다
+            // (평균 0.2~0.3ms, 켰을 때 최대값만 한 번 20.7ms 로 튐). 같은 PC 안에서는 ACK 가 바로 와서 기다릴 일이 없기 때문.
+            // 하지만 PC 두 대(와이파이)에서는 ACK 가 늦어 STATE 가 모여서 갈 수 있으므로,
+            // 50바이트 남짓을 초당 30번 보내는 STATE 를 바로바로 보내도록 끈다.
             socket.setTcpNoDelay(true);
             socket.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS); // 5초 넘으면 IOException
             s = new Session(socket);
