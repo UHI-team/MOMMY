@@ -1,8 +1,10 @@
 package mommy.server;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 import mommy.common.GameConfig;
 import mommy.common.PlayerState;
@@ -19,6 +21,8 @@ import mommy.common.SceneId;
  *   WAITING ─두 명 준비─▶ CUTSCENE(PROLOGUE → PIZZERIA → FALL) ─▶ CLIMBING
  *   CLIMBING ─둘 다 체크포인트 k─▶ CUTSCENE(STORY_k) ─▶ CLIMBING
  *   CLIMBING ─둘 다 정상─▶ CLEAR ▶ CUTSCENE(ENDING → EPILOGUE) ─▶ GAME_OVER ▶ WAITING
+ *   (12주차) CLIMBING ─연타 실패─▶ CUTSCENE(PUSHED) ─▶ RESPAWN|0 ▶ CLIMBING
+ *   (12주차) CLIMBING ─FALL_OUT─▶ GAMEOVER(3초) ─▶ RESPAWN|cp ▶ CLIMBING
  *
  * 동시성:
  *   - 이 방을 건드리는 메서드는 모두 synchronized (락 = 이 Room 객체).
@@ -27,6 +31,9 @@ import mommy.common.SceneId;
  *     (예: CLEAR 다음에 SCENE_PLAY|ENDING 이 끼어들기 없이 온다).
  *   - 이 클래스는 GameServer 도, 다른 방도 부르지 않는다.
  *     락은 "서버 → 방 → 사용자 송신" 순서로만 잡히고 거꾸로 잡는 곳이 없어서 데드락이 생기지 않는다.
+ *
+ * 시각: 사용자 스레드에서 불리는 메서드는 now() 로 지금 시각을 읽고,
+ *       타이머가 부르는 tick(now) 쪽은 받은 now 하나로만 판정한다(테스트가 미래 시각을 넣어 바로 확인할 수 있게).
  *
  * 담당: 서버팀
  */
@@ -38,12 +45,32 @@ public class Room {
         WAITING,
         /** 컷신 재생 중: 두 사람의 SCENE_DONE 을 기다린다 */
         CUTSCENE,
-        /** 등반 중: STATE 중계, 체크포인트, 인형 위협, 끌어올려주기 */
-        CLIMBING
+        /** 등반 중: STATE 중계, 체크포인트, 협동 장치, 박사의 인형·연타, 끌어올려주기 */
+        CLIMBING,
+        /** 12주차: 떨어져서 게임오버 화면 중. GAMEOVER_SCREEN_MS 뒤 RESPAWN → CLIMB_START */
+        GAMEOVER
     }
 
     /** 끌어올려주기 요청 하나 (위 사람 helper 가 아래 사람 target 에게 손을 내밂) */
     private record HelpOffer(RoomPlayer helper, RoomPlayer target, long offeredAt) {
+    }
+
+    /** 연타 하나 (12주차): 인형이 붙잡은 순간부터 MASH_DURATION_MS 동안, 두 사람 합으로 required 번 */
+    private static final class Mash {
+        final long startedAt;
+        final int required;
+        /** 지금까지 센 횟수 (두 사람 합) */
+        int count;
+
+        Mash(long startedAt, int required) {
+            this.startedAt = startedAt;
+            this.required = required;
+        }
+
+        /** 제한 시간이 지났는지 */
+        boolean timeUp(long now) {
+            return now - startedAt >= GameConfig.MASH_DURATION_MS;
+        }
     }
 
     /** STATE 개수 요약 로그 간격 (ms). STATE 는 초당 60개라 하나씩 찍으면 로그가 넘친다. */
@@ -70,18 +97,35 @@ public class Room {
     private Phase phase = Phase.WAITING;
     /** 재생 중인 컷신 (CUTSCENE 일 때만) */
     private SceneId currentScene;
-    /** 첫 CLIMB_START 를 보낸 시각. 아직이면 -1. CLEAR 의 걸린 시간 계산에 쓴다. */
+    /** 첫 CLIMB_START 를 보낸 시각. 아직이면 -1. CLEAR 의 걸린 시간 계산에 쓴다(RESPAWN 해도 그대로). */
     private long climbStartedAt = -1;
     /** 둘 다 정상에 도착해서 CLEAR 를 보냈는지 */
     private boolean cleared;
-    /** 재생한 체크포인트 스토리 중 가장 높은 번호 (0 = 아직 없음) */
+    /** 재생한 체크포인트 스토리 중 가장 높은 번호 (0 = 아직 없음). RESPAWN 해도 그대로 → 본 스토리는 다시 안 튼다 */
     private int lastStoryPlayed;
 
-    // ---- 인형 위협 ----
+    // ---- 정체 시간 (인형이 나올지 정함) ----
     /** 마지막으로 누군가 1m 이상 올라간 시각 (정체 시간을 이때부터 잰다) */
     private long idleSince;
-    /** 마지막으로 인형이 나온 시각. 한 번도 안 나왔으면 -1 */
-    private long lastThreatAt = -1;
+
+    // ---- 12주차: 협동 장치 ----
+    /** 지금까지 SWITCH 로 알게 된 장치 id → 켜짐 여부 (처음 알게 된 순서. CLIMB_START 때 전부 다시 보냄) */
+    private final Map<String, Boolean> devices = new LinkedHashMap<>();
+
+    // ---- 12주차: 박사의 인형·연타 ----
+    /** 지금 나와 있는 인형 (없으면 null). 한 번에 하나만 */
+    private Doll doll;
+    /** 연타 중이면 그 연타 (인형이 누군가를 붙잡은 상태), 아니면 null */
+    private Mash mash;
+    private int nextDollId = 1;
+    /** 지난 인형이 사라진 시각. 한 번도 없었으면 -1. 이때부터 쿨다운(20초) */
+    private long lastDollGoneAt = -1;
+
+    // ---- 12주차: 떨어져서 게임오버 ----
+    /** GAMEOVER 단계가 끝나고 RESPAWN 할 시각 */
+    private long respawnDueAt;
+    /** GAMEOVER 뒤 돌아갈 체크포인트 */
+    private int respawnCheckpoint;
 
     // ---- 끌어올려주기 ----
     private HelpOffer helpOffer;
@@ -91,7 +135,7 @@ public class Room {
     private long lastStateLogAt;
 
     /**
-     * @param threatIdleMs 인형 위협 정체 시간(ms). 보통 GameConfig.THREAT_IDLE_SECONDS, 시연·테스트 때는 짧게.
+     * @param threatIdleMs 인형 정체 시간(ms). 보통 GameConfig.THREAT_IDLE_SECONDS, 시연·테스트 때는 짧게.
      */
     Room(int id, String name, ServerLog log, long threatIdleMs) {
         this.id = id;
@@ -153,6 +197,7 @@ public class Room {
     /**
      * 방에서 나간다 (LEAVE 또는 연결 끊김).
      * 게임 중이었으면 게임을 끝내고 대기실로 돌린다. 남은 사람에게 LEAVE|id|닉네임, ROOM_STATE.
+     * 인형이 나와 있었으면(연타 중 포함) 남은 사람에게 DOLL_GONE|id|RESET 을 먼저 보내 화면에서 치우게 한다.
      *
      * @return 방이 비었으면 true (서버가 방 목록에서 지운다)
      */
@@ -165,7 +210,10 @@ public class Room {
         log(user.label() + " 퇴장");
 
         if (phase != Phase.WAITING) {
-            log("게임 중에 나가서 게임을 끝내고 대기실로 돌아감");
+            log("게임 중에 나가서 게임을 끝내고 대기실로 돌아감 (" + phase + ")");
+            if (doll != null) {
+                removeDoll(Protocol.GONE_RESET, now()); // 나간 사람은 이미 목록에서 빠져서 남은 사람에게만 감
+            }
             backToWaiting();
         }
         if (players.isEmpty()) {
@@ -253,16 +301,26 @@ public class Room {
         climbStartedAt = -1;
         cleared = false;
         lastStoryPlayed = 0;
-        lastThreatAt = -1;
+        lastDollGoneAt = -1;
+        doll = null;
+        mash = null;
+        devices.clear();
         helpOffer = null;
         stateCount = 0;
         sendAll(Protocol.start(id));
         playScene(SceneId.PROLOGUE);
     }
 
-    /** 컷신 하나를 두 사람에게 동시에 재생시킨다 */
+    /**
+     * 컷신 하나를 두 사람에게 동시에 재생시킨다.
+     * 인형이 나와 있었으면 먼저 물러가게 한다(DOLL_GONE|id|ESCAPED): 체크포인트 스토리는 둘 다 세이브 포인트에
+     * 도착했다는 뜻이고, ENDING 은 둘 다 정상이다. (연타 실패 뒤의 PUSHED 는 이미 인형을 치운 뒤에 부른다.)
+     */
     private void playScene(SceneId scene) {
-        phase = Phase.CUTSCENE; // 컷신 동안은 인형 위협 타이머가 멈춘다 (tick 이 CLIMBING 만 봄)
+        if (doll != null) {
+            removeDoll(Protocol.GONE_ESCAPED, now());
+        }
+        phase = Phase.CUTSCENE; // 컷신 동안은 인형 타이머가 멈춘다 (tick 이 CLIMBING 만 봄)
         currentScene = scene;
         helpOffer = null;
         for (RoomPlayer p : players) {
@@ -304,14 +362,18 @@ public class Room {
     }
 
     /**
-     * 컷신이 끝난 뒤 다음 단계 (protocol.md 3장 순서)
+     * 컷신이 끝난 뒤 다음 단계 (protocol.md 3장·6장 순서)
      * @return 게임이 끝났으면 true
      */
     private boolean goNext(SceneId finished) {
         switch (finished) {
             case PROLOGUE -> playScene(SceneId.PIZZERIA);
             case PIZZERIA -> playScene(SceneId.FALL);
-            case FALL, STORY_1, STORY_2, STORY_3 -> startClimb();
+            case FALL, STORY_1, STORY_2, STORY_3 -> startClimb(now());
+            case PUSHED -> { // 인형에게 떠밀림 → 둘 다 맨 처음부터
+                respawn(0);
+                startClimb(now());
+            }
             case ENDING -> playScene(SceneId.EPILOGUE);
             case EPILOGUE -> {
                 finishGame();
@@ -321,16 +383,19 @@ public class Room {
         return false;
     }
 
-    /** CLIMB_START (처음 등반 시작, 또는 체크포인트 스토리 뒤 재개) */
-    private void startClimb() {
-        long now = now();
+    /**
+     * CLIMB_START (처음 등반 시작, 체크포인트 스토리 뒤 재개, RESPAWN 뒤 재시작).
+     * 바로 뒤에 지금 알고 있는 장치 상태를 전부 다시 보낸다(DEVICE|id|1/0).
+     */
+    private void startClimb(long now) {
         phase = Phase.CLIMBING;
         currentScene = null;
         if (climbStartedAt < 0) {
-            climbStartedAt = now; // CLEAR 시간은 첫 CLIMB_START 부터 잰다
+            climbStartedAt = now; // CLEAR 시간은 첫 CLIMB_START 부터 잰다 (RESPAWN 해도 계속 센다)
         }
         resetThreatTimer(now);
         sendAll(Protocol.climbStart());
+        sendAllDevices();
 
         // 컷신 중에 늦게 도착한 CHECKPOINT 가 있으면 여기서 바로 반영한다
         checkClimbProgress();
@@ -338,7 +403,7 @@ public class Room {
 
     /**
      * CHECKPOINT. 사람마다 가장 높은 번호만 기록하고 CHECKPOINT|playerId|번호 를 둘 다에게.
-     * 등반 중이면 스토리·정상 조건을 확인한다.
+     * 등반 중이면 스토리·정상 조건을 확인한다(연타 중이면 연타가 성공으로 끝난 뒤로 미룬다).
      */
     public synchronized void checkpoint(UserService user, int index) {
         RoomPlayer me = find(user);
@@ -354,13 +419,22 @@ public class Room {
         if (phase == Phase.WAITING || climbStartedAt < 0 || cleared) {
             return;
         }
+        // 되돌아가는 중(게임오버 화면, PUSHED 컷신)에 늦게 온 것은 버린다. 곧 RESPAWN 이 도착 기록을 덮어쓴다.
+        if (phase == Phase.GAMEOVER || currentScene == SceneId.PUSHED) {
+            log(user.label() + " 의 CHECKPOINT|" + index + " 무시 (되돌아가는 중)");
+            return;
+        }
         if (index <= me.checkpoint) {
             return; // 이미 더 높은 체크포인트를 기록함
         }
         me.checkpoint = index;
         sendAll(Protocol.checkpointReached(me.id(), index));
 
-        if (phase == Phase.CLIMBING) {
+        // 쫓기던 사람이 정상에 닿으면 인형은 물러간다 (정상 도착자는 쫓지 않음)
+        if (doll != null && mash == null && doll.target == me && me.reachedSummit()) {
+            removeDoll(Protocol.GONE_ESCAPED, now());
+        }
+        if (phase == Phase.CLIMBING && mash == null) {
             checkClimbProgress();
         }
     }
@@ -371,10 +445,7 @@ public class Room {
      *   - 둘 다 체크포인트 k 이상 → 아직 안 본 가장 높은 스토리 하나만 재생 (그 아래 것은 본 것으로 침)
      */
     private void checkClimbProgress() {
-        int lowest = Integer.MAX_VALUE; // 두 사람 중 덜 올라간 사람의 체크포인트
-        for (RoomPlayer p : players) {
-            lowest = Math.min(lowest, p.checkpoint);
-        }
+        int lowest = lowestCheckpoint(); // 두 사람 중 덜 올라간 사람의 체크포인트
         if (lowest >= GameConfig.SUMMIT_INDEX) {
             clear();
             return;
@@ -387,6 +458,15 @@ public class Room {
                 playScene(SceneId.storyFor(story));
             }
         }
+    }
+
+    /** 두 사람 중 덜 올라간 사람의 체크포인트 번호 */
+    private int lowestCheckpoint() {
+        int lowest = Integer.MAX_VALUE;
+        for (RoomPlayer p : players) {
+            lowest = Math.min(lowest, p.checkpoint);
+        }
+        return lowest == Integer.MAX_VALUE ? 0 : lowest;
     }
 
     /** 둘 다 정상: CLEAR|걸린ms → SCENE_PLAY|ENDING */
@@ -413,9 +493,40 @@ public class Room {
         climbStartedAt = -1;
         cleared = false;
         helpOffer = null;
+        doll = null;
+        mash = null;
+        devices.clear();
         for (RoomPlayer p : players) {
             p.ready = false;
+            p.pressing.clear();
         }
+    }
+
+    // ==================================================================
+    // 12주차: RESPAWN (세이브 포인트에서 다시)
+    // ==================================================================
+
+    /**
+     * RESPAWN|cp 를 둘에게 보내고 다시 시작할 준비를 한다. 바로 뒤에 startClimb 이 CLIMB_START 를 보낸다.
+     *   - 두 사람의 도착 기록을 cp 로 맞춘다 (그보다 높은 곳은 다시 도착하면 다시 기록·알림)
+     *   - 위치·최고 높이·정체 타이머 기준을 지운다 (새 위치는 CLIMB_START 뒤 STATE 로)
+     *   - 누르고 있던 스위치를 모두 뗀 것으로 → 장치는 모두 꺼짐 (CLIMB_START 뒤에 전부 다시 보냄)
+     *   - 인형·연타·끌어올리기 요청을 지운다
+     * 이미 본 스토리(lastStoryPlayed)와 클리어 시간(climbStartedAt)은 그대로 둔다.
+     */
+    private void respawn(int checkpointIndex) {
+        if (doll != null) {
+            removeDoll(Protocol.GONE_RESET, now()); // 보통은 이미 치웠다 (혹시 남았을 때만)
+        }
+        mash = null;
+        helpOffer = null;
+        for (RoomPlayer p : players) {
+            p.resetForRespawn(checkpointIndex);
+        }
+        devices.replaceAll((deviceId, on) -> false);
+        log("둘 다 체크포인트 " + checkpointIndex + " 에서 다시 시작"
+                + (checkpointIndex == 0 ? " (맨 처음)" : ""));
+        sendAll(Protocol.respawn(checkpointIndex));
     }
 
     // ==================================================================
@@ -428,7 +539,7 @@ public class Room {
      */
     public synchronized void state(UserService user, PlayerState s) {
         if (phase != Phase.CLIMBING) {
-            return; // 컷신이 시작된 직후 늦게 도착한 STATE 는 버린다
+            return; // 컷신·게임오버가 시작된 직후 늦게 도착한 STATE 는 버린다
         }
         RoomPlayer me = find(user);
         if (me == null) {
@@ -442,6 +553,164 @@ public class Room {
                 p.user.send(relay);
             }
         }
+    }
+
+    // ==================================================================
+    // 12주차: 협동 장치 (SWITCH → DEVICE)
+    // ==================================================================
+
+    /**
+     * SWITCH|장치id|1/0. 사람별로 "지금 누르고 있는 장치"를 기억하고,
+     * 장치가 "둘 중 하나라도 누르고 있으면 켜짐"으로 바뀌면 DEVICE|id|1/0 을 둘에게 보낸다.
+     * 서버는 맵을 몰라도 된다(장치 id 는 클라이언트가 보냄).
+     *
+     * 등반 중과 컷신 중에 받는다. 컷신 직전에 뗀 것이 늦게 와도 반영해야 장치가 켜진 채로 남지 않는다.
+     * 대기실·게임오버 화면 중에는 무시한다(게임오버 뒤 RESPAWN 이 어차피 모두 뗀 것으로 친다).
+     */
+    public synchronized void switchDevice(UserService user, String deviceId, boolean pressed) {
+        RoomPlayer me = find(user);
+        if (me == null) {
+            return;
+        }
+        if (phase != Phase.CLIMBING && phase != Phase.CUTSCENE) {
+            log(user.label() + " 의 SWITCH|" + deviceId + " 무시 (" + phase + ")");
+            return;
+        }
+        devices.putIfAbsent(deviceId, false); // 처음 보는 장치는 꺼짐으로 기억
+        boolean changed = pressed ? me.pressing.add(deviceId) : me.pressing.remove(deviceId);
+        if (changed) {
+            updateDevice(deviceId);
+        }
+    }
+
+    /** 장치 하나의 켜짐 여부를 다시 계산해서, 바뀌었으면 둘에게 DEVICE 를 보낸다 */
+    private void updateDevice(String deviceId) {
+        boolean on = false;
+        for (RoomPlayer p : players) {
+            if (p.pressing.contains(deviceId)) {
+                on = true; // 둘 중 하나라도 누르고 있으면 켜짐
+            }
+        }
+        if (devices.get(deviceId) != on) {
+            devices.put(deviceId, on);
+            sendAll(Protocol.device(deviceId, on));
+        }
+    }
+
+    /** 지금 알고 있는 장치 상태를 전부 보낸다 (CLIMB_START 바로 뒤) */
+    private void sendAllDevices() {
+        for (Map.Entry<String, Boolean> e : devices.entrySet()) {
+            sendAll(Protocol.device(e.getKey(), e.getValue()));
+        }
+    }
+
+    // ==================================================================
+    // 12주차: 연타 (MASH)
+    // ==================================================================
+
+    /**
+     * MASH (스페이스 한 번). 연타 중일 때만 센다. 사람마다 초당 MASH_MAX_PER_SECOND 번까지만 세고
+     * 넘는 것은 버린다. 셀 때마다 두 사람 합을 MASH_PROGRESS|지금|필요 로 둘에게 보내고(최대 초당 2×14번),
+     * 필요 횟수를 채우면 바로 성공.
+     * 연타 중이 아닐 때(결과가 난 뒤 늦게 온 것, 게임오버 화면 중) 온 MASH 는 조용히 버린다.
+     */
+    public synchronized void mash(UserService user) {
+        RoomPlayer me = find(user);
+        if (me == null || mash == null || phase != Phase.CLIMBING) {
+            return;
+        }
+        long now = now();
+        if (mash.timeUp(now)) {
+            return; // 시간이 지났다. 실패 처리는 타이머(tick)가 곧 한다
+        }
+        if (!me.mashLimiter.tryCount(now)) {
+            me.mashDropped++; // 너무 빠름 (매크로 방지)
+            return;
+        }
+        me.mashCounted++;
+        mash.count++;
+        sendAllQuiet(Protocol.mashProgress(mash.count, mash.required));
+        if (mash.count >= mash.required) {
+            mashSucceeded(now);
+        }
+    }
+
+    /** 인형이 목표를 붙잡음 → MASH_START|인형id|잡힌사람|필요|제한ms */
+    private void startMash(long now) {
+        PlayerState s = doll.target.lastState;
+        doll.holdAt(s.x(), s.y(), now); // 붙잡은 뒤에는 목표에 붙어 있다
+        mash = new Mash(now, GameRules.mashRequired(doll.section));
+        helpOffer = null;
+        for (RoomPlayer p : players) {
+            p.resetMash();
+        }
+        log("인형 " + doll.id + " 이(가) " + doll.target.nickname() + " 을(를) 붙잡음! "
+                + (GameConfig.MASH_DURATION_MS / 1000) + "초 안에 연타 " + mash.required + "번");
+        sendAll(Protocol.mashStart(doll.id, doll.target.id(), mash.required, GameConfig.MASH_DURATION_MS));
+    }
+
+    /** 필요 횟수를 채움 → MASH_RESULT|1, DOLL_GONE|id|PUSHED, 쿨다운. 미뤄 둔 스토리·CLEAR 판정을 이제 한다. */
+    private void mashSucceeded(long now) {
+        log("연타 성공! " + mashSummary());
+        sendAll(Protocol.mashResult(true));
+        removeDoll(Protocol.GONE_PUSHED, now);
+        checkClimbProgress();
+    }
+
+    /** 제한 시간 안에 못 채움 → MASH_RESULT|0, DOLL_GONE|id|RESET, SCENE_PLAY|PUSHED (그 뒤 RESPAWN|0) */
+    private void mashFailed(long now) {
+        log("연타 실패 " + mashSummary() + " → 인형이 둘을 맨 아래로 밀어 떨어뜨림");
+        sendAll(Protocol.mashResult(false));
+        removeDoll(Protocol.GONE_RESET, now);
+        playScene(SceneId.PUSHED);
+    }
+
+    /** 로그용: "(24/44, 허윤 14번·버림 3, 이성수 10번)" */
+    private String mashSummary() {
+        StringBuilder sb = new StringBuilder("(" + mash.count + "/" + mash.required);
+        for (RoomPlayer p : players) {
+            sb.append(", ").append(p.nickname()).append(' ').append(p.mashCounted).append("번");
+            if (p.mashDropped > 0) {
+                sb.append("·너무 빨라 버림 ").append(p.mashDropped);
+            }
+        }
+        return sb.append(')').toString();
+    }
+
+    // ==================================================================
+    // 12주차: 떨어져서 게임오버 (FALL_OUT)
+    // ==================================================================
+
+    /**
+     * FALL_OUT|세이브포인트. 등반 중(연타 중 포함)에만 받는다.
+     * 나와 있는 인형·연타를 취소하고(DOLL_GONE|id|RESET), FALL_GAMEOVER|떨어진사람|cp 를 둘에게 보낸 뒤
+     * GAMEOVER_SCREEN_MS 동안 기다린다. 그 뒤 타이머가 RESPAWN|cp → CLIMB_START.
+     * cp = 두 사람이 모두 도착한 가장 높은 체크포인트(두 사람 도착 번호 중 작은 값).
+     * 게임오버 화면 중에 또 온 FALL_OUT, 컷신 중에 온 것, 정상 도착자가 보낸 것은 무시한다.
+     */
+    public synchronized void fallOut(UserService user, int savePoint) {
+        RoomPlayer me = find(user);
+        if (me == null) {
+            return;
+        }
+        if (phase != Phase.CLIMBING || me.reachedSummit()) {
+            log(user.label() + " 의 FALL_OUT|" + savePoint + " 무시 ("
+                    + (me.reachedSummit() ? "정상 도착함" : phase.toString()) + ")");
+            return;
+        }
+        long now = now();
+        if (doll != null) {
+            removeDoll(Protocol.GONE_RESET, now); // 연타 중이었으면 연타도 같이 취소
+        }
+        helpOffer = null;
+        // 두 사람이 모두 도착한 가장 높은 체크포인트 = 둘 중 작은 도착 번호 (정상 4 는 세이브 포인트가 아니라 3까지)
+        int cp = GameRules.section(lowestCheckpoint());
+        phase = Phase.GAMEOVER;
+        respawnCheckpoint = cp;
+        respawnDueAt = now + GameConfig.GAMEOVER_SCREEN_MS;
+        log(me.nickname() + " 이(가) 세이브 포인트 " + savePoint + " 아래로 떨어짐 → 게임오버, "
+                + (GameConfig.GAMEOVER_SCREEN_MS / 1000) + "초 뒤 둘 다 체크포인트 " + cp + " 에서 다시");
+        sendAll(Protocol.fallGameOver(me.id(), cp));
     }
 
     // ==================================================================
@@ -512,6 +781,9 @@ public class Room {
         if (target == null) {
             return "상대가 없습니다";
         }
+        if (mash != null) {
+            return "인형에게 붙잡혀 있는 동안은 끌어올릴 수 없습니다";
+        }
         if (helper.reachedSummit() || target.reachedSummit()) {
             return "정상에 도착한 뒤에는 끌어올릴 수 없습니다";
         }
@@ -533,7 +805,7 @@ public class Room {
     }
 
     // ==================================================================
-    // 서버 타이머 (1초마다): 인형 위협, STATE 로그 요약
+    // 서버 타이머 (0.1초마다): 박사의 인형·연타 시간·게임오버 화면 시간, STATE 로그 요약
     // ==================================================================
 
     synchronized void tick(long now) {
@@ -541,19 +813,46 @@ public class Room {
             return;
         }
         logStateSummary(now);
-        if (phase == Phase.CLIMBING) {
-            checkThreat(now); // 컷신·대기실에서는 멈춤
+        switch (phase) {
+            case CLIMBING -> tickClimbing(now);
+            case GAMEOVER -> {
+                if (now >= respawnDueAt) { // 게임오버 화면이 끝남 → 둘 다 세이브 포인트에서 다시
+                    respawn(respawnCheckpoint);
+                    startClimb(now);
+                }
+            }
+            default -> {
+                // 대기실·컷신에서는 타이머가 멈춘다
+            }
         }
     }
 
     /**
-     * 인형 위협 판정.
+     * 등반 중 한 번의 tick.
+     *   1. 정체 시간 확인 (누가 1m 이상 올라갔으면 다시 잼)
+     *   2. 연타 중이면 → 시간 확인, 인형은 붙잡은 사람에게 붙어 있음
+     *      인형이 쫓는 중이면 → 한 걸음 다가감, 붙잡음·도망 판정
+     *      인형이 없으면 → 나올 때인지 판정 (한 번에 하나)
+     */
+    private void tickClimbing(long now) {
+        RoomPlayer lowest = checkIdle(now);
+        if (mash != null) {
+            tickMash(now);
+        } else if (doll != null) {
+            moveDoll(now);
+        } else if (lowest != null && GameRules.dollDue(now, idleSince, lastDollGoneAt, threatIdleMs)) {
+            spawnDoll(lowest, now);
+        }
+    }
+
+    /**
+     * 정체 시간 확인.
      *   - 정상에 안 간 사람만 본다.
      *   - 그중 한 명이라도 자기 최고 높이를 기준보다 THREAT_PROGRESS_M(1m) 이상 올렸으면 정체 시간을 다시 잰다.
-     *   - 정체 시간(기본 45초)이 지나고 쿨다운(20초)도 지났으면 THREAT|DOLL|x|y|지속ms 를 둘에게.
-     *     위치는 더 낮은 사람 근처.
+     *
+     * @return 인형이 쫓을 사람 = 정상 안 간 사람 중 지금 더 낮은 사람. 위치를 아직 모르면 null
      */
-    private void checkThreat(long now) {
+    private RoomPlayer checkIdle(long now) {
         RoomPlayer lowest = null;
         boolean someoneClimbed = false;
         for (RoomPlayer p : players) {
@@ -570,21 +869,10 @@ public class Room {
                 lowest = p;
             }
         }
-        if (lowest == null) {
-            return; // 위치를 아직 모름
-        }
         if (someoneClimbed) {
-            resetThreatTimer(now);
-            return;
+            resetThreatTimer(now); // 그러면 이번 tick 에는 dollDue 가 false
         }
-        if (!GameRules.threatDue(now, idleSince, lastThreatAt, threatIdleMs)) {
-            return;
-        }
-        lastThreatAt = now;
-        double x = lowest.lastState.x() + GameRules.DOLL_OFFSET_X;
-        double y = lowest.lastState.y() + GameRules.DOLL_OFFSET_Y;
-        log("인형 등장! " + ((now - idleSince) / 1000) + "초 동안 아무도 못 올라감 (" + lowest.nickname() + " 근처)");
-        sendAll(Protocol.threat(Protocol.THREAT_DOLL, x, y, GameConfig.THREAT_DURATION_MS));
+        return lowest;
     }
 
     /** 정체 시간을 지금부터 다시 잰다. 기준 높이도 지금의 최고 높이로. */
@@ -593,6 +881,66 @@ public class Room {
         for (RoomPlayer p : players) {
             p.threatBaseY = p.bestY;
         }
+    }
+
+    /**
+     * 박사의 인형 등장: 쫓을 사람(더 낮은 사람) 아래 DOLL_SPAWN_BELOW_M(8m)에 나타난다.
+     * 종류·빠르기는 그 사람의 구간(도착한 체크포인트 수)으로 정한다.
+     */
+    private void spawnDoll(RoomPlayer target, long now) {
+        int section = GameRules.section(target.checkpoint);
+        double x = target.lastState.x();
+        double y = target.lastState.y() - GameConfig.DOLL_SPAWN_BELOW_M;
+        doll = new Doll(nextDollId++, section, target, x, y, now);
+        log(String.format(Locale.ROOT, "박사의 인형 %d(%s) 등장! %d초 동안 아무도 못 올라감 → %s 을(를) 쫓음 (빠르기 %.2fm/s)",
+                doll.id, doll.kind, (now - idleSince) / 1000, target.nickname(), doll.speed));
+        sendAll(dollMessage());
+    }
+
+    /**
+     * 인형이 쫓는 사람의 최신 위치로 한 걸음 다가가고 위치(DOLL)를 둘에게 보낸다.
+     *   - DOLL_CATCH_RADIUS(0.9m) 안이면 붙잡음 → MASH_START
+     *   - DOLL_GIVE_UP_M(14m) 넘게 멀어졌으면 도망 성공 → DOLL_GONE|id|ESCAPED
+     */
+    private void moveDoll(long now) {
+        PlayerState s = doll.target.lastState;
+        if (s == null) {
+            return; // 위치를 모름 (RESPAWN 직후라면 인형은 이미 없어서 보통은 안 생김)
+        }
+        double left = doll.chase(s.x(), s.y(), now);
+        sendAllQuiet(dollMessage()); // 초당 10번이라 로그는 남기지 않는다
+        if (left <= GameConfig.DOLL_CATCH_RADIUS) {
+            startMash(now);
+        } else if (left > GameConfig.DOLL_GIVE_UP_M) {
+            log(doll.target.nickname() + " 이(가) 인형 " + doll.id + " 에게서 도망침");
+            removeDoll(Protocol.GONE_ESCAPED, now);
+        }
+    }
+
+    /** 연타 중 tick: 시간이 다 됐으면 실패, 아니면 인형을 붙잡은 사람 위치에 붙여서 보낸다 */
+    private void tickMash(long now) {
+        if (mash.timeUp(now)) {
+            mashFailed(now);
+            return;
+        }
+        PlayerState s = doll.target.lastState;
+        if (s != null) {
+            doll.holdAt(s.x(), s.y(), now);
+            sendAllQuiet(dollMessage());
+        }
+    }
+
+    /** 인형을 없앤다: DOLL_GONE|id|이유 를 둘에게, 연타도 끝, 이때부터 쿨다운 */
+    private void removeDoll(String reason, long now) {
+        sendAll(Protocol.dollGone(doll.id, reason));
+        doll = null;
+        mash = null;
+        lastDollGoneAt = now;
+    }
+
+    /** DOLL|id|종류|x|y|쫓는사람 */
+    private String dollMessage() {
+        return Protocol.doll(doll.id, doll.kind, doll.x, doll.y, doll.target.id());
     }
 
     /** 몇 초마다 STATE 개수와 높이만 요약해서 찍는다 */
@@ -627,6 +975,11 @@ public class Room {
     /** 방 안 모두에게 보낸다 (락 안에서 불림 → 두 사람이 받는 순서가 같다) */
     private void sendAll(String message) {
         log("→ 모두: " + message);
+        sendAllQuiet(message);
+    }
+
+    /** sendAll 과 같지만 로그를 남기지 않는다 (초당 여러 번 나가는 DOLL 위치·MASH_PROGRESS 용) */
+    private void sendAllQuiet(String message) {
         for (RoomPlayer p : players) {
             p.user.send(message);
         }

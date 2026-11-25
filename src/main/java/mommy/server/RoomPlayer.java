@@ -1,5 +1,8 @@
 package mommy.server;
 
+import java.util.HashSet;
+import java.util.Set;
+
 import mommy.common.GameConfig;
 import mommy.common.PlayerState;
 import mommy.common.Role;
@@ -32,8 +35,17 @@ class RoomPlayer {
     PlayerState lastState;
     /** 이번 게임에서 올라간 최고 높이 y (아직 없으면 NaN) */
     double bestY = Double.NaN;
-    /** 인형 위협 기준 높이: 정체 시간을 다시 잴 때의 bestY (아직 없으면 NaN) */
+    /** 인형 정체 판정 기준 높이: 정체 시간을 다시 잴 때의 bestY (아직 없으면 NaN) */
     double threatBaseY = Double.NaN;
+
+    // ---- 12주차: 협동 장치·연타 ----
+    /** 지금 누르고 있는 장치 id (SWITCH|id|1 을 받았고 아직 SWITCH|id|0 을 안 받은 것) */
+    final Set<String> pressing = new HashSet<>();
+    /** 연타 속도 제한 (초당 MASH_MAX_PER_SECOND 번까지만 센다) */
+    final MashLimiter mashLimiter = new MashLimiter(GameConfig.MASH_MAX_PER_SECOND);
+    /** 이번 연타에서 센 MASH 수 / 너무 빨라서 버린 MASH 수 (로그용) */
+    int mashCounted;
+    int mashDropped;
 
     RoomPlayer(UserService user) {
         this.user = user;
@@ -63,10 +75,28 @@ class RoomPlayer {
     /** 새 게임을 시작할 때 진행 기록을 지운다 (역할은 유지) */
     void resetForGame() {
         sceneDone = false;
-        checkpoint = 0;
+        resetForRespawn(0);
+        resetMash();
+    }
+
+    /**
+     * RESPAWN (12주차): 세이브 포인트 checkpointIndex 에서 다시 시작한다.
+     * 도착 기록을 그 번호로 맞추고(그보다 높은 곳은 다시 도착하면 다시 기록), 위치·최고 높이를 지우고,
+     * 누르고 있던 스위치는 모두 뗀 것으로 친다. 새 위치는 CLIMB_START 뒤에 오는 STATE 로 다시 안다.
+     */
+    void resetForRespawn(int checkpointIndex) {
+        checkpoint = checkpointIndex;
         lastState = null;
         bestY = Double.NaN;
         threatBaseY = Double.NaN;
+        pressing.clear();
+    }
+
+    /** 새 연타를 시작할 때 속도 제한 기록과 횟수를 지운다 */
+    void resetMash() {
+        mashLimiter.reset();
+        mashCounted = 0;
+        mashDropped = 0;
     }
 
     /** ROOM_STATE 메시지에 들어갈 한 줄 */

@@ -18,7 +18,7 @@ import mommy.common.RoomSummary;
  * 옵션
  *   --port N             포트 (기본 30000)
  *   --nogui              로그 창 없이 콘솔에만 로그
- *   --threat-seconds N   인형 위협 정체 시간(초) (기본 45, 시연할 때 짧게)
+ *   --threat-seconds N   박사의 인형 정체 시간(초) (기본 45, 시연할 때 짧게)
  *
  * 예) ./gradlew runServer --args="--port 30000 --nogui --threat-seconds 10"
  *
@@ -157,7 +157,7 @@ public class ServerMain {
                 사용법: ServerMain [--port N] [--nogui] [--threat-seconds N]
                   --port N             포트 (기본 %d)
                   --nogui              로그 창 없이 콘솔만
-                  --threat-seconds N   인형 위협 정체 시간(초) (기본 %d)
+                  --threat-seconds N   박사의 인형 정체 시간(초) (기본 %d)
                 """.formatted(GameConfig.DEFAULT_PORT, GameConfig.THREAT_IDLE_SECONDS));
     }
 }
