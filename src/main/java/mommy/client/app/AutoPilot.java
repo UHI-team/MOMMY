@@ -67,11 +67,49 @@ public class AutoPilot {
 
     private String chatText;
     private boolean chatSent;
+    /** 인형에게 붙잡히면 스페이스를 자동으로 연타할지 (false 면 일부러 실패 → 맨 처음으로 가는 흐름 확인) */
+    private boolean autoMash = true;
+    private Timer mashTimer;
 
     /** 등반 중 snapEveryMs 마다 스크린샷 (0 이면 안 함) */
     public AutoPilot snapEvery(int ms) {
         this.snapEveryMs = ms;
         return this;
+    }
+
+    /** 인형 연타를 자동으로 할지 */
+    public AutoPilot autoMash(boolean on) {
+        this.autoMash = on;
+        return this;
+    }
+
+    /** 인형에게 붙잡힘: 제한 시간 동안 80 ms 마다 스페이스 한 번 (초당 12.5번, 서버 제한 14번 아래) */
+    void onMashStart(int durationMs) {
+        snapshot("mash_start");
+        if (!autoMash) {
+            log("연타 안 함 (실패 흐름 확인)");
+            return;
+        }
+        stopMash();
+        long end = System.currentTimeMillis() + durationMs;
+        mashTimer = new Timer(80, e -> {
+            if (System.currentTimeMillis() > end) stopMash();
+            else c.mash();
+        });
+        mashTimer.start();
+    }
+
+    void onMashEnd(boolean success) {
+        stopMash();
+        log("연타 " + (success ? "성공" : "실패"));
+        later(300, () -> snapshot(success ? "mash_ok" : "mash_fail"));
+    }
+
+    private void stopMash() {
+        if (mashTimer != null) {
+            mashTimer.stop();
+            mashTimer = null;
+        }
     }
 
     /** 첫 등반이 시작되면 이 채팅을 한 번 보낸다 (null 이면 안 함) */

@@ -33,6 +33,7 @@ import mommy.common.Role;
  *   --snap 폴더          단계마다 창 화면을 PNG 로 저장
  *   --snap-every 2000    등반 중 2초마다 화면 저장 (인형 위협·채팅 연출 확인)
  *   --chat 여기!         등반이 시작되면 이 채팅을 한 번 보냄
+ *   --no-mash            인형에게 붙잡혀도 연타하지 않음 (실패 → 맨 처음으로 흐름 확인)
  *
  * 담당: 팀장
  */
@@ -52,6 +53,7 @@ public class ClientMain {
         File snap = null;
         int snapEvery = 0;
         String chat = null;
+        boolean noMash = false;
 
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
@@ -70,6 +72,7 @@ public class ClientMain {
                 case "--snap" -> { snap = new File(v); i++; }
                 case "--snap-every" -> { snapEvery = Integer.parseInt(v); i++; }
                 case "--chat" -> { chat = v; i++; }
+                case "--no-mash" -> noMash = true;
                 default -> System.err.println("모르는 옵션 무시: " + a);
             }
         }
@@ -78,7 +81,7 @@ public class ClientMain {
         final int fPort = port;
         final AutoPilot auto = (autoMode == null) ? null
                 : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
-                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat);
+                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash);
 
         SwingUtilities.invokeLater(() -> {
             ServerConnection net = new ServerConnection();

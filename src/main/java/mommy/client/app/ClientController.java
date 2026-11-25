@@ -374,6 +374,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         mashActive = true;
         boolean me = targetPlayerId == myId;
         ui.showMash(me ? myNickname : opponentView.nickname(), me, required, durationMs);
+        if (auto != null) auto.onMashStart(durationMs);
     }
 
     @Override
@@ -385,6 +386,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     public void onMashResult(boolean success) {
         mashActive = false;
         ui.endMash(success); // 실패면 곧 SCENE_PLAY|PUSHED → RESPAWN|0 → CLIMB_START 가 온다
+        if (auto != null) auto.onMashEnd(success);
     }
 
     @Override
