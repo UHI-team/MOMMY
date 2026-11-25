@@ -27,7 +27,9 @@ import mommy.common.GameConfig;
 /**
  * 맵 미리보기 그림 (테스트 전용, 창 없이 PNG 로 저장).
  * 재질별 색 지형, 장식 상자(이름), 체크포인트 깃발, 스폰 위치의 몸 상자, 의도한 길(노란 선)과 망치 걸 곳(빨간 점),
- * 크기 비교용 사람 키(1.24 m 몸 상자)와 망치 최대 길이(2.55 m) 원을 같이 그린다.
+ * 크기 비교용 사람 키(1.24 m 몸 상자)와 망치 최대 길이(1.93 m) 원을 같이 그린다.
+ * 12주차: 어려운 곳(HardZone, 반투명 빨강), 협동 장치(꺼짐 모양 = 주황 칠, 켜짐 모양 = 초록 점선),
+ * 버튼(노랑)·발판(하늘색) 영역, 장치를 켜야 하는 걸음(초록 점)도 그린다.
  *
  * 담당: 맵팀
  */
@@ -116,6 +118,43 @@ final class MapPreview {
             g.draw(s);
         }
 
+        // ---- 어려운 곳 (HardZone) ----
+        for (MapData.HardZone z : map.hardZones()) {
+            g.setColor(new Color(255, 40, 40, 55));
+            g.fill(z.area());
+            g.setColor(new Color(255, 70, 70, 200));
+            g.setStroke(new BasicStroke(line * 1.5f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1,
+                    new float[] {line * 8, line * 5}, 0));
+            g.draw(z.area());
+        }
+        // ---- 협동 장치: 꺼짐 모양(주황 칠), 켜짐 모양(초록 점선) ----
+        for (MapData.Device d : map.devices()) {
+            if (d.offShape() != null) {
+                g.setColor(new Color(255, 150, 40, 170));
+                g.fill(d.offShape());
+                g.setColor(new Color(255, 190, 90));
+                g.setStroke(new BasicStroke(line * 1.5f));
+                g.draw(d.offShape());
+            }
+            if (d.onShape() != null) {
+                g.setColor(new Color(90, 255, 120, 70));
+                g.fill(d.onShape());
+                g.setColor(new Color(90, 255, 120));
+                g.setStroke(new BasicStroke(line * 2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 1,
+                        new float[] {line * 4, line * 3}, 0));
+                g.draw(d.onShape());
+            }
+        }
+        // ---- 버튼(노랑)·발판(하늘색) ----
+        for (MapData.Trigger t : map.triggers()) {
+            boolean button = MapData.TRIGGER_BUTTON.equals(t.kind());
+            g.setColor(button ? new Color(255, 230, 40, 220) : new Color(80, 210, 255, 220));
+            g.fill(t.area());
+            g.setColor(Color.WHITE);
+            g.setStroke(new BasicStroke(line));
+            g.draw(t.area());
+        }
+
         // ---- 문제 칸 ----
         if (raster != null && problem != null) {
             g.setColor(new Color(255, 0, 60, 220));
@@ -146,7 +185,7 @@ final class MapPreview {
             }
             for (RouteStep s : route) {
                 if (detail) drawBody(g, s.x(), s.y(), new Color(255, 255, 255, 110), line);
-                g.setColor(new Color(255, 220, 60));
+                g.setColor(s.device() != null ? new Color(90, 255, 120) : new Color(255, 220, 60));
                 double r = detail ? 0.08 : 0.25;
                 g.fill(new Ellipse2D.Double(s.x() - r, s.y() - r, 2 * r, 2 * r));
             }
@@ -195,6 +234,21 @@ final class MapPreview {
                 g.setColor(decorColor(d.kind()).brighter());
                 g.drawString(d.kind(), (int) ((d.x() - x0) * ppm) - 12, (int) ((y1 - d.y()) * ppm) + 4);
             }
+            g.setColor(new Color(255, 200, 120));
+            for (MapData.Device d : map.devices()) {
+                Shape sh = d.offShape() != null ? d.offShape() : d.onShape();
+                Rectangle2D bb = sh.getBounds2D();
+                if (!inView(bb.getCenterX(), bb.getMaxY(), x0, y0, x1, y1)) continue;
+                g.drawString(d.id() + " " + d.kind(), (int) ((bb.getMinX() - x0) * ppm),
+                        (int) ((y1 - bb.getMaxY()) * ppm) - 4);
+            }
+            for (MapData.Trigger t : map.triggers()) {
+                Rectangle2D a = t.area();
+                if (!inView(a.getCenterX(), a.getCenterY(), x0, y0, x1, y1)) continue;
+                g.setColor(MapData.TRIGGER_BUTTON.equals(t.kind()) ? new Color(255, 240, 90) : new Color(120, 220, 255));
+                g.drawString(t.deviceId() + (MapData.TRIGGER_BUTTON.equals(t.kind()) ? " 버튼" : " 발판"),
+                        (int) ((a.getMinX() - x0) * ppm), (int) ((y1 - a.getMinY()) * ppm) + 14);
+            }
             if (route != null) {
                 g.setColor(new Color(255, 240, 140));
                 for (RouteStep s : route) {
@@ -229,7 +283,7 @@ final class MapPreview {
         g.draw(body);
     }
 
-    /** 망치가 닿는 범위 (기준점에서 2.55 m) */
+    /** 망치가 닿는 범위 (기준점에서 1.93 m) */
     private static void reach(Graphics2D g, double x, double y, float line) {
         double r = GameConfig.HAMMER_MAX_LEN;
         g.setColor(new Color(255, 255, 255, 70));
