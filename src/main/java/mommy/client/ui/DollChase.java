@@ -1,0 +1,452 @@
+package mommy.client.ui;
+
+import java.awt.AlphaComposite;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.RadialGradientPaint;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import mommy.client.api.CameraView;
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+
+/**
+ * 등반 화면의 "박사의 인형 추격" 연출 (12주차). GamePanel 이 EDT 에서만 쓴다.
+ *
+ * 받는 것
+ *   update(DOLL)  : 서버가 초당 10번(DOLL_UPDATE_HZ) 보내는 위치. 그릴 때는 마지막 두 위치로 빠르기를 짐작해
+ *                   조금 앞을 내다본 자리로 지수 감쇠하며 따라가서, 0.1초마다 툭툭 끊기지 않고 부드럽게 움직인다.
+ *   remove(DOLL_GONE): PUSHED  = 밀려나 빙글빙글 돌며 튕겨 날아가다 사라짐 (약 1초)
+ *                      ESCAPED = 어둠 속으로 스르륵 가라앉으며 사라지고, 눈빛만 조금 더 남았다가 꺼짐 (약 1.4초)
+ *                      RESET   = 바로 없앰
+ *
+ * 그리는 것 (GamePanel.render 순서에 맞춰 두 번에 나눔)
+ *   paintBodies   : 어둠을 덮기 전. 인형 몸(기어오르는 애니메이션: 팔다리가 번갈아 뻗고 몸이 흔들림)
+ *   paintOverDark : 어둠을 덮은 뒤. 빛나는 눈(어둠 속에서도 보임), 희미한 실루엣, "나를 쫓는다!" 표,
+ *                   화면 밖 인형의 가장자리 경고(방향 + 거리 m + 누구를 쫓는지), 화면 가장자리 붉은 맥동(심장 박동 주기),
+ *                   인형이 처음 나타날 때 어둠 속 멀리서 번쩍이는 박사의 안경 두 개
+ *
+ * 쫓기는 사람이 나면 붉은 맥동이 더 세고 표가 빨강, 상대면 표·경고가 상대 역할 색이다.
+ *
+ * 담당: 연출·UI팀(그래픽)
+ */
+final class DollChase {
+
+    /** 밀려나 날아가는 시간 (ms) */
+    static final int PUSH_MS = 1000;
+    /** 어둠으로 사라지는 시간 (ms) */
+    static final int ESCAPE_MS = 1400;
+    /** 박사 안경이 번쩍이는 시간 (ms) */
+    static final int GLINT_MS = 1700;
+    /** 심장 박동 주기 (ms) = 소리 HEARTBEAT 길이와 같게 */
+    static final int BEAT_MS = 950;
+
+    /** 인형 하나의 그리기 상태 */
+    static final class Doll {
+        final int id;
+        CreepyDollArt.Kind kind;
+        boolean targetIsMe;
+        String targetName;
+        Color targetColor;
+        // 서버가 보낸 마지막 위치·짐작한 빠르기 (m, m/s)
+        double tx, ty, vx, vy;
+        long lastUpdate;
+        // 화면에 그리는 위치 (m)
+        double x, y;
+        double phase;
+        long bornAt;
+        // 사라지는 중
+        long goneAt = -1;
+        String goneReason;
+        double flyVx, flyVy, spin, angle;
+
+        Doll(int id) {
+            this.id = id;
+        }
+
+        boolean active() {
+            return goneAt < 0;
+        }
+    }
+
+    private final Map<Integer, Doll> dolls = new LinkedHashMap<>();
+    private long lastStep = -1;
+    private long glintAt = -1;
+    private boolean glintLeft;
+
+    /**
+     * 위치 갱신 (처음 보는 id 면 새로 나타남).
+     *
+     * @return 새로 나타난 인형이면 true (소리·박사 안경 연출용)
+     */
+    boolean update(int id, String kind, double x, double y, boolean targetIsMe, String targetName, Color targetColor, long now) {
+        Doll d = dolls.get(id);
+        boolean fresh = d == null || !d.active();
+        if (fresh) {
+            d = new Doll(id);
+            d.x = d.tx = x;
+            d.y = d.ty = y;
+            d.bornAt = now;
+            d.phase = id * 1.7;
+            dolls.put(id, d);
+            glintAt = now;
+            glintLeft = (id & 1) == 0;
+        } else {
+            double dts = Math.max(0.05, Math.min(0.5, (now - d.lastUpdate) / 1000.0));
+            double nvx = (x - d.tx) / dts, nvy = (y - d.ty) / dts;
+            if (Math.hypot(x - d.tx, y - d.ty) > 3) {
+                // 순간이동(다시 시작 등)은 따라가지 않고 바로 옮긴다
+                d.x = x;
+                d.y = y;
+                nvx = nvy = 0;
+            }
+            d.vx = d.vx * 0.4 + nvx * 0.6;
+            d.vy = d.vy * 0.4 + nvy * 0.6;
+            d.tx = x;
+            d.ty = y;
+        }
+        d.kind = CreepyDollArt.Kind.of(kind);
+        d.targetIsMe = targetIsMe;
+        d.targetName = targetName;
+        d.targetColor = targetColor;
+        d.lastUpdate = now;
+        return fresh;
+    }
+
+    /**
+     * 인형 사라짐.
+     *
+     * @param meX  내 x (모르면 NaN), oppX 상대 x. 밀려날 때는 쫓던 사람의 반대쪽으로 날아간다
+     */
+    void remove(int id, String reason, double meX, double oppX, long now) {
+        Doll d = dolls.get(id);
+        if (d == null || !d.active()) return;
+        double awayFromX = d.targetIsMe ? meX : oppX;
+        if (reason == null || "RESET".equals(reason)) {
+            dolls.remove(id);
+            return;
+        }
+        d.goneAt = now;
+        d.goneReason = reason;
+        if ("PUSHED".equals(reason)) {
+            double side = Double.isNaN(awayFromX) || Math.abs(d.x - awayFromX) < 0.05 ? ((id & 1) == 0 ? 1 : -1) : Math.signum(d.x - awayFromX);
+            d.flyVx = side * 7.0;
+            d.flyVy = 6.5;
+            d.spin = -side * 7.5; // 화면 좌표 회전(+ = 시계 방향)이라 오른쪽으로 날면 반시계로 돈다
+        }
+    }
+
+    void clear() {
+        dolls.clear();
+        glintAt = -1;
+        lastStep = -1;
+    }
+
+    /** 쫓고 있는(사라지는 중이 아닌) 인형이 있는지 */
+    boolean hasActive() {
+        for (Doll d : dolls.values()) {
+            if (d.active()) return true;
+        }
+        return false;
+    }
+
+    /** 가장 최근에 나타난, 쫓고 있는 인형 (연타 화면에서 어떤 인형이 달려드는지 고를 때). 없으면 null */
+    Doll primary() {
+        Doll best = null;
+        for (Doll d : dolls.values()) {
+            if (d.active() && (best == null || d.bornAt >= best.bornAt)) best = d;
+        }
+        return best;
+    }
+
+    /** 테스트용: 그리는 위치 */
+    Point2D.Double displayPos(int id) {
+        Doll d = dolls.get(id);
+        return d == null ? null : new Point2D.Double(d.x, d.y);
+    }
+
+    int count() {
+        return dolls.size();
+    }
+
+    /** 시간 진행: 부드럽게 따라가기, 기어오르는 박자, 사라지는 애니메이션 */
+    void step(long now) {
+        double dt = lastStep < 0 ? 0 : Math.max(0, Math.min(0.1, (now - lastStep) / 1000.0));
+        lastStep = now;
+        Iterator<Doll> it = dolls.values().iterator();
+        while (it.hasNext()) {
+            Doll d = it.next();
+            if (d.active()) {
+                double lead = Math.min(0.12, Math.max(0, (now - d.lastUpdate) / 1000.0));
+                double px = d.tx + d.vx * lead, py = d.ty + d.vy * lead;
+                double k = 1 - Math.exp(-12 * dt);
+                d.x += (px - d.x) * k;
+                d.y += (py - d.y) * k;
+                double speed = Math.hypot(d.vx, d.vy);
+                d.phase += dt * (3.5 + 2.5 * Math.min(2, speed));
+            } else {
+                long age = now - d.goneAt;
+                if ("PUSHED".equals(d.goneReason)) {
+                    d.flyVy -= 14 * dt;
+                    d.x += d.flyVx * dt;
+                    d.y += d.flyVy * dt;
+                    d.angle += d.spin * dt;
+                    if (age > PUSH_MS) it.remove();
+                } else {
+                    d.y -= 0.45 * dt; // 아래 어둠으로 가라앉음
+                    d.phase += dt * 1.5;
+                    if (age > ESCAPE_MS) it.remove();
+                }
+            }
+        }
+    }
+
+    // ==================================================================
+    // 그리기
+    // ==================================================================
+
+    /** 어둠을 덮기 전: 인형 몸 (화면 좌표로 그림, 화면에서 멀리 벗어난 인형은 건너뜀) */
+    void paintBodies(Graphics2D g, CameraView cam, int w, int h, long now) {
+        if (cam == null || dolls.isEmpty()) return;
+        double ppm = cam.pixelsPerMeter();
+        for (Doll d : dolls.values()) {
+            double size = d.kind.heightM * ppm * scaleOf(d, now);
+            Point2D.Double p = cam.toScreen(d.x, d.y, w, h);
+            if (p.x < -size || p.x > w + size || p.y < -size || p.y > h + size) continue;
+            float a = bodyAlpha(d, now);
+            if (a <= 0.01f) continue;
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setComposite(AlphaComposite.SrcOver.derive(a));
+            // 몸 뒤 검붉은 기운
+            g2.setPaint(new RadialGradientPaint(p, (float) (size * 0.8), new float[]{0f, 1f},
+                    new Color[]{new Color(70, 0, 8, 90), new Color(70, 0, 8, 0)}));
+            g2.fill(new Ellipse2D.Double(p.x - size * 0.8, p.y - size * 0.8, size * 1.6, size * 1.6));
+            g2.rotate(d.angle, p.x, p.y);
+            CreepyDollArt.draw(g2, d.kind, p.x, p.y, size, 0.82, 0.9, poseOf(d, now));
+            g2.dispose();
+        }
+    }
+
+    /**
+     * 어둠을 덮은 뒤: 눈·실루엣·표·화면 밖 경고·붉은 맥동·박사 안경.
+     *
+     * @param me    내 상태 (거리 계산용, null 가능)
+     * @param avoid 화면 밖 경고가 피해야 할 상자들 (알림 토스트 등)
+     */
+    void paintOverDark(Graphics2D g, CameraView cam, int w, int h, long now, PlayerState me, List<Rectangle2D> avoid) {
+        if (cam == null) return;
+        double ppm = cam.pixelsPerMeter();
+        double beat = beat(now);
+
+        // 1) 화면 가장자리 붉은 맥동 (가장 위험한 인형 기준)
+        double danger = 0;
+        for (Doll d : dolls.values()) {
+            if (!d.active()) continue;
+            double dist = me != null ? Math.hypot(d.x - me.x(), d.y - me.y()) : GameConfig.DOLL_SPAWN_BELOW_M;
+            double close = Math.max(0, Math.min(1, 1 - dist / GameConfig.DOLL_GIVE_UP_M));
+            danger = Math.max(danger, (d.targetIsMe ? 0.6 : 0.32) * (0.35 + 0.65 * close));
+        }
+        if (danger > 0) {
+            int edgeA = (int) Math.round(danger * (90 + 140 * beat));
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(w / 2.0, h / 2.0), (float) (Math.max(w, h) * 0.72),
+                    new float[]{0f, 0.62f, 1f},
+                    new Color[]{new Color(120, 0, 0, 0), new Color(120, 0, 0, edgeA / 4), new Color(160, 0, 12, Math.min(255, edgeA))}));
+            g.fill(new Rectangle2D.Double(0, 0, w, h));
+        }
+
+        // 2) 인형마다: 희미한 실루엣 + 빛나는 눈, 화면 안이면 표, 밖이면 가장자리 경고
+        for (Doll d : dolls.values()) {
+            double size = d.kind.heightM * ppm * scaleOf(d, now);
+            Point2D.Double p = cam.toScreen(d.x, d.y, w, h);
+            boolean inside = p.x > 0 && p.x < w && p.y > HudPainter.TOP_BAR_H && p.y < h - HudPainter.BOTTOM_BAR_H;
+            CreepyDollArt.Pose pose = poseOf(d, now);
+            if (p.x > -size && p.x < w + size && p.y > -size && p.y < h + size) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.rotate(d.angle, p.x, p.y);
+                float sil = bodyAlpha(d, now) * (d.targetIsMe ? 0.2f : 0.14f);
+                if (sil > 0.01f) {
+                    g2.setComposite(AlphaComposite.SrcOver.derive(sil));
+                    CreepyDollArt.draw(g2, d.kind, p.x, p.y, size, 0.35, 0, pose);
+                    g2.setComposite(AlphaComposite.SrcOver);
+                }
+                CreepyDollArt.drawEyes(g2, d.kind, p.x, p.y, size, eyeAlpha(d, now), pose);
+                g2.dispose();
+            }
+            if (!d.active()) continue;
+            if (inside) {
+                paintTag(g, d, p.x, p.y + size * 0.55 + 16);
+            } else {
+                double dist = me != null ? Math.hypot(d.x - me.x(), d.y - me.y()) : Double.NaN;
+                paintEdgeWarning(g, d, p, w, h, dist, beat, avoid);
+            }
+        }
+
+        // 3) 인형이 나타날 때 어둠 속 멀리서 박사의 안경이 두 번 번쩍
+        if (glintAt >= 0) {
+            long t = now - glintAt;
+            double a;
+            if (t < 0 || t > GLINT_MS) a = 0;
+            else if (t < 120) a = t / 120.0;
+            else if (t < 520) a = 1;
+            else if (t < 640) a = 0.08;
+            else if (t < 760) a = 1;
+            else a = Math.max(0, 1 - (t - 760) / (double) (GLINT_MS - 760));
+            if (a > 0.01) {
+                double gx = glintLeft ? w * 0.15 : w * 0.85, gy = HudPainter.TOP_BAR_H + h * 0.16;
+                DoctorArt.glasses(g, gx, gy, Math.max(4, ppm * 0.06), a * 0.85);
+            }
+            if (t > GLINT_MS) glintAt = -1;
+        }
+    }
+
+    /** 화면 안 인형 밑의 표: "나를 쫓는다!" (빨강) / "이성수 쫓는 중" (상대 색) */
+    private static void paintTag(Graphics2D g, Doll d, double x, double y) {
+        String text = d.targetIsMe ? "나를 쫓는다!" : (d.targetName != null ? d.targetName : "상대") + " 쫓는 중";
+        Color c = d.targetIsMe ? new Color(0xff6a6a) : (d.targetColor != null ? d.targetColor : UiStyle.TEXT);
+        g.setFont(UiFonts.bold(13));
+        FontMetrics fm = g.getFontMetrics();
+        int tw = fm.stringWidth(text);
+        int bx = (int) Math.round(x - tw / 2.0 - 8), by = (int) Math.round(y - fm.getAscent() - 3);
+        g.setColor(new Color(0, 0, 0, 170));
+        g.fillRoundRect(bx, by, tw + 16, fm.getHeight() + 4, 10, 10);
+        g.setColor(UiStyle.alpha(c, 0.9));
+        g.drawRoundRect(bx, by, tw + 16, fm.getHeight() + 4, 10, 10);
+        g.drawString(text, bx + 8, by + 2 + fm.getAscent());
+    }
+
+    /** 화면 밖 인형: 가장자리에 붉은 경고 원(빛나는 두 눈 + 방향 화살표) + "인형 9m" + 누구를 쫓는지 */
+    private static void paintEdgeWarning(Graphics2D g0, Doll d, Point2D.Double p, int w, int h, double dist,
+                                         double beat, List<Rectangle2D> avoid) {
+        double margin = 46;
+        double top = HudPainter.TOP_BAR_H + margin, bottom = h - HudPainter.BOTTOM_BAR_H - margin;
+        double ex = Math.max(margin, Math.min(w - margin - 34, p.x));
+        double ey = Math.max(top, Math.min(bottom, p.y));
+        // 알림 토스트 등과 겹치면 그 아래로 내린다
+        if (avoid != null) {
+            for (Rectangle2D r : avoid) {
+                if (r.intersects(ex - 70, ey - 30, 140, 90)) ey = Math.min(bottom, Math.max(ey, r.getMaxY() + 34));
+            }
+        }
+        double ang = Math.atan2(p.y - ey, p.x - ex);
+        Color main = d.targetIsMe ? new Color(0xff5a5a) : (d.targetColor != null ? d.targetColor : new Color(0xff8a6a));
+        Graphics2D g = (Graphics2D) g0.create();
+        UiStyle.smooth(g);
+        double r = 20 + 3 * beat;
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(ex, ey), (float) (r * 2.2), new float[]{0f, 1f},
+                new Color[]{new Color(200, 0, 20, (int) (90 + 80 * beat)), new Color(200, 0, 20, 0)}));
+        g.fill(new Ellipse2D.Double(ex - r * 2.2, ey - r * 2.2, r * 4.4, r * 4.4));
+        g.setColor(new Color(24, 4, 8, 230));
+        g.fill(new Ellipse2D.Double(ex - r, ey - r, r * 2, r * 2));
+        g.setStroke(new BasicStroke(2.2f));
+        g.setColor(main);
+        g.draw(new Ellipse2D.Double(ex - r, ey - r, r * 2, r * 2));
+        // 방향 화살표 (원 바깥)
+        Graphics2D ga = (Graphics2D) g.create();
+        ga.translate(ex, ey);
+        ga.rotate(ang);
+        Path2D tri = new Path2D.Double();
+        tri.moveTo(r + 13, 0);
+        tri.lineTo(r + 2, -8);
+        tri.lineTo(r + 2, 8);
+        tri.closePath();
+        ga.fill(tri);
+        ga.dispose();
+        // 원 안: 작은 빛나는 두 눈 (인형 종류마다 눈빛 색)
+        Color eye = switch (d.kind) {
+            case RABBIT -> new Color(0xff9a9a);
+            case PORCELAIN -> new Color(0xbfe0ff);
+            case SLICE -> new Color(0xffd27a);
+            case ROLYPOLY -> new Color(0xf4f4ff);
+        };
+        for (int s = -1; s <= 1; s += 2) {
+            double x = ex + s * 6.5, y = ey - 1;
+            g.setPaint(new RadialGradientPaint(new Point2D.Double(x, y), 7f, new float[]{0f, 1f},
+                    new Color[]{UiStyle.alpha(eye, 0.9), UiStyle.alpha(eye, 0)}));
+            g.fill(new Ellipse2D.Double(x - 7, y - 7, 14, 14));
+            g.setColor(eye);
+            g.fill(new Ellipse2D.Double(x - 2.6, y - 2.6, 5.2, 5.2));
+        }
+        // 글: "인형 9m" + 누구를 쫓는지
+        String l1 = "인형" + (Double.isNaN(dist) ? "" : " " + Math.round(dist) + "m");
+        String l2 = d.targetIsMe ? "나를 쫓는다" : (d.targetName != null ? d.targetName : "상대") + " 쫓는 중";
+        g.setFont(UiFonts.bold(14));
+        FontMetrics fm = g.getFontMetrics();
+        g.setFont(UiFonts.plain(12));
+        FontMetrics fm2 = g.getFontMetrics();
+        int tw = Math.max(fm.stringWidth(l1), fm2.stringWidth(l2));
+        boolean right = ex < w / 2.0;
+        // 글은 원 옆 (화면 가운데 쪽)
+        int tx = (int) (right ? ex + r + 18 : ex - r - 18 - tw);
+        int ty = (int) (ey - 4);
+        tx = Math.max(6, Math.min(w - tw - 6, tx));
+        g.setColor(new Color(0, 0, 0, 170));
+        g.fillRoundRect(tx - 6, ty - fm.getAscent() - 3, tw + 12, fm.getHeight() + fm2.getHeight() + 4, 8, 8);
+        g.setFont(UiFonts.bold(14));
+        g.setColor(main);
+        g.drawString(l1, tx, ty);
+        g.setFont(UiFonts.plain(12));
+        g.setColor(UiStyle.TEXT);
+        g.drawString(l2, tx, ty + fm2.getHeight());
+        g.dispose();
+    }
+
+    // ------------------------------------------------------------------
+
+    /** 0 ~ 1 심장 박동 (쿵-쿵 두 번, BEAT_MS 주기) */
+    static double beat(long now) {
+        double t = (now % BEAT_MS) / (double) BEAT_MS;
+        double b1 = Math.exp(-Math.pow((t - 0.05) / 0.05, 2));
+        double b2 = 0.7 * Math.exp(-Math.pow((t - 0.32) / 0.05, 2));
+        return Math.min(1, b1 + b2);
+    }
+
+    /** 쫓는 중이면 기어오르는 자세, 밀려 날아가는 중이면 팔다리를 활짝 벌려 버둥거림 */
+    private static CreepyDollArt.Pose poseOf(Doll d, long now) {
+        if (!d.active() && "PUSHED".equals(d.goneReason)) {
+            return CreepyDollArt.Pose.lunge(0.6 + 0.3 * Math.sin((now - d.goneAt) / 60.0));
+        }
+        return CreepyDollArt.Pose.climb(d.phase);
+    }
+
+    private static double scaleOf(Doll d, long now) {
+        if (d.active()) {
+            double t = Math.min(1, (now - d.bornAt) / 500.0);
+            return 0.6 + 0.4 * (1 - Math.pow(1 - t, 3));
+        }
+        long age = now - d.goneAt;
+        if ("PUSHED".equals(d.goneReason)) return 1 - 0.4 * Math.min(1, age / (double) PUSH_MS);
+        return 1 - 0.15 * Math.min(1, age / (double) ESCAPE_MS);
+    }
+
+    private static float bodyAlpha(Doll d, long now) {
+        if (d.active()) return (float) Math.min(1, (now - d.bornAt) / 400.0);
+        double k = (now - d.goneAt) / (double) ("PUSHED".equals(d.goneReason) ? PUSH_MS : ESCAPE_MS);
+        if ("PUSHED".equals(d.goneReason)) return (float) Math.max(0, Math.min(1, (1 - k) / 0.4));
+        return (float) Math.max(0, 1 - k * 1.4);
+    }
+
+    private static double eyeAlpha(Doll d, long now) {
+        if (d.active()) return Math.min(1, (now - d.bornAt) / 250.0);
+        double k = (now - d.goneAt) / (double) ("PUSHED".equals(d.goneReason) ? PUSH_MS : ESCAPE_MS);
+        if ("PUSHED".equals(d.goneReason)) return Math.max(0, 1 - k);
+        // 도망: 몸이 먼저 사라지고 눈은 조금 남았다가 한 번 깜빡이고 꺼짐
+        if (k < 0.65) return 1 - k * 0.4;
+        if (k < 0.75) return 0.1;
+        return Math.max(0, (1 - k) / 0.25 * 0.6);
+    }
+
+    /** 미리보기·테스트용: 지금 있는 인형 id 목록 */
+    List<Integer> ids() {
+        return new ArrayList<>(dolls.keySet());
+    }
+}

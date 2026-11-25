@@ -1,6 +1,10 @@
 package mommy.client.ui.preview;
 
 import java.awt.event.KeyEvent;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import mommy.client.api.CameraView;
 import mommy.client.api.ClimbGame;
@@ -16,6 +20,8 @@ import mommy.common.Role;
  *  - 화면 세로에 VIEW_HEIGHT_M(9 m)이 보이게 배율을 정한다 (조작팀 CameraView 와 같은 규칙)
  *  - 방향키로 1 m 씩 순간이동, Space 로 포물선 점프(착지 찌그러짐·휘날림 확인용), F9 로 다음 체크포인트
  *  - 카메라는 캐릭터를 부드럽게 따라간다
+ *  - 협동 장치(12주차): 내 망치 머리가 버튼 영역에, 몸 상자가 발판 영역에 겹치면 눌림 → 그 장치가 켜짐(서버 흉내).
+ *    setDeviceState 로 강제로 켤 수도 있다. respawnAt 은 그 체크포인트(0 = 시작) 위로 옮긴다
  * 테스트에서는 루프를 돌리지 않고 setState() 로 원하는 순간을 만든 뒤 그린다.
  *
  * 담당: 연출·UI팀(그래픽)
@@ -40,6 +46,8 @@ public class PreviewClimbGame implements ClimbGame {
     private double jumpVy;
     private double jumpFloor = Double.NaN;
     private volatile boolean jumpRequested;
+    /** setDeviceState 로 강제로 켠 장치 */
+    private final Map<String, Boolean> forcedOn = new ConcurrentHashMap<>();
 
     @Override
     public void setup(Role myRole) {
@@ -199,6 +207,60 @@ public class PreviewClimbGame implements ClimbGame {
     public void teleport(double x, double y) {
         PlayerState s = state;
         if (s != null) state = s.movedTo(x, y);
+    }
+
+    // ---------------- 협동 장치 (12주차) ----------------
+
+    @Override
+    public void setDeviceState(String deviceId, boolean on) {
+        forcedOn.put(deviceId, on);
+    }
+
+    @Override
+    public boolean isDeviceOn(String deviceId) {
+        return forcedOn.getOrDefault(deviceId, false) || pressedDevices().contains(deviceId);
+    }
+
+    /** 내 망치 머리(버튼)·몸 상자(발판)가 누르고 있는 장치 */
+    @Override
+    public Set<String> pressedDevices() {
+        MapData m = map;
+        PlayerState s = state;
+        Set<String> out = new HashSet<>();
+        if (m == null || s == null) return out;
+        for (MapData.Trigger t : m.triggers()) {
+            boolean hit;
+            if (MapData.TRIGGER_PLATE.equals(t.kind())) {
+                double x0 = s.x() + GameConfig.BODY_LEFT, y0 = s.y() + GameConfig.BODY_BOTTOM;
+                hit = t.area().intersects(x0, y0, GameConfig.BODY_RIGHT - GameConfig.BODY_LEFT, GameConfig.BODY_TOP - GameConfig.BODY_BOTTOM);
+            } else {
+                double r = GameConfig.HAMMER_HEAD_RADIUS;
+                hit = t.area().intersects(s.hammerHeadX() - r, s.hammerHeadY() - r, r * 2, r * 2);
+            }
+            if (hit) out.add(t.deviceId());
+        }
+        return out;
+    }
+
+    /** 미리보기 조종판: 모든 장치를 한꺼번에 켜거나 끈다 */
+    public void toggleAllDevices() {
+        MapData m = map;
+        if (m == null) return;
+        boolean anyOff = false;
+        for (MapData.Device d : m.devices()) anyOff |= !forcedOn.getOrDefault(d.id(), false);
+        for (MapData.Device d : m.devices()) forcedOn.put(d.id(), anyOff);
+    }
+
+    @Override
+    public void respawnAt(int checkpointIndex) {
+        MapData m = map;
+        if (m == null) return;
+        MapData.Checkpoint cp = checkpointIndex > 0 ? m.checkpoint(checkpointIndex) : null;
+        PlayerState s = state;
+        double x = cp != null ? cp.x() : m.momSpawnX(), y = cp != null ? cp.y() + 0.05 : m.spawnY();
+        state = s != null ? new PlayerState(x, y, 0, s.hammerAngle(), s.hammerLen(), 0, 0) : new PlayerState(x, y, 0, 0.5, 1.6, 0, 0);
+        reached = Math.max(0, checkpointIndex);
+        snapCamera();
     }
 
     @Override

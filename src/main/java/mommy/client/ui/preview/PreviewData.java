@@ -32,6 +32,12 @@ public final class PreviewData {
      *   15~29 m 창고   : 계단처럼 쌓인 상자(오목), 나무 선반, 상자 턱(체크포인트 2)
      *   29~43 m 환풍구 : ㄱ자 덕트, U자 통풍구(오목), 얼음 턱, 철판(체크포인트 3)
      *   43~60 m 바깥   : 바위 턱, 처마처럼 튀어나온 바위(오목), 정상 바위
+     * 협동 장치(12주차 그림 확인용, 충돌은 가짜 게임이라 없음)
+     *   gate1  지하 시작 자리 오른쪽 쇠창살 문 ← 바닥 버튼(망치)
+     *   lift1  체크포인트 1 오른쪽 승강판(14 m → 19.5 m) ← 체크포인트 1 단 위 발판
+     *   gate2  창고 상자 턱 사이 문 ← 왼쪽 나무 벽에 붙은 버튼
+     *   bridge1 환풍구 U자 덕트 → 새 철판 턱 사이 다리 ← 덕트 위 발판
+     * 맵팀의 새 장식(valve, ladder, fence)도 한 번씩 놓았다.
      */
     public static MapData map() {
         List<Shape> terrain = new ArrayList<>();
@@ -114,12 +120,31 @@ public final class PreviewData {
         decor.add(new MapData.Decor("lamp", 16, 46.6, 0.5, 1.4, 0));
         decor.add(new MapData.Decor("balloon", 15, 55.6, 0.4, 1.6, 0));
 
+        // ---- 맵팀의 새 장식 ----
+        decor.add(new MapData.Decor("valve", 22.2, 11.0, 0.7, 0.7, 0));
+        decor.add(new MapData.Decor("ladder", 16.0, 33.78, 3.0, 0.5, 0));
+        decor.add(new MapData.Decor("fence", 17.5, 54.5, 3.0, 1.0, 0));
+
+        // ---- 협동 장치 (12주차) ----
+        add(terrain, kinds, MapData.KIND_METAL, poly(15, 36.5, 17.5, 36.5, 17.5, 35.9, 15, 35.9)); // 다리 건너편 턱
+        List<MapData.Device> devices = List.of(
+                new MapData.Device("gate1", MapData.DEVICE_GATE, rect(13.4, 1.0, 13.7, 3.6), null),
+                new MapData.Device("lift1", MapData.DEVICE_LIFT, rect(12.65, 13.75, 13.9, 14.0), rect(12.65, 19.25, 13.9, 19.5)),
+                new MapData.Device("gate2", MapData.DEVICE_GATE, rect(15.0, 24.5, 15.3, 26.2), null),
+                new MapData.Device("bridge1", MapData.DEVICE_BRIDGE, null, rect(11.0, 36.25, 15.0, 36.5)));
+        List<MapData.Trigger> triggers = List.of(
+                new MapData.Trigger("gate1", MapData.TRIGGER_BUTTON, new java.awt.geom.Rectangle2D.Double(8.2, 1.0, 0.6, 0.5)),
+                new MapData.Trigger("lift1", MapData.TRIGGER_PLATE, new java.awt.geom.Rectangle2D.Double(7.6, 14.0, 1.0, 0.5)),
+                new MapData.Trigger("gate2", MapData.TRIGGER_BUTTON, new java.awt.geom.Rectangle2D.Double(1.0, 23.0, 0.5, 0.6)),
+                new MapData.Trigger("bridge1", MapData.TRIGGER_PLATE, new java.awt.geom.Rectangle2D.Double(6.0, 36.5, 1.2, 0.5)));
+        List<MapData.HardZone> hard = List.of(new MapData.HardZone(2, new java.awt.geom.Rectangle2D.Double(1, 29, 22, 12)));
+
         List<MapData.Checkpoint> cps = List.of(
                 new MapData.Checkpoint(1, "무너진 무대", 5, 14.0 - GameConfig.BODY_BOTTOM),
                 new MapData.Checkpoint(2, "피자 상자 더미", 18.5, 27.4 - GameConfig.BODY_BOTTOM),
                 new MapData.Checkpoint(3, "환풍구", 5, 40.6 - GameConfig.BODY_BOTTOM),
                 new MapData.Checkpoint(GameConfig.SUMMIT_INDEX, "정상", 11, 54.0 - GameConfig.BODY_BOTTOM));
-        return new MapData(24, 60, terrain, kinds, decor, cps, 10, 12, 1.0 - GameConfig.BODY_BOTTOM);
+        return new MapData(24, 60, terrain, kinds, decor, devices, triggers, hard, cps, 10, 12, 1.0 - GameConfig.BODY_BOTTOM);
     }
 
     private static void add(List<Shape> terrain, List<String> kinds, String kind, Shape s) {

@@ -10,7 +10,8 @@ import java.awt.image.BufferedImage;
  *
  * 모든 그림은 1280×720 기준 좌표로 그리고, 요청한 크기에 맞게 g.scale 로 늘리거나 줄인다.
  * 실제 그리는 코드는 장(場)별로 나눠 두었다:
- *   NightArt(밤의 집·전화·침실), PizzeriaArt(피자가게·인형·추락), MemoryArt(기억 조각), MorningArt(아침)
+ *   NightArt(밤의 집·전화·침실), PizzeriaArt(피자가게·인형·추락), MemoryArt(기억 조각), MorningArt(아침),
+ *   PushedArt(12주차: 박사의 인형들이 다시 밀어 떨어뜨림)
  *
  * 담당: 연출·UI팀
  */
@@ -38,7 +39,11 @@ public final class SceneArt {
         WALK_HOME,      // 셋이 집으로
         BEDROOM_NIGHT,  // 밤의 침실, 잠에서 깬 엄마
         BEDROOM_DOLL,   // 침실 구석 의자 위의 인형
-        BLACK           // 어둠 (빛나는 두 눈만)
+        BLACK,          // 어둠 (빛나는 두 눈만)
+        PUSHED_GRAB,    // 낭떠러지 끝에서 박사의 인형 넷이 항아리를 움켜쥐고 민다 (멀리 박사의 안경)
+        PUSHED_SCARE,   // 점프스케어: 실밥 뜯긴 입을 벌린 토끼가 화면 가득
+        PUSHED_FALL,    // 굴러떨어지는 항아리 둘, 위에서 내려다보는 인형 넷과 박사 실루엣
+        PUSHED_BOTTOM   // 다시 맨 아래 + 까마득한 위의 눈빛·안경
     }
 
     private SceneArt() {
@@ -70,11 +75,16 @@ public final class SceneArt {
                 case SUNRISE -> MorningArt.sunrise(g);
                 case DOLL_SUNLIGHT -> MorningArt.dollSunlight(g);
                 case WALK_HOME -> MorningArt.walkHome(g);
+                case PUSHED_GRAB -> PushedArt.grab(g);
+                case PUSHED_SCARE -> PushedArt.scare(g);
+                case PUSHED_FALL -> PushedArt.fall(g);
+                case PUSHED_BOTTOM -> PushedArt.bottom(g);
             }
             // 모든 그림에 공통으로: 가장자리 어둡게 + 필름 잡티
             if (art != Art.BLACK) {
-                ArtKit.vignette(g, art == Art.DOLL_SCARE ? 0.9 : 0.65);
-                ArtKit.grain(g, art.ordinal() * 31L + 5, 2600, art == Art.DOLL_SCARE ? 90 : 40);
+                boolean scare = art == Art.DOLL_SCARE || art == Art.PUSHED_SCARE;
+                ArtKit.vignette(g, scare ? 0.9 : 0.65);
+                ArtKit.grain(g, art.ordinal() * 31L + 5, 2600, scare ? 90 : 40);
             }
         } finally {
             g.dispose();

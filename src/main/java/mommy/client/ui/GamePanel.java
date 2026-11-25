@@ -21,9 +21,12 @@ import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
 import java.awt.image.BufferedImage;
+import java.awt.geom.Rectangle2D;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.LongSupplier;
 
@@ -47,24 +50,27 @@ import mommy.common.Role;
 /**
  * 등반 화면 (화면초안 ②). 게임플레이팀의 ClimbGame 이 계산한 값을 읽어서 그리기만 한다.
  *
- * 그리기 순서 (render, 뒤 → 앞)
+ * 그리기 순서 (render, 뒤 → 앞). 연타 화면의 흔들림은 1)~6)(세상)만 옮기고 HUD 는 그대로 둔다
  *   1) 배경: 높이에 따라 바뀌는 시차 배경 (지하 → 창고 → 환풍구 → 새벽 하늘) + 먼지   화면 좌표
- *   2) 장식(피자 상자·배관·간판 …) → 지형(재질별) → 체크포인트 → 상대 → 나       월드 좌표
- *      (지형만은 속도 때문에 모양을 화면 좌표로 바꿔서 칠한다)
+ *   2) 장식(피자 상자·배관·간판 …) → 지형(재질별) → 협동 장치(문·승강판·다리·버튼·발판)
+ *      → 체크포인트 → 상대 → 나       월드 좌표 (지형만은 속도 때문에 모양을 화면 좌표로 바꿔서 칠한다)
  *      캐릭터는 각자의 CharacterAnimator 를 이번 프레임 시간(dt)만큼 진행한 뒤 그린다
- *   3) 내 등불의 따뜻한 빛
+ *   3) 내 등불의 따뜻한 빛 → 쫓아오는 인형 몸 (DollChase)
  *   4) 어둠 (내 주변은 크게, 상대 주변은 작게, 등불·장식 빛 자리만 뚫림. 반지름은 m 단위)  화면 좌표
- *   5) 이름표·체크포인트 이름·화면 밖 상대 화살표                화면 좌표 (글자는 변환 없이!)
- *   6) 인형 위협
- *   7) HUD (위 띠, 오른쪽 막대, 아래 안내)
- *   8) 알림·채팅 기록·손 내밀기 상자·CLEAR
- *   9) 링 커서 (시스템 커서는 숨김)
+ *   5) 어둠 위: 장치 표시등·연결선 빛, 인형의 빛나는 눈·"나를 쫓는다!" 표·화면 밖 경고·붉은 맥동·박사 안경
+ *   6) 이름표·체크포인트 이름·화면 밖 상대 화살표(알림 토스트를 피함)   화면 좌표 (글자는 변환 없이!)
+ *   7) 인형 위협(THREAT)
+ *   8) HUD (위 띠, 오른쪽 막대, 아래 안내 — 연타 중이면 [Space] 연타 강조)
+ *   9) 알림·채팅 기록·손 내밀기 상자·CLEAR
+ *  10) 연타 화면(MashOverlay) → 게임오버·리스폰(GameOverOverlay)
+ *  11) 링 커서 (시스템 커서는 숨김)
  *
  * 입력
  *   - 마우스 이동/드래그 → game.setMouseScreenPosition (망치 조종). 새 조작은 "화면 가운데 기준 마우스 위치 = 망치 목표" 라
  *     커서와 망치 머리가 딱 겹치지 않는다. 그래서 십자 대신 작은 링을 직접 그려 마우스 자리를 보여 준다
  *   - 패널 크기 변경 → game.setViewportSize
  *   - 키는 SwingClientUi 의 KeyEventDispatcher 가 handleKey 로 넘겨준다 (포커스가 어디 있든 동작)
+ *   - Space 는 눌렀다 뗄 때마다 한 번만 actions.mash() (꾹 누른 반복 입력·리눅스 자동 반복의 뗌/누름 쌍은 세지 않음)
  *
  * 스레드: game 의 값은 게임 루프 스레드가 바꾸지만 불변 스냅샷이라 paintComponent(EDT)에서 읽어도 안전.
  *         repaint 는 game.setRepaintHook(this::repaint) 로 게임 루프가 부르고, 게임이 멈춰 있을 때도
@@ -128,7 +134,18 @@ public class GamePanel extends JPanel {
     private final JTextField chatField = UiStyle.field("", 30);
     private final Timer frameTimer = new Timer(33, e -> onFrame());
     private final Set<Integer> heldKeys = new HashSet<>();
+    /** 키마다 마지막으로 뗀 시각 (KeyEvent.getWhen). 리눅스 자동 반복은 같은 시각에 뗌/누름이 붙어 온다 */
+    private final Map<Integer, Long> releasedWhen = new HashMap<>();
     private LongSupplier clock = System::currentTimeMillis;
+
+    // ---- 12주차: 박사의 인형·연타·게임오버·협동 장치 ----
+    private final DollChase chase = new DollChase();
+    private final MashOverlay mash = new MashOverlay();
+    private final GameOverOverlay gameOver = new GameOverOverlay();
+    private final DevicePainter devices = new DevicePainter();
+    private boolean heartbeatOn;
+    /** 테스트용: 마지막으로 그린 화면 밖 상대 화살표 자리 (없으면 null) */
+    Point2D.Double lastArrowAt;
 
     public GamePanel(UserActions actions, SoundManager sound) {
         this.actions = actions;
@@ -223,6 +240,7 @@ public class GamePanel extends JPanel {
             lastReached = game.getReachedCheckpoint();
         }
         active = true;
+        gameOver.activated(now); // PUSHED 컷신 중에 온 리스폰 안내는 지금 보여 준다
         frameTimer.start();
         sound.loop(Sfx.DRONE);
         requestFocusInWindow();
@@ -237,10 +255,15 @@ public class GamePanel extends JPanel {
         frameTimer.stop();
         sound.stop(Sfx.DRONE);
         sound.stop(Sfx.HEARTBEAT);
+        heartbeatOn = false;
         threat = null;
+        // 인형·연타는 화면을 떠나면 지운다 (등반으로 돌아오면 서버가 초당 10번 다시 보내 준다)
+        chase.clear();
+        mash.clear();
         hideHelp();
         closeChat();
         heldKeys.clear();
+        releasedWhen.clear();
         if (game != null) game.setRepaintHook(() -> { });
     }
 
@@ -252,6 +275,121 @@ public class GamePanel extends JPanel {
         clearElapsedMs = -1;
         threat = null;
         helpFrom = null;
+        chase.clear();
+        mash.clear();
+        gameOver.clear();
+        devices.clear();
+    }
+
+    // ---------------- 12주차: 박사의 인형·연타·게임오버 ----------------
+
+    /** 인형 나타남·위치 (초당 10번). targetIsMe = 쫓기는 사람이 나 */
+    public void updateDoll(int dollId, String kind, double x, double y, boolean targetIsMe) {
+        if (!active) return;
+        long now = clock.getAsLong();
+        String name = targetIsMe ? myNickname : (opponent != null ? opponent.nickname() : "상대");
+        Color color = targetIsMe ? UiStyle.roleColor(myRole) : UiStyle.roleColor(oppRole());
+        if (chase.update(dollId, kind, x, y, targetIsMe, name, color, now)) {
+            // 새로 나타남: 긁는 소리 + 알림 (어둠 속 박사 안경은 DollChase 가 그림)
+            sound.playGame("scrape", 0.8);
+            addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 위로 도망쳐!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
+        }
+        syncHeartbeat();
+        repaint();
+    }
+
+    /** 인형 사라짐 (PUSHED 튕겨 날아감 / ESCAPED 어둠으로 / RESET 바로) */
+    public void removeDoll(int dollId, String reason) {
+        PlayerState me = game != null ? game.getLocalState() : null;
+        PlayerState opp = opponent != null ? opponent.sample() : null;
+        chase.remove(dollId, reason, me != null ? me.x() : Double.NaN, opp != null ? opp.x() : Double.NaN, clock.getAsLong());
+        if ("ESCAPED".equals(reason) && active) addNotice("인형을 따돌렸다", false);
+        syncHeartbeat();
+        repaint();
+    }
+
+    /** 연타 시작: 인형이 "우왁" 달려들고 게이지가 뜬다 */
+    public void showMash(String targetNickname, boolean targetIsMe, int required, int durationMs) {
+        if (!active) return;
+        long now = clock.getAsLong();
+        DollChase.Doll d = chase.primary();
+        CreepyDollArt.Kind kind = d != null ? d.kind : kindForSection();
+        mash.show(targetNickname, targetIsMe, required, durationMs, kind, now);
+        closeChat();
+        hideHelp();
+        sound.play(Sfx.JUMPSCARE);
+        repaint();
+    }
+
+    /** 연타 진행 (두 사람 합) */
+    public void updateMash(int count, int required) {
+        mash.update(count, required, clock.getAsLong());
+        repaint();
+    }
+
+    /** 연타 끝: 성공이면 밀어내는 연출, 실패면 짧은 실패 연출 (곧 PUSHED 컷신) */
+    public void endMash(boolean success) {
+        mash.end(success, clock.getAsLong());
+        if (success) sound.play(Sfx.SHOVE);
+        repaint();
+    }
+
+    /** 떨어져서 게임오버 (GAMEOVER_SCREEN_MS 동안, 곧 RESPAWN) */
+    public void showFallGameOver(String fallenNickname, int respawnCheckpoint) {
+        long now = clock.getAsLong();
+        gameOver.showGameOver(fallenNickname, respawnCheckpoint, now);
+        mash.clear();
+        hideHelp();
+        closeChat();
+        sound.play(Sfx.GAMEOVER);
+        syncHeartbeat();
+        repaint();
+    }
+
+    /** 세이브 포인트로 되돌아감 (0 = 맨 처음). 등반 화면이 안 보이면(PUSHED 컷신) 다음 시작 때 안내 */
+    public void showRespawn(int checkpointIndex) {
+        long now = clock.getAsLong();
+        gameOver.showRespawn(checkpointIndex, active, now);
+        chase.clear();
+        mash.clear();
+        // 낮은 곳으로 돌아왔으니 정체 시간·체크포인트 소리 기준을 새로 잡는다
+        bestY = Double.NaN;
+        lastRiseAt = now;
+        lastReached = game != null ? game.getReachedCheckpoint() : 0;
+        syncHeartbeat();
+        repaint();
+    }
+
+    boolean isMashing() {
+        return mash.accepting(clock.getAsLong());
+    }
+
+    boolean isGameOverShown() {
+        return gameOver.isGameOver();
+    }
+
+    /** 테스트용: 인형 연출 상태 */
+    DollChase chase() {
+        return chase;
+    }
+
+    /** 인형 위치를 모를 때(연타가 먼저 옴) 구간에 맞는 인형 종류 (DOLL_KINDS 순서) */
+    private CreepyDollArt.Kind kindForSection() {
+        int section = game != null ? Math.max(0, Math.min(GameConfig.DOLL_KINDS.length - 1, game.getReachedCheckpoint())) : 0;
+        return CreepyDollArt.Kind.of(GameConfig.DOLL_KINDS[section]);
+    }
+
+    private Role oppRole() {
+        return opponent != null && opponent.role() != null ? opponent.role() : myRole.other();
+    }
+
+    /** 심장 박동 소리: 위협이나 쫓는 인형이 있는 동안만 (게임오버 화면에서는 끔) */
+    private void syncHeartbeat() {
+        boolean want = active && (threat != null || chase.hasActive()) && !gameOver.isGameOver();
+        if (want == heartbeatOn) return;
+        heartbeatOn = want;
+        if (want) sound.loop(Sfx.HEARTBEAT);
+        else sound.stop(Sfx.HEARTBEAT);
     }
 
     public void addNotice(String text, boolean error) {
@@ -276,7 +414,7 @@ public class GamePanel extends JPanel {
     public void showThreat(String kind, double x, double y, int durationMs) {
         threat = new ThreatEffect(kind, x, y, clock.getAsLong(), durationMs);
         sound.play(Sfx.MOMMY);
-        sound.loop(Sfx.HEARTBEAT);
+        syncHeartbeat();
         repaint();
     }
 
@@ -284,8 +422,10 @@ public class GamePanel extends JPanel {
         clearElapsedMs = elapsedMs;
         clearShownAt = clock.getAsLong();
         threat = null;
+        chase.clear();
+        mash.clear();
         hideHelp();
-        sound.stop(Sfx.HEARTBEAT);
+        syncHeartbeat();
         sound.stop(Sfx.DRONE);
         sound.play(Sfx.CLEAR);
         repaint();
@@ -336,9 +476,11 @@ public class GamePanel extends JPanel {
         int code = e.getKeyCode();
         if (e.getID() == KeyEvent.KEY_RELEASED) {
             heldKeys.remove(code);
+            releasedWhen.put(code, e.getWhen());
             return false;
         }
         if (e.getID() != KeyEvent.KEY_PRESSED) return false;
+        long now = clock.getAsLong();
         if (isChatOpen()) {
             // 채팅 입력 중에는 글자를 입력칸에 그대로 보낸다 (Esc 만 닫기)
             if (code == KeyEvent.VK_ESCAPE) {
@@ -348,6 +490,25 @@ public class GamePanel extends JPanel {
             return false;
         }
         boolean repeat = !heldKeys.add(code); // 꾹 누르고 있을 때 반복되는 입력은 한 번만
+        if (!repeat && e.getWhen() > 0) {
+            // 리눅스(X11) 자동 반복은 KEY_RELEASED 와 KEY_PRESSED 가 같은 시각으로 붙어 온다 → 반복으로 본다
+            Long rel = releasedWhen.get(code);
+            if (rel != null && e.getWhen() - rel >= 0 && e.getWhen() - rel <= 1) repeat = true;
+        }
+        if (code == KeyEvent.VK_SPACE) {
+            // 연타: 눌렀다 뗄 때마다 한 번만 (보낼지는 컨트롤러가 연타 중인지 보고 정한다)
+            boolean mashing = mash.accepting(now);
+            if (!repeat) {
+                actions.mash();
+                if (mashing) {
+                    mash.pressed(now);
+                    sound.playGame("hit", 0.3);
+                }
+            }
+            if (mashing) return true;
+            if (!repeat && game != null) game.keyPressed(code); // 연타 중이 아니면 예전처럼 게임으로 (미리보기 점프 등)
+            return false;
+        }
         if (code == KeyEvent.VK_E) {
             if (!repeat) {
                 actions.requestHelp();
@@ -368,7 +529,7 @@ public class GamePanel extends JPanel {
             return true;
         }
         if (code == KeyEvent.VK_ENTER) {
-            openChat();
+            if (!mash.accepting(now)) openChat(); // 연타 중에는 채팅을 열지 않는다 (스페이스가 입력칸으로 가지 않게)
             return true;
         }
         if (code == KeyEvent.VK_M) {
@@ -449,10 +610,8 @@ public class GamePanel extends JPanel {
                 sound.play(Sfx.CHIME);
             }
         }
-        if (threat != null && !threat.isActive(now)) {
-            threat = null;
-            sound.stop(Sfx.HEARTBEAT);
-        }
+        if (threat != null && !threat.isActive(now)) threat = null;
+        syncHeartbeat();
         if (helpFrom != null && now - helpShownAt > GameConfig.HELP_TIMEOUT_MS) hideHelp();
         repaint();
     }
@@ -506,6 +665,15 @@ public class GamePanel extends JPanel {
         lastRenderAt = now;
         if (me != null) myAnim.update(me, myRole, dt);
         if (opp != null) oppAnim.update(opp, oppRole, dt);
+        chase.step(now);
+        lastArrowAt = null;
+
+        // 연타 화면의 흔들림: 세상(1~7)만 옮기고 HUD 는 그대로
+        AffineTransform unshaken = g.getTransform();
+        Point2D.Double shake = mash.shake(now);
+        if (shake.x != 0 || shake.y != 0) g.translate(shake.x, shake.y);
+        // 화면 밖 화살표·인형 경고가 알림 토스트에 가리지 않도록 토스트 자리를 먼저 잰다
+        List<Rectangle2D> toastBoxes = ToastOverlay.toastRects(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
 
         // 1) 배경
         BackdropPainter.paint(g, w, h, cam, map, now);
@@ -518,6 +686,7 @@ public class GamePanel extends JPanel {
             g.setTransform(screen);
             TerrainPainter.paintTerrain(g, map, cam, w, h);
             g.transform(cam.worldToScreen(w, h));
+            devices.paint(g, map, game, me, opp, TerrainPainter.viewRect(cam, w, h, 1.0), now);
             TerrainPainter.paintCheckpoints(g, map, reached, now);
             if (opp != null) CharacterPainter.paint(g, oppAnim, 0.88f);
             if (me != null) CharacterPainter.paint(g, myAnim, 1f);
@@ -533,6 +702,8 @@ public class GamePanel extends JPanel {
                         new Color[]{new Color(255, 196, 130, 34), new Color(255, 196, 130, 0)}));
                 g.fill(new Ellipse2D.Double(mp.x - myR, mp.y - myR, myR * 2, myR * 2));
             }
+            // 쫓아오는 인형 몸 (어둠에 덮여 빛 안에서만 보이고, 눈은 어둠 위에 다시 그린다)
+            chase.paintBodies(g, cam, w, h, now);
 
             // 4) 어둠
             List<DarknessPainter.Light> lights = new ArrayList<>(TerrainPainter.lanternLights(map, cam, w, h, reached, now));
@@ -544,19 +715,23 @@ public class GamePanel extends JPanel {
             if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0)); // 동이 트듯 밝아짐
             darkness.paint(g, w, h, lights, dark);
 
-            // 5) 글자들 (변환 없이 화면 좌표로)
+            // 5) 어둠 위: 장치 표시등·연결선 빛, 인형 눈·표·화면 밖 경고·붉은 맥동·박사 안경
+            devices.paintLamps(g, cam, w, h, now);
+            chase.paintOverDark(g, cam, w, h, now, me, toastBoxes);
+
+            // 6) 글자들 (변환 없이 화면 좌표로)
             TerrainPainter.paintCheckpointLabels(g, map, cam, w, h, reached);
             if (opp != null) {
                 String oppName = (opponent != null ? opponent.nickname() : "상대") + " (" + oppRole.label() + ")";
                 if (op.x < 0 || op.x > w || op.y < HudPainter.TOP_BAR_H || op.y > h - HudPainter.BOTTOM_BAR_H) {
-                    paintOffscreenArrow(g, w, h, op, oppName, UiStyle.roleColor(oppRole), me != null ? opp.y() - me.y() : 0);
+                    paintOffscreenArrow(g, w, h, op, oppName, UiStyle.roleColor(oppRole), me != null ? opp.y() - me.y() : 0, toastBoxes);
                 } else {
                     CharacterPainter.paintNameTag(g, cam, w, h, opp, oppName, UiStyle.roleColor(oppRole), 0.95f);
                 }
             }
             if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
 
-            // 6) 인형 위협
+            // 7) 인형 위협
             if (threat != null) threat.paint(g, cam, w, h, now);
         } else {
             g.setColor(new Color(3, 2, 8));
@@ -566,8 +741,9 @@ public class GamePanel extends JPanel {
             String s = "등반 준비 중…";
             g.drawString(s, (w - g.getFontMetrics().stringWidth(s)) / 2, h / 2);
         }
+        g.setTransform(unshaken);
 
-        // 7) HUD
+        // 8) HUD
         double base = map != null ? map.spawnY() : 0;
         double summitY = summitY(map);
         double myH = me != null ? me.y() - base : Double.NaN;
@@ -581,15 +757,19 @@ public class GamePanel extends JPanel {
         HudPainter.paintProgressBar(g, w, h,
                 me != null ? (me.y() - base) / range : 0, UiStyle.roleColor(myRole),
                 opp != null ? (opp.y() - base) / range : Double.NaN, UiStyle.roleColor(oppRole), cps, reached);
-        HudPainter.paintKeyGuide(g, w, h, sound.isMuted());
+        HudPainter.paintKeyGuide(g, w, h, sound.isMuted(), mash.accepting(now), now);
 
-        // 8) 알림·채팅·손 내밀기·CLEAR
+        // 9) 알림·채팅·손 내밀기·CLEAR
         ToastOverlay.paintToasts(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
         paintChatLog(g, w, h, now);
         if (helpFrom != null) paintHelpBox(g, w, now);
         if (clearElapsedMs >= 0) paintClear(g, w, h, now);
 
-        // 9) 링 커서 (채팅 입력 중에는 글자 커서를 쓰므로 숨김)
+        // 10) 연타 화면 → 게임오버·리스폰 안내 (맨 위)
+        mash.paint(g, w, h, now);
+        gameOver.paint(g, w, h, now);
+
+        // 11) 링 커서 (채팅 입력 중에는 글자 커서를 쓰므로 숨김)
         if (pointerInside && cam != null && !isChatOpen()) HudPainter.paintAimRing(g, pointerX, pointerY, now);
     }
 
@@ -599,13 +779,25 @@ public class GamePanel extends JPanel {
         return top != null ? top.y() : map.height();
     }
 
-    /** 화면 밖에 있는 상대 쪽을 가리키는 화살표 + 이름 + 높이 차 */
-    private void paintOffscreenArrow(Graphics2D g, int w, int h, Point2D.Double p, String name, Color color, double dy) {
-        double cx = w / 2.0, cy = h / 2.0;
-        double ang = Math.atan2(p.y - cy, p.x - cx);
+    /**
+     * 화면 밖에 있는 상대 쪽을 가리키는 화살표 + 이름 + 높이 차.
+     * 상대가 위쪽에 있으면 화살표가 화면 위 가운데(체크포인트 알림 토스트 자리)에 오기 쉬워서,
+     * 알림 상자(avoid)와 겹치면 그 아래로 내려 그린다. 방향은 내려간 자리에서 상대 쪽으로 다시 잰다.
+     */
+    private void paintOffscreenArrow(Graphics2D g, int w, int h, Point2D.Double p, String name, Color color, double dy,
+                                     List<Rectangle2D> avoid) {
         double margin = 34;
         double ex = Math.max(margin, Math.min(w - margin - 30, p.x));
         double ey = Math.max(HudPainter.TOP_BAR_H + margin, Math.min(h - HudPainter.BOTTOM_BAR_H - margin, p.y));
+        double bottom = h - HudPainter.BOTTOM_BAR_H - margin;
+        if (avoid != null) {
+            for (Rectangle2D r : avoid) {
+                // 화살표 + 아래 이름표가 차지하는 자리
+                if (r.intersects(ex - 90, ey - 16, 180, 56)) ey = Math.min(bottom, Math.max(ey, r.getMaxY() + 22));
+            }
+        }
+        double ang = Math.atan2(p.y - ey, p.x - ex); // 화살표 자리에서 상대 쪽
+        lastArrowAt = new Point2D.Double(ex, ey);
         Graphics2D g2 = (Graphics2D) g.create();
         g2.translate(ex, ey);
         g2.rotate(ang);

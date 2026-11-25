@@ -156,5 +156,14 @@ final class UiTestSupport {
         public void quit() {
             calls.add("quit");
         }
+
+        @Override
+        public void mash() {
+            calls.add("mash");
+        }
+
+        long count(String call) {
+            return calls.stream().filter(call::equals).count();
+        }
     }
 }

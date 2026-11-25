@@ -1,0 +1,496 @@
+package mommy.client.ui;
+
+import static mommy.client.ui.UiTestSupport.brightness;
+import static mommy.client.ui.UiTestSupport.onEdt;
+import static mommy.client.ui.UiTestSupport.save;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.event.KeyEvent;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Point2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.image.BufferedImage;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+import javax.swing.JPanel;
+
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import mommy.client.api.CameraView;
+import mommy.client.api.ClimbView;
+import mommy.client.api.MapData;
+import mommy.client.ui.UiTestSupport.RecordingActions;
+import mommy.client.ui.preview.PreviewClimbGame;
+import mommy.client.ui.preview.PreviewData;
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
+import mommy.common.Role;
+import mommy.common.SceneId;
+
+/**
+ * 12주차 연출: 박사의 인형 추격·스페이스 연타·떨어져서 게임오버·리스폰·협동 장치·PUSHED 컷신.
+ * 등반 화면(GamePanel)을 연습 맵(PreviewData) 위에서 그려 PNG 로 저장하고, 키 처리·상태 변화를 확인한다.
+ * 결과: build/ui-preview/game_doll_*.png, game_mash_*.png, game_gameover.png, game_respawn.png,
+ *       game_devices*.png, devices_closeup.png, game_offscreen_toast.png
+ *
+ * 담당: 연출·UI팀(그래픽)
+ */
+class ChaseMashDeviceTest {
+
+    static final int W = 1024, H = 720;
+    static final long T0 = 2_000_000L;
+    static final double STAND = -GameConfig.BODY_BOTTOM;
+
+    @BeforeAll
+    static void setup() {
+        UiStyle.installDefaults();
+    }
+
+    /** 연습 맵 위의 나(엄마)와 상대(아빠) */
+    private static class Scene {
+        final RecordingActions actions = new RecordingActions();
+        final AtomicLong now = new AtomicLong(T0);
+        final PreviewClimbGame game = new PreviewClimbGame();
+        final AtomicReference<PlayerState> opp = new AtomicReference<>();
+        final GamePanel panel;
+
+        Scene(PlayerState me, PlayerState opponent, int reached) {
+            game.setup(Role.MOM);
+            game.setState(me);
+            game.setReached(reached);
+            opp.set(opponent);
+            panel = new GamePanel(actions, SoundManager.silent());
+            panel.setClock(now::get);
+            panel.setSize(W, H);
+            panel.start(game, PreviewData.opponent("이성수", Role.DAD, opp::get), "허윤", Role.MOM);
+        }
+
+        BufferedImage draw(long t) {
+            now.set(t);
+            BufferedImage img = new BufferedImage(W, H, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = img.createGraphics();
+            panel.render(g, W, H, t);
+            g.dispose();
+            return img;
+        }
+
+        /** 지금 시각에서 화면 좌표 */
+        Point2D.Double screen(double x, double y) {
+            return game.getCamera().toScreen(x, y, W, H);
+        }
+    }
+
+    private static final PlayerState ME = new PlayerState(16.7, 3.0 + STAND, 0, 0.55, 1.9, 0, 0);
+    private static final PlayerState OPP = new PlayerState(12.4, 6.5 + STAND, 0, 2.4, 1.6, 0, 0);
+
+    // ==================================================================
+    // 인형 추격
+    // ==================================================================
+
+    /** 나를 쫓는 인형 (화면 안, 기어오름) + 상대를 쫓는 인형이 화면 밖 아래에 있을 때의 가장자리 경고 */
+    @Test
+    void dollChasingMeAndOffscreenWarning() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 1);
+            s.draw(T0);
+            // 0.1초마다 위치가 오고, 그 사이 프레임(16ms)마다 그린다: 왼쪽 아래에서 나에게 다가옴
+            long t = T0;
+            for (int i = 0; i < 12; i++) {
+                s.panel.updateDoll(7, "RABBIT", 13.2 + i * 0.12, 2.0 + i * 0.1, true);
+                for (int k = 0; k < 6; k++) s.draw(t += 16);
+            }
+            BufferedImage img = s.draw(t += 16);
+            save(img, "game_doll_chase_me");
+            assertTrue(s.panel.chase().hasActive());
+            // 어둠 속에서도 눈이 보인다 (인형 머리 근처에 밝은 점)
+            Point2D.Double p = s.screen(s.panel.chase().displayPos(7).x, s.panel.chase().displayPos(7).y);
+            double size = CreepyDollArt.Kind.RABBIT.heightM * s.game.ppm();
+            assertTrue(brightness(img, (int) (p.x - 25), (int) (p.y - size * 0.2), (int) (p.x + 25), (int) (p.y - size * 0.02)) > 25,
+                    "인형 눈이 어둠 속에서 보여야 함");
+
+            // 상대를 쫓는 도자기 아기 인형: 화면 아래 밖 (가장자리 경고 + 거리)
+            s.panel.removeDoll(7, "RESET");
+            s.panel.updateDoll(8, "PORCELAIN", 12.0, -6.0, false);
+            s.panel.addNotice("이성수(아빠)이(가) 무너진 무대에 도착했다", false);
+            for (int k = 0; k < 20; k++) s.draw(t += 16);
+            save(s.draw(t += 16), "game_doll_offscreen");
+            s.panel.stop();
+            assertFalse(s.panel.chase().hasActive(), "등반 화면을 떠나면 인형을 지움");
+        });
+    }
+
+    /** 0.1초마다 오는 위치를 프레임마다 부드럽게 따라간다 (한 프레임에 크게 튀지 않음) */
+    @Test
+    void dollFollowsUpdatesSmoothly() {
+        DollChase chase = new DollChase();
+        chase.update(1, "SLICE", 0, 0, true, "나", Color.RED, 0);
+        chase.step(0);
+        double lastX = 0, maxJump = 0;
+        int sent = 0;
+        for (long t = 16; t <= 3000; t += 16) {
+            // 0.1초마다 서버 위치 (1 m/s 로 오른쪽)
+            while ((sent + 1) * 100L <= t && sent < 30) {
+                sent++;
+                chase.update(1, "SLICE", sent * 0.1, 0, true, "나", Color.RED, sent * 100L);
+            }
+            chase.step(t);
+            double x = chase.displayPos(1).x;
+            maxJump = Math.max(maxJump, Math.abs(x - lastX));
+            assertTrue(x >= lastX - 1e-9, "뒤로 가지 않음");
+            lastX = x;
+        }
+        // 1 m/s 를 16ms 프레임으로 그리면 한 프레임에 약 0.016 m. 0.1 m(한 번에 받은 거리)보다 훨씬 작아야 부드럽다
+        assertTrue(maxJump < 0.05, "한 프레임 최대 이동 " + maxJump);
+        // 끝에는 실제 위치(3.0)에 가깝게 따라와 있다
+        assertTrue(Math.abs(lastX - 3.0) < 0.15, "따라감 " + lastX);
+    }
+
+    /** 사라짐: PUSHED 는 날아가다 1초 뒤, ESCAPED 는 1.4초 뒤 없어지고, RESET 은 바로 */
+    @Test
+    void dollRemovalAnimations() {
+        DollChase chase = new DollChase();
+        chase.update(1, "RABBIT", 5, 5, true, "나", Color.RED, 0);
+        chase.update(2, "ROLYPOLY", 8, 5, false, "상대", Color.BLUE, 0);
+        chase.update(3, "SLICE", 2, 5, false, "상대", Color.BLUE, 0);
+        chase.step(0);
+        chase.remove(1, "PUSHED", 4.0, 9.0, 10);
+        chase.remove(2, "ESCAPED", 4.0, 9.0, 10);
+        chase.remove(3, "RESET", 4.0, 9.0, 10);
+        assertEquals(2, chase.count(), "RESET 은 바로 없어짐");
+        assertFalse(chase.hasActive());
+        chase.step(300);
+        assertTrue(chase.displayPos(1).x > 5.5, "밀려난 인형은 나(x=4)의 반대쪽(오른쪽)으로 날아감");
+        chase.step(1100);
+        assertNull(chase.displayPos(1), "PUSHED 는 1초 뒤 없어짐");
+        assertNotNull(chase.displayPos(2));
+        chase.step(1500);
+        assertEquals(0, chase.count());
+    }
+
+    /** 밀어냄(PUSHED)·따돌림(ESCAPED) 순간 그림 */
+    @Test
+    void dollPushedAndEscapedFrames() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 2);
+            s.draw(T0);
+            s.panel.updateDoll(3, "SLICE", 15.6, 2.8, true);
+            long t = T0;
+            for (int k = 0; k < 40; k++) s.draw(t += 16);
+            s.panel.removeDoll(3, "PUSHED");
+            for (int k = 0; k < 12; k++) s.draw(t += 16);
+            save(s.draw(t += 16), "game_doll_pushed");
+            s.panel.updateDoll(4, "ROLYPOLY", 18.4, 2.6, true);
+            for (int k = 0; k < 40; k++) s.draw(t += 16);
+            s.panel.removeDoll(4, "ESCAPED");
+            for (int k = 0; k < 30; k++) s.draw(t += 16);
+            save(s.draw(t += 16), "game_doll_escaped");
+            s.panel.stop();
+        });
+    }
+
+    // ==================================================================
+    // 연타
+    // ==================================================================
+
+    /** 연타: 우왁 → 게이지 → 성공(밀어냄) / 실패 */
+    @Test
+    void mashScreens() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 1);
+            s.draw(T0);
+            s.panel.updateDoll(5, "RABBIT", 16.2, 2.9, true);
+            s.draw(T0 + 16);
+            s.panel.showMash("허윤", true, 34, GameConfig.MASH_DURATION_MS);
+            assertTrue(s.panel.isMashing());
+            save(s.draw(T0 + 16 + 130), "game_mash_intro");
+            s.panel.updateMash(21, 34);
+            BufferedImage gauge = s.draw(T0 + 2100);
+            save(gauge, "game_mash");
+            s.panel.endMash(true);
+            assertFalse(s.panel.isMashing());
+            save(s.draw(T0 + 2100 + 350), "game_mash_success");
+            s.panel.removeDoll(5, "PUSHED");
+            s.panel.stop();
+
+            Scene f = new Scene(ME, OPP, 2);
+            f.draw(T0);
+            f.panel.showMash("이성수", false, 44, GameConfig.MASH_DURATION_MS); // 인형 위치가 안 와도 구간에 맞는 인형(슬라이스)
+            f.panel.updateMash(30, 44);
+            save(f.draw(T0 + 3000), "game_mash_other");
+            f.panel.endMash(false);
+            save(f.draw(T0 + 5600), "game_mash_fail");
+            f.panel.stop();
+        });
+    }
+
+    /** 스페이스: 눌렀다 뗄 때마다 한 번만 mash. 꾹 누른 반복·리눅스 자동 반복(같은 시각 뗌/누름)은 세지 않음 */
+    @Test
+    void spaceMashCountsOncePerPress() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 1);
+            s.panel.showMash("허윤", true, 34, GameConfig.MASH_DURATION_MS);
+            assertTrue(s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1000)), "연타 중 스페이스는 이 화면이 씀");
+            s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1033)); // 꾹 누름 반복 (뗌 없음)
+            s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1066));
+            assertEquals(1, s.actions.count("mash"));
+            s.panel.handleKey(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, 1100));
+            s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1150));
+            assertEquals(2, s.actions.count("mash"));
+            // 리눅스 자동 반복: 같은 시각에 뗌 + 누름이 붙어 온다 → 세지 않음
+            s.panel.handleKey(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, 1200));
+            s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1200));
+            assertEquals(2, s.actions.count("mash"));
+            // 진짜로 뗐다가 다시 누름
+            s.panel.handleKey(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, 1260));
+            s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1300));
+            assertEquals(3, s.actions.count("mash"));
+            // 연타 중에는 Enter 로 채팅을 열지 않음 (스페이스가 입력칸으로 새지 않게)
+            s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ENTER, 1400));
+            assertFalse(s.panel.isChatOpen());
+            // 연타가 끝나면 스페이스는 다시 게임 쪽으로 (이 화면이 먹지 않음)
+            s.panel.endMash(true);
+            s.panel.handleKey(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_SPACE, 1500));
+            assertFalse(s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1600)));
+            s.panel.stop();
+        });
+    }
+
+    // ==================================================================
+    // 게임오버·리스폰
+    // ==================================================================
+
+    @Test
+    void fallGameOverAndRespawn() {
+        onEdt(() -> {
+            Scene s = new Scene(new PlayerState(8.0, 36.5 + STAND, 0, 0.2, 2.2, 0, 0), OPP, 2);
+            s.draw(T0);
+            s.panel.showFallGameOver("이성수", 2);
+            assertTrue(s.panel.isGameOverShown());
+            BufferedImage over = s.draw(T0 + 1500);
+            save(over, "game_gameover");
+            assertTrue(brightness(over, 0, 0, W, H) < 40, "게임오버 화면은 어둡다");
+            s.game.respawnAt(2);
+            s.panel.showRespawn(2);
+            assertFalse(s.panel.isGameOverShown());
+            save(s.draw(T0 + 3000 + 700), "game_respawn");
+            s.panel.stop();
+        });
+        assertEquals("처음부터", GameOverOverlay.placeText(0));
+        assertEquals("세이브 포인트 2에서", GameOverOverlay.placeText(2));
+    }
+
+    /** PUSHED 컷신 중에 온 리스폰 안내는 등반 화면이 다시 보일 때 나온다 */
+    @Test
+    void respawnDuringCutsceneShowsWhenClimbResumes() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 1);
+            s.panel.stop(); // 컷신으로 넘어감
+            s.panel.showRespawn(0);
+            s.now.set(T0 + 15_000);
+            s.panel.start(s.game, PreviewData.opponent("이성수", Role.DAD, s.opp::get), "허윤", Role.MOM);
+            save(s.draw(T0 + 15_000 + 800), "game_respawn_start");
+            s.panel.stop();
+        });
+    }
+
+    // ==================================================================
+    // 알림 토스트 vs 화면 밖 상대 화살표
+    // ==================================================================
+
+    /** 상대가 바로 위 화면 밖에 있을 때, 체크포인트 알림이 화살표를 가리지 않는다 */
+    @Test
+    void toastDoesNotCoverOpponentArrow() {
+        onEdt(() -> {
+            Scene s = new Scene(new PlayerState(12.0, 1 + STAND, 0, 0.9, 1.6, 0, 0), new PlayerState(12.2, 14.0 + STAND, 0, 1.5, 1.5, 0, 0), 0);
+            s.draw(T0);
+            s.panel.addNotice("이성수(아빠)이(가) 무너진 무대에 도착했다", false);
+            s.panel.addNotice("이성수(아빠)이(가) 체크포인트 1 에 도착했다", false);
+            BufferedImage img = s.draw(T0 + 600);
+            save(img, "game_offscreen_toast");
+            assertNotNull(s.panel.lastArrowAt, "화면 밖 화살표를 그렸어야 함");
+            Graphics2D g = img.createGraphics();
+            List<Rectangle2D> boxes = ToastOverlay.toastRects(g, notices(s.panel), W, HudPainter.TOP_BAR_H + 10, T0 + 600);
+            g.dispose();
+            for (Rectangle2D r : boxes) {
+                assertFalse(r.intersects(s.panel.lastArrowAt.x - 14, s.panel.lastArrowAt.y - 14, 28, 28),
+                        "화살표 " + s.panel.lastArrowAt + " 가 알림 " + r + " 에 가림");
+            }
+            s.panel.stop();
+        });
+    }
+
+    /** GamePanel 의 알림 목록 (테스트에서 같은 자리 계산용) */
+    private static FadingMessages notices(GamePanel p) {
+        try {
+            java.lang.reflect.Field f = GamePanel.class.getDeclaredField("notices");
+            f.setAccessible(true);
+            return (FadingMessages) f.get(p);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    // ==================================================================
+    // 협동 장치
+    // ==================================================================
+
+    /** 문·승강판·다리·버튼·발판을 어둠 없이 크게: 꺼짐 / 움직이는 중 / 켜짐 */
+    @Test
+    void devicesCloseUp() {
+        MapData map = PreviewData.map();
+        // (장면 이름, 카메라 가운데 x, y, 장치 id)
+        Object[][] views = {{"gate1 + 바닥 버튼", 11.0, 2.6, "gate1"}, {"lift1 + 발판", 11.0, 17.0, "lift1"},
+                {"gate2 + 벽 버튼", 8.0, 24.6, "gate2"}, {"bridge1 + 발판", 11.0, 36.8, "bridge1"}};
+        double ppm = 34;
+        int cw = 420, ch = 300;
+        BufferedImage img = new BufferedImage(cw * 3, ch * views.length, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        UiStyle.smooth(g);
+        for (int r = 0; r < views.length; r++) {
+            String id = (String) views[r][3];
+            DevicePainter dp = new DevicePainter();
+            FakeView view = new FakeView(map);
+            CameraView cam = new CameraView((Double) views[r][1], (Double) views[r][2], ppm);
+            for (int c = 0; c < 3; c++) {
+                long t = 10_000;
+                view.on.put(id, false);
+                view.pressed.clear();
+                paintDevices(g, dp, map, view, cam, c * cw, r * ch, cw, ch, t);
+                if (c == 1) {
+                    // 버튼·발판을 누르고 0.225초 뒤 (움직이는 중)
+                    view.on.put(id, true);
+                    view.pressed.add(id);
+                    paintDevices(g, dp, map, view, cam, c * cw, r * ch, cw, ch, t += 1);
+                    t += DevicePainter.ANIM_MS / 2;
+                } else if (c == 2) {
+                    view.on.put(id, true);
+                    view.pressed.add(id);
+                    paintDevices(g, dp, map, view, cam, c * cw, r * ch, cw, ch, t += 1);
+                    t += DevicePainter.ANIM_MS + 50;
+                }
+                paintDevices(g, dp, map, view, cam, c * cw, r * ch, cw, ch, t);
+                g.setFont(UiFonts.bold(13));
+                g.setColor(Color.WHITE);
+                g.drawString(views[r][0] + (c == 0 ? " · 꺼짐" : c == 1 ? " · 움직이는 중" : " · 켜짐"), c * cw + 8, r * ch + 18);
+            }
+        }
+        g.dispose();
+        save(img, "devices_closeup");
+    }
+
+    /** 한 칸에 지형 + 장치 그리기 (어둠 없이) */
+    private static void paintDevices(Graphics2D g0, DevicePainter dp, MapData map, ClimbView view, CameraView cam,
+                                     int x, int y, int w, int h, long now) {
+        Graphics2D g = (Graphics2D) g0.create();
+        g.translate(x, y);
+        g.clipRect(0, 0, w, h);
+        g.setColor(new Color(0x24202a));
+        g.fillRect(0, 0, w, h);
+        TerrainPainter.paintTerrain(g, map, cam, w, h);
+        AffineTransform screen = g.getTransform();
+        g.transform(cam.worldToScreen(w, h));
+        dp.paint(g, map, view, null, null, TerrainPainter.viewRect(cam, w, h, 1.0), now);
+        g.setTransform(screen);
+        dp.paintLamps(g, cam, w, h, now);
+        g.setColor(new Color(255, 255, 255, 60));
+        g.drawRect(0, 0, w - 1, h - 1);
+        g.dispose();
+    }
+
+    /** 장치 켜짐·내 눌림을 직접 정하는 가짜 ClimbView */
+    private static final class FakeView implements ClimbView {
+        final MapData map;
+        final Map<String, Boolean> on = new HashMap<>();
+        final Set<String> pressed = new HashSet<>();
+
+        FakeView(MapData map) {
+            this.map = map;
+        }
+
+        @Override
+        public MapData getMap() {
+            return map;
+        }
+
+        @Override
+        public PlayerState getLocalState() {
+            return null;
+        }
+
+        @Override
+        public CameraView getCamera() {
+            return null;
+        }
+
+        @Override
+        public int getReachedCheckpoint() {
+            return 0;
+        }
+
+        @Override
+        public boolean isAtSummit() {
+            return false;
+        }
+
+        @Override
+        public boolean isDeviceOn(String deviceId) {
+            return on.getOrDefault(deviceId, false);
+        }
+
+        @Override
+        public Set<String> pressedDevices() {
+            return pressed;
+        }
+    }
+
+    /** 게임 화면 안(어둠 포함): 망치로 바닥 버튼을 누르면 문이 열리고, 표시등·연결선 빛이 어둠 위에 보인다 */
+    @Test
+    void devicesInGame() {
+        onEdt(() -> {
+            // 망치 머리가 버튼 영역(8.2~8.8, 1.0~1.5) 밖
+            Scene s = new Scene(new PlayerState(10.4, 1 + STAND, 0, 2.2, 1.5, 0, 0), new PlayerState(12.0, 1 + STAND, 0, 1.2, 1.5, 0, 0), 0);
+            long t = T0;
+            s.draw(t);
+            assertFalse(s.game.isDeviceOn("gate1"));
+            save(s.draw(t += 16), "game_devices_closed");
+            // 망치 머리를 버튼 위로 (기준점에서 왼쪽 아래)
+            double dx = 8.5 - 10.4, dy = 1.25 - (1 + STAND);
+            s.game.setState(new PlayerState(10.4, 1 + STAND, 0, Math.atan2(dy, dx), Math.hypot(dx, dy), 0, 0));
+            assertTrue(s.game.isDeviceOn("gate1"), "버튼을 누르면 문이 켜짐(미리보기 게임)");
+            assertTrue(s.game.pressedDevices().contains("gate1"));
+            s.draw(t += 16);
+            save(s.draw(t += 200), "game_devices_opening");
+            save(s.draw(t += 600), "game_devices_open");
+            s.panel.stop();
+        });
+    }
+
+    // ==================================================================
+    // PUSHED 컷신 대본
+    // ==================================================================
+
+    @Test
+    void pushedCutsceneUsesNewArt() {
+        List<CutsceneScript.Slide> slides = CutsceneScript.slidesFor(SceneId.PUSHED);
+        assertTrue(slides.stream().anyMatch(sl -> sl.flash() && sl.sound() == SoundManager.Sfx.JUMPSCARE), "점프스케어");
+        assertTrue(slides.stream().allMatch(sl -> sl.art().name().startsWith("PUSHED_")), "PUSHED 전용 그림");
+        assertEquals(SceneArt.Art.PUSHED_BOTTOM, slides.get(slides.size() - 1).art(), "마지막은 다시 맨 아래");
+    }
+
+    private static KeyEvent key(int id, int code, long when) {
+        return new KeyEvent(new JPanel(), id, when, 0, code, KeyEvent.CHAR_UNDEFINED);
+    }
+}
