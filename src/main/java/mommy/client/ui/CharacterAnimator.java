@@ -316,7 +316,7 @@ final class CharacterAnimator {
         }
         if (minVy < -2.2 && vy > minVy + 2.0 && vy > -1.0) {
             double impact = Math.min(11, -minVy);
-            squashVel -= impact * 0.24;
+            squashVel -= impact * 0.3;
             wince = 0.22;
             landings++;
             minVy = vy;

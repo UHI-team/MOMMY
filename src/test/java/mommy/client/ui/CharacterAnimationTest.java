@@ -91,6 +91,7 @@ class CharacterAnimationTest {
             a.update(s, Role.MOM, DT);
             minSquash = Math.min(minSquash, a.squash());
         }
+        System.out.println("[anim] 5 m 낙하 착지: 최대 찌그러짐 " + String.format("%.3f", minSquash));
         assertEquals(1, a.landings(), "착지 한 번");
         assertTrue(minSquash < -0.05, "착지하면 찌그러짐: " + minSquash);
         PlayerState rest = fall.get(fall.size() - 1);
@@ -289,6 +290,51 @@ class CharacterAnimationTest {
         }
         g.dispose();
         save(img, "anim_faces");
+    }
+
+    /** 뼈대 확인: 캐릭터 위에 어깨·팔꿈치·손 관절과 IK 의 두 원(위팔·아래팔 길이)을 겹쳐 그림 */
+    @Test
+    void skeletonSheet() {
+        int cols = 4;
+        double cell = 3.0, ppm = 90;
+        BufferedImage img = sheet(cols, 1, cell, ppm);
+        Graphics2D g = world(img, ppm, cell);
+        double[] angles = {0.3, 1.3, 2.6, -0.9};
+        for (int i = 0; i < cols; i++) {
+            double cx = cell * (i + 0.5), cy = 1.4;
+            CharacterAnimator a = new CharacterAnimator(i);
+            PlayerState s = new PlayerState(cx, cy, 0, angles[i], 1.3, 0, 0);
+            a.update(s, i % 2 == 0 ? Role.MOM : Role.DAD, 0);
+            CharacterPainter.paint(g, a, 0.55f);
+            CharacterRig.Pose p = a.pose();
+            g.setStroke(new BasicStroke(0.012f));
+            double[][] arms = {{p.shoulderLX, p.shoulderLY, p.elbowLX, p.elbowLY, p.handLX, p.handLY},
+                    {p.shoulderRX, p.shoulderRY, p.elbowRX, p.elbowRY, p.handRX, p.handRY}};
+            for (double[] arm : arms) {
+                g.setColor(new Color(120, 200, 255, 120));
+                g.draw(new java.awt.geom.Ellipse2D.Double(arm[0] - CharacterRig.UPPER_ARM, arm[1] - CharacterRig.UPPER_ARM,
+                        CharacterRig.UPPER_ARM * 2, CharacterRig.UPPER_ARM * 2));
+                g.setColor(new Color(255, 200, 120, 120));
+                g.draw(new java.awt.geom.Ellipse2D.Double(arm[4] - CharacterRig.FOREARM, arm[5] - CharacterRig.FOREARM,
+                        CharacterRig.FOREARM * 2, CharacterRig.FOREARM * 2));
+                g.setStroke(new BasicStroke(0.025f));
+                g.setColor(Color.WHITE);
+                g.draw(new Line2D.Double(arm[0], arm[1], arm[2], arm[3]));
+                g.draw(new Line2D.Double(arm[2], arm[3], arm[4], arm[5]));
+                for (int k = 0; k < 6; k += 2) {
+                    g.setColor(k == 2 ? new Color(0xffd040) : new Color(0x60e0ff));
+                    g.fill(new java.awt.geom.Ellipse2D.Double(arm[k] - 0.035, arm[k + 1] - 0.035, 0.07, 0.07));
+                }
+                g.setStroke(new BasicStroke(0.012f));
+            }
+            // 기준점(몸 상자 위쪽)과 몸 충돌 상자
+            g.setColor(new Color(255, 80, 80, 200));
+            g.draw(new java.awt.geom.Rectangle2D.Double(cx + GameConfig.BODY_LEFT, cy + GameConfig.BODY_BOTTOM,
+                    GameConfig.BODY_RIGHT - GameConfig.BODY_LEFT, GameConfig.BODY_TOP - GameConfig.BODY_BOTTOM));
+            g.fill(new java.awt.geom.Ellipse2D.Double(cx - 0.03, cy - 0.03, 0.06, 0.06));
+        }
+        g.dispose();
+        save(img, "anim_skeleton");
     }
 
     // ------------------------------------------------------------------
