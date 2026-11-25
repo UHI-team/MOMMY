@@ -55,7 +55,7 @@ class ScratchClimberTest {
     }
 
     // ------------------------------------------------------------------
-    // 망치: 따라가기 40%, 변화량 40, 속도 50, 길이 26~102
+    // 망치: 따라가기 40%, 변화량 40, 속도 50, 길이 26~77 (원본 102, 12주차에 줄임)
     // ------------------------------------------------------------------
 
     @Test
@@ -100,8 +100,9 @@ class ScratchClimberTest {
             double len = Math.hypot(c.hammerX() - c.playerX(), c.hammerY() - c.playerY());
             maxSeen = Math.max(maxSeen, len);
         }
-        assertTrue(maxSeen <= ScratchClimber.MAX_LEN + 1e-6, "최대 길이 102 를 넘으면 안 됨: " + maxSeen);
-        assertEquals(ScratchClimber.MAX_LEN, maxSeen, 0.5, "멀리 가리키면 102 까지 뻗는다");
+        assertEquals(77, ScratchClimber.MAX_LEN, 0, "12주차: 최대 길이 원본 102 → 77 px (1.93 m)");
+        assertTrue(maxSeen <= ScratchClimber.MAX_LEN + 1e-6, "최대 길이 77 을 넘으면 안 됨: " + maxSeen);
+        assertEquals(ScratchClimber.MAX_LEN, maxSeen, 0.5, "멀리 가리키면 77 까지 뻗는다");
 
         for (int i = 0; i < 40; i++) c.frame(0, -20); // 목표 = 기준점 바로 위 → 너무 가까움
         double len = Math.hypot(c.hammerX() - c.playerX(), c.hammerY() - c.playerY());
@@ -113,30 +114,78 @@ class ScratchClimberTest {
     // ------------------------------------------------------------------
 
     @Test
+    void sliderMaxLengthChangesTheReach() {
+        // 손맛 창의 "망치 최대 길이"(기본 77)를 바꾸면 다음 프레임부터 그 길이까지 뻗는다
+        for (double len : new double[] {40, 77, 102, 110}) {
+            Tuning t = new Tuning();
+            t.set(Tuning.Param.MAX_LEN, len);
+            ScratchClimber c = new ScratchClimber(new TerrainCollider(List.of()), t, 1000, 3000, 5000);
+            double maxSeen = 0;
+            for (int i = 0; i < 40; i++) {
+                c.frame(240, 180);
+                maxSeen = Math.max(maxSeen, Math.hypot(c.hammerX() - c.playerX(), c.hammerY() - c.playerY()));
+            }
+            assertEquals(len, maxSeen, 0.5, "최대 길이 슬라이더 " + len);
+        }
+        assertEquals(40, Tuning.Param.MAX_LEN.min, 0);
+        assertEquals(110, Tuning.Param.MAX_LEN.max, 0);
+    }
+
+    @Test
     void plantedHammerMovesTheBodyOppositeToTheMouse() {
-        // ── 아래로: 망치를 바닥에 짚고 마우스를 60 내리면 몸이 거의 60 올라간다
+        // ── 아래로: 망치를 바닥에 짚고 마우스를 30 내리면 몸이 거의 30 올라간다
         ScratchClimber c = standing(TestTerrain.floor(), 500);
         double hx = c.playerX() + 40, hy = TestTerrain.FLOOR_TOP + 4; // 머리 바닥이 바닥 윗면에 딱 닿게
         c.placeHammer(hx, hy);
         double y0 = c.playerY(), my0 = offY(c);
-        for (int i = 1; i <= 40; i++) c.frame(40, my0 - Math.min(i, 20) * 3);
+        for (int i = 1; i <= 40; i++) c.frame(40, my0 - Math.min(i, 10) * 3);
         double rise = c.playerY() - y0;
-        System.out.printf("[망치 짚고 마우스 60 아래로] 몸이 %.1f px 올라감%n", rise);
-        assertEquals(60, rise, 10, "마우스를 내린 만큼(중력 때문에 조금 덜) 몸이 올라간다");
+        System.out.printf("[망치 짚고 마우스 30 아래로] 몸이 %.1f px 올라감%n", rise);
+        assertEquals(30, rise, 8, "마우스를 내린 만큼(중력에 버티느라 6~7 px 덜) 몸이 올라간다");
         assertEquals(hx, c.hammerX(), 1e-9, "망치는 박힌 자리 그대로");
         assertEquals(hy, c.hammerY(), 1e-9);
 
-        // ── 옆으로: 망치를 벽에 대고 마우스를 오른쪽으로 40 → 몸이 왼쪽으로 거의 40
+        // ── 옆으로: 망치를 벽에 대고 마우스를 오른쪽으로 20 → 몸이 왼쪽으로 거의 20
+        //    (12주차 전에는 40 밀었지만 망치가 77 px 로 짧아져 46 + 40 = 86 px 은 못 편다)
         List<Shape> t = TestTerrain.floor();
         t.add(TestTerrain.box(700, 0, 760, 600));
         ScratchClimber w = standing(t, 650);
         w.placeHammer(696, w.playerY() + 20); // 머리 오른쪽이 벽(x 700)에 딱 닿음, 쥔 점에서 46 px
         double x0 = w.playerX(), mx0 = offX(w);
-        for (int i = 1; i <= 40; i++) w.frame(mx0 + Math.min(i, 20) * 2, 0);
+        for (int i = 1; i <= 40; i++) w.frame(mx0 + Math.min(i, 10) * 2, 0);
         double moved = w.playerX() - x0;
-        System.out.printf("[망치 벽에 대고 마우스 40 오른쪽] 몸이 %.1f px 움직임%n", moved);
-        assertEquals(-40, moved, 6, "몸이 반대(왼쪽)로 거의 그만큼");
-        assertEquals(696, w.hammerX(), 1.0, "망치는 벽에 박힌 채 (1 px 안)");
+        System.out.printf("[망치 벽에 대고 마우스 20 오른쪽] 몸이 %.1f px 움직임%n", moved);
+        assertEquals(-20, moved, 5, "몸이 반대(왼쪽)로 거의 그만큼");
+        assertEquals(696, w.hammerX(), 1.5, "망치는 벽에 박힌 채 (끝에 왼쪽으로 가는 몸 속도 때문에 1 px 쯤 떨어질 수 있음)");
+    }
+
+    @Test
+    void plantedHammerLiftsTheBodyOnlyUpToTheMaxLength() {
+        // 12주차에 망치를 줄인 효과: 옆 40 px 바닥에 짚고 마우스를 60 내려도 망치 길이 77 에서 멈춘다.
+        // (원본 102 로 돌리면 60 거의 다 올라간다)
+        double shortRise = pushUp(new Tuning());
+        Tuning original = new Tuning();
+        original.applyPreset(Tuning.Preset.ORIGINAL);
+        double longRise = pushUp(original);
+        double limit = Math.sqrt(77 * 77 - 40 * 40) - (STAND - (TestTerrain.FLOOR_TOP + 4)); // 길이 77 일 때 오를 수 있는 높이
+        System.out.printf("[망치 짚고 마우스 60 아래로] 77 px: %.1f px, 원본 102 px: %.1f px 올라감 (77 이면 계산상 %.1f)%n",
+                shortRise, longRise, limit);
+        assertEquals(limit, shortRise, 4, "망치 길이 77 이 다 펴지면 더 못 올라간다");
+        assertEquals(60, longRise, 10, "원본 길이 102 면 마우스를 내린 만큼 올라간다");
+    }
+
+    /** 몸 오른쪽 40 px 바닥에 망치를 짚고 마우스를 60 내렸을 때 몸이 올라간 높이 */
+    private static double pushUp(Tuning tuning) {
+        ScratchClimber c = new ScratchClimber(new TerrainCollider(TestTerrain.floor()), tuning, 500, STAND, 2000);
+        for (int i = 0; i < 20; i++) c.frame(60, -40);
+        c.placeHammer(c.playerX() + 40, TestTerrain.FLOOR_TOP + 4);
+        double y0 = c.playerY(), my0 = offY(c);
+        for (int i = 1; i <= 40; i++) {
+            c.frame(40, my0 - Math.min(i, 20) * 3);
+            double len = Math.hypot(c.hammerX() - c.playerX(), c.hammerY() - c.playerY());
+            assertTrue(len <= tuning.get(Tuning.Param.MAX_LEN) + 1.5, "망치 길이 " + len);
+        }
+        return c.playerY() - y0;
     }
 
     @Test
@@ -227,8 +276,8 @@ class ScratchClimberTest {
     void hammerDoesNotPassThroughTerrain() {
         List<Shape> t = TestTerrain.floor();
         t.add(TestTerrain.box(700, 100, 704, 400)); // 4 px 얇은 벽
-        ScratchClimber c = standing(t, 620);
-        c.placeHammer(640, c.playerY() + 20);
+        ScratchClimber c = standing(t, 650);
+        c.placeHammer(670, c.playerY() + 20);
         double reached = 0;
         for (int i = 0; i < 40; i++) {
             c.frame(240, 0); // 벽 너머를 세게 가리킴 (한 프레임에 40 px 씩 휘두름)
@@ -237,7 +286,8 @@ class ScratchClimberTest {
             reached = Math.max(reached, c.hammerX() + TerrainCollider.HAMMER_HALF);
         }
         assertTrue(reached > 699, "망치는 벽에 막혀 멈춘다: " + reached);
-        assertTrue(c.playerX() < 600, "벽을 계속 밀면 몸이 반대로 밀려난다(망치 길이 102 까지)");
+        assertTrue(c.playerX() < 630, "벽을 계속 밀면 몸이 반대로 밀려난다: " + c.playerX());
+        assertEquals(696 - ScratchClimber.MAX_LEN, c.playerX(), 4, "망치가 최대 길이(77)로 펴질 때까지 밀려난다");
 
         // 바닥으로 내리쳐도 바닥 안으로 들어가지 않는다
         ScratchClimber d = standing(TestTerrain.floor(), 500);

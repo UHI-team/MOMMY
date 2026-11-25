@@ -4,7 +4,9 @@ import java.awt.Shape;
 import java.awt.geom.PathIterator;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.dyn4j.collision.narrowphase.Penetration;
 import org.dyn4j.collision.narrowphase.Sat;
@@ -18,6 +20,7 @@ import org.dyn4j.geometry.decompose.Decomposer;
 import org.dyn4j.geometry.decompose.EarClipping;
 import org.dyn4j.geometry.decompose.SweepLine;
 
+import mommy.client.api.MapData;
 import mommy.common.GameConfig;
 
 /**
@@ -35,6 +38,12 @@ import mommy.common.GameConfig;
  *
  *   몸 상자 : GameConfig.BODY_* (원본 "player hitbox" 16.75 x 49.6 px 직사각형, 회전하지 않음)
  *   망치 머리: 8 x 8 px 둥근 사각형 (원본 "hammer hitbox"). 모서리를 2 px 깎은 팔각형으로 근사
+ *
+ * ── 협동 장치 (12주차, 원본에 없음) ─────────────────────────────
+ *   MapData.devices 의 문·승강판·다리는 꺼짐 모양(offShape)과 켜짐 모양(onShape)을 둘 다 미리 볼록 조각으로 나눠 두고,
+ *   장치마다 "지금 켜져 있나"를 기억해서 지금 상태의 조각만 지형처럼 검사한다(null 모양 = 그 상태엔 부딪히는 것 없음).
+ *   장치는 몇 개 안 되므로 격자에 넣지 않고 AABB → SAT 로 바로 본다. 처음엔 모두 꺼짐.
+ *   setDeviceOn() 으로 상태가 바뀌면 "같은 자리면 지난 결과 재사용" 기억을 지운다.
  *
  * 좌표는 원본 px 그대로 받는다(월드 m × 40). 게임 루프 스레드에서만 쓴다(스레드 안전하지 않음).
  *
@@ -61,7 +70,17 @@ final class TerrainCollider {
     private record Piece(Convex convex, double minX, double minY, double maxX, double maxY) {
     }
 
+    /** 장치 조각 하나: 몇 번 장치의, 어느 상태(켜짐 true / 꺼짐 false)일 때의 조각인지 */
+    private record DevicePiece(int device, boolean whenOn, Piece piece) {
+    }
+
     private final List<Piece> pieces = new ArrayList<>();
+    /** 장치 조각들 (켜짐·꺼짐 모양 모두) */
+    private final List<DevicePiece> devicePieces = new ArrayList<>();
+    /** 장치 id → 번호 */
+    private final Map<String, Integer> deviceIndex = new HashMap<>();
+    /** 장치마다 지금 켜져 있는지 */
+    private final boolean[] deviceOn;
     private final double gridX0, gridY0;
     private final int cols, rows;
     /** 칸마다 걸친 조각 번호들 */
@@ -87,14 +106,30 @@ final class TerrainCollider {
     /** 검사 횟수 (성능 확인용) */
     private long checks;
 
-    /** terrain: MapData.terrain() 그대로 (m 단위 닫힌 단순 다각형들) */
+    /** terrain: MapData.terrain() 그대로 (m 단위 닫힌 단순 다각형들). 장치 없음 */
     TerrainCollider(List<Shape> terrain) {
+        this(terrain, List.of());
+    }
+
+    /**
+     * terrain: MapData.terrain(), devices: MapData.devices() (협동 장치, 처음엔 모두 꺼짐 = offShape).
+     * 같은 id 가 두 번 나오면 뒤의 것은 무시한다.
+     */
+    TerrainCollider(List<Shape> terrain, List<MapData.Device> devices) {
         double scale = GameConfig.SCRATCH_PX_PER_M;
         for (Shape s : terrain) {
             for (List<Vector2> ring : rings(s, scale)) {
-                for (Convex c : toConvexPieces(ring)) addPiece(c);
+                for (Convex c : toConvexPieces(ring)) pieces.add(piece(c));
             }
         }
+        for (MapData.Device d : devices == null ? List.<MapData.Device>of() : devices) {
+            if (d == null || d.id() == null || deviceIndex.containsKey(d.id())) continue;
+            int idx = deviceIndex.size();
+            deviceIndex.put(d.id(), idx);
+            addDeviceShape(idx, false, d.offShape(), scale);
+            addDeviceShape(idx, true, d.onShape(), scale);
+        }
+        deviceOn = new boolean[deviceIndex.size()];
         // 격자 범위 = 모든 조각을 감싸는 상자
         double minX = 0, minY = 0, maxX = CELL, maxY = CELL;
         if (!pieces.isEmpty()) {
@@ -130,9 +165,54 @@ final class TerrainCollider {
         stamp = new int[pieces.size()];
     }
 
-    /** 볼록 조각 개수 (테스트·문서용) */
+    private void addDeviceShape(int device, boolean whenOn, Shape shape, double scale) {
+        if (shape == null) return;
+        for (List<Vector2> ring : rings(shape, scale)) {
+            for (Convex c : toConvexPieces(ring)) devicePieces.add(new DevicePiece(device, whenOn, piece(c)));
+        }
+    }
+
+    /** 볼록 조각 개수 (테스트·문서용, 장치 조각은 빼고) */
     int pieceCount() {
         return pieces.size();
+    }
+
+    // ------------------------------------------------------------------
+    // 협동 장치 상태
+    // ------------------------------------------------------------------
+
+    /** 이 맵에 그 id 의 장치가 있는가 */
+    boolean hasDevice(String id) {
+        return deviceIndex.containsKey(id);
+    }
+
+    /** 장치가 지금 켜져 있는가 (모르는 id 면 false) */
+    boolean isDeviceOn(String id) {
+        Integer idx = deviceIndex.get(id);
+        return idx != null && deviceOn[idx];
+    }
+
+    /**
+     * 장치 상태를 바꾼다. 실제로 바뀌었으면 true (모르는 id 거나 같은 상태면 false).
+     * 지형 모양이 바뀌므로 "같은 자리 검사 결과 재사용" 기억을 지운다.
+     */
+    boolean setDeviceOn(String id, boolean on) {
+        Integer idx = deviceIndex.get(id);
+        if (idx == null || deviceOn[idx] == on) return false;
+        deviceOn[idx] = on;
+        forgetLastChecks();
+        return true;
+    }
+
+    /** 모든 장치를 끈다 (새 판) */
+    void resetDevices() {
+        java.util.Arrays.fill(deviceOn, false);
+        forgetLastChecks();
+    }
+
+    private void forgetLastChecks() {
+        lastBodyX = lastBodyY = Double.NaN;
+        lastHamX = lastHamY = Double.NaN;
     }
 
     /** 지금까지 SAT 검사를 한 횟수 (성능 확인용) */
@@ -160,8 +240,30 @@ final class TerrainCollider {
         return lastHamHit;
     }
 
-    /** shape(이미 shapeXf 로 옮겨 둔 것)이 AABB 안의 조각 중 하나와 겹치는가 */
+    /** shape(이미 shapeXf 로 옮겨 둔 것)이 지형 조각이나 지금 상태의 장치 조각과 겹치는가 */
     private boolean overlaps(Convex shape, double minX, double minY, double maxX, double maxY) {
+        return overlapsTerrain(shape, minX, minY, maxX, maxY) || overlapsDevices(shape, minX, minY, maxX, maxY);
+    }
+
+    /** 장치 조각 중 지금 상태의 것만 AABB → SAT */
+    private boolean overlapsDevices(Convex shape, double minX, double minY, double maxX, double maxY) {
+        for (DevicePiece dp : devicePieces) {
+            if (deviceOn[dp.device] != dp.whenOn) continue;
+            if (hits(shape, dp.piece, minX, minY, maxX, maxY)) return true;
+        }
+        return false;
+    }
+
+    /** 한 조각: AABB 로 거르고 SAT 로 정확히 */
+    private boolean hits(Convex shape, Piece p, double minX, double minY, double maxX, double maxY) {
+        if (p.maxX <= minX || p.minX >= maxX || p.maxY <= minY || p.minY >= maxY) return false;
+        checks++;
+        pen.clear();
+        return sat.detect(shape, shapeXf, p.convex, terrainXf, pen) && pen.getDepth() > TOUCH_EPS;
+    }
+
+    /** shape(이미 shapeXf 로 옮겨 둔 것)이 AABB 안의 지형 조각 중 하나와 겹치는가 (격자로 후보 고르기) */
+    private boolean overlapsTerrain(Convex shape, double minX, double minY, double maxX, double maxY) {
         if (pieces.isEmpty()) return false;
         int cx0 = cellX(minX), cx1 = cellX(maxX), cy0 = cellY(minY), cy1 = cellY(maxY);
         if (maxX < gridX0 || maxY < gridY0 || minX > gridX0 + cols * CELL || minY > gridY0 + rows * CELL) {
@@ -173,15 +275,8 @@ final class TerrainCollider {
                 for (int idx : cells[cy * cols + cx]) {
                     if (stamp[idx] == stampNo) continue;
                     stamp[idx] = stampNo;
-                    Piece p = pieces.get(idx);
-                    // ④-1 AABB 로 먼저 거르기
-                    if (p.maxX <= minX || p.minX >= maxX || p.maxY <= minY || p.minY >= maxY) continue;
-                    // ④-2 dyn4j SAT 로 정확히
-                    checks++;
-                    pen.clear();
-                    if (sat.detect(shape, shapeXf, p.convex, terrainXf, pen) && pen.getDepth() > TOUCH_EPS) {
-                        return true;
-                    }
+                    // ④ AABB 로 먼저 거르고 dyn4j SAT 로 정확히
+                    if (hits(shape, pieces.get(idx), minX, minY, maxX, maxY)) return true;
                 }
             }
         }
@@ -196,7 +291,7 @@ final class TerrainCollider {
         return Math.max(0, Math.min(rows - 1, (int) Math.floor((y - gridY0) / CELL)));
     }
 
-    private void addPiece(Convex c) {
+    private static Piece piece(Convex c) {
         double minX = Double.MAX_VALUE, minY = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
         for (Vector2 v : ((Polygon) c).getVertices()) {
             minX = Math.min(minX, v.x);
@@ -204,7 +299,7 @@ final class TerrainCollider {
             maxX = Math.max(maxX, v.x);
             maxY = Math.max(maxY, v.y);
         }
-        pieces.add(new Piece(c, minX, minY, maxX, maxY));
+        return new Piece(c, minX, minY, maxX, maxY);
     }
 
     // ------------------------------------------------------------------

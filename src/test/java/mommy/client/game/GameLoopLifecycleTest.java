@@ -129,6 +129,63 @@ class GameLoopLifecycleTest {
         g.shutdown();
     }
 
+    /** cond 가 참이 될 때까지 최대 ms 기다린다 */
+    private static boolean waitFor(java.util.function.BooleanSupplier cond, long ms) {
+        long end = System.currentTimeMillis() + ms;
+        while (!cond.getAsBoolean()) {
+            if (System.currentTimeMillis() > end) return false;
+            sleep(5);
+        }
+        return true;
+    }
+
+    @Test
+    void devicesSwitchesAndRespawnWorkWithTheRealLoop() {
+        MapData map = TestTerrain.deviceMap();
+        PotClimbGame g = new PotClimbGame(new Tuning(), () -> map);
+        List<String> switches = new CopyOnWriteArrayList<>();
+        List<String> threads = new CopyOnWriteArrayList<>();
+        g.setListener(new mommy.client.api.ClimbListener() {
+            @Override
+            public void onCheckpointReached(int index) {
+            }
+
+            @Override
+            public void onSwitchChanged(String deviceId, boolean pressed) {
+                switches.add(deviceId + (pressed ? "+" : "-"));
+                threads.add(Thread.currentThread().getName());
+            }
+        });
+        g.setup(Role.MOM);
+        g.setStageMouse(50, 0); // 망치 머리를 버튼 "gate" 위로
+        g.resume();
+        assertTrue(waitFor(() -> switches.contains("gate+"), 2000), "버튼 누름 알림: " + switches);
+
+        // 다른 스레드(테스트)에서 장치 상태 → 다음 틱에 반영
+        g.setDeviceState(TestTerrain.GATE, true);
+        assertTrue(waitFor(() -> g.isDeviceOn(TestTerrain.GATE), 1000), "다음 틱에 장치 상태가 반영된다");
+
+        // 멈추면 루프가 멈추기 전에 뗌을 알린다 (게임 루프 스레드에서)
+        g.pause();
+        assertTrue(waitFor(() -> switches.contains("gate-"), 1000), "pause → 뗌: " + switches);
+        assertEquals(List.of("gate+", "gate-"), switches);
+        assertTrue(threads.stream().allMatch("game-loop"::equals), "스위치 콜백은 게임 루프 스레드에서: " + threads);
+
+        // 멈춘 동안 되돌리기는 바로, 도는 동안은 다음 틱에
+        g.teleport(900 / TestTerrain.PX, 400 / TestTerrain.PX);
+        g.respawnAt(0);
+        assertEquals(map.spawnX(Role.MOM), g.getLocalState().x(), 1e-9, "멈춰 있으면 바로");
+        g.resume();
+        assertTrue(waitFor(() -> switches.size() >= 3, 2000), "다시 돌면 다시 누른다: " + switches);
+        g.teleport(900 / TestTerrain.PX, 400 / TestTerrain.PX);
+        assertTrue(waitFor(() -> g.getLocalState().x() > 800 / TestTerrain.PX, 1000));
+        g.respawnAt(0);
+        assertTrue(waitFor(() -> Math.abs(g.getLocalState().x() - map.spawnX(Role.MOM)) < 1e-6, 1000), "다음 틱에");
+        g.shutdown();
+        assertEquals("gate-", switches.get(switches.size() - 1), "끝낼 때 뗌: " + switches);
+        assertTrue(threads.stream().allMatch("game-loop"::equals), "스위치 콜백은 게임 루프 스레드에서: " + threads);
+    }
+
     @Test
     void exceptionInListenerDoesNotStopTheLoop() {
         PotClimbGame g = new PotClimbGame();

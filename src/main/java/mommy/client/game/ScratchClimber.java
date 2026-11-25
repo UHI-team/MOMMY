@@ -21,7 +21,7 @@ import mommy.common.PlayerState;
  *    ├ centre()            레벨을 플레이어 기준으로 옮기기 (우리는 월드 좌표로 검사하니 할 일 없음)
  *    ├ fixCollisions()     지형에 끼었으면 fix 표 순서대로 1~2 px 씩 밀어 빼내기 (몸 → 망치)
  *    └ tickPlayer()
- *        ├ tick()          ① 중력  ② 마우스 → 망치 목표(40%)  ③ 변화량 40 / 속도 50 / 길이 26~102 제한
+ *        ├ tick()          ① 중력  ② 마우스 → 망치 목표(40%)  ③ 변화량 40 / 속도 50 / 길이 26~77 제한(원본 102)
  *        │   └ moveHammer()   ④ 1 px 안팎의 하위 스텝으로 나눠 움직이기
  *        │       ├ 망치가 지형에 박혀 있으면 → movePlayerNext()  몸이 반대로 움직임 + momentum
  *        │       └ 아니면                 → moveHammerFirst() → hammerTick() × 스텝 수
@@ -38,6 +38,8 @@ import mommy.common.PlayerState;
  *     소리가 나던 자리는 ClimbSounds 이름의 사건으로 남겼다(drainEvents).
  *   - PLAYER X 를 -1000~5480 대신 우리 맵 너비(0 ~ 너비) 안으로 자른다.
  *   - 그림에만 쓰이고 아무도 읽지 않는 변수(touch x/y, last mouse x/y, DEBUG)는 뺐다.
+ *   - (12주차) 망치 최대 길이 MAX LEN 을 102 → 77 px 로 줄였다("망치가 너무 길다"는 의견). 손맛 창에서 40~110 조절.
+ *   - (12주차) 협동 장치(문·승강판·다리)가 켜지고 꺼지며 지형이 바뀐 순간 끼면 빼내는 unstick() 을 더했다(원본엔 장치 없음).
  *
  * 게임 루프 스레드에서만 쓴다(스레드 안전하지 않음).
  *
@@ -52,8 +54,16 @@ final class ScratchClimber {
     static final double PX_PER_M = GameConfig.SCRATCH_PX_PER_M;
     /** 망치 쥔 점(어깨) = 기준점 + (cox, coy). 원본 Game Loop: cox = 0, coy = 20 */
     static final double COX = 0, COY = 20;
-    /** 망치 길이 제한 (기준점 ~ 망치 머리, px). 원본 Game Loop: MIN LEN = 26, MAX LEN = 102 */
-    static final double MIN_LEN = 26, MAX_LEN = 102;
+    /** 망치 최소 길이 (기준점 ~ 망치 머리, px). 원본 Game Loop: MIN LEN = 26 */
+    static final double MIN_LEN = 26;
+    /**
+     * 망치 최대 길이 기본값 (px) = GameConfig.HAMMER_MAX_LEN × 40 = 77.
+     * 원본 Game Loop 은 MAX LEN = 102 (ORIGINAL_MAX_LEN). 12주차에 "망치가 너무 길다"는 의견으로 약 75% 로 줄였다.
+     * 실제로 쓰는 값은 손맛 창의 Tuning.Param.MAX_LEN (기본 77, 40~110) 이다.
+     */
+    static final double MAX_LEN = Math.round(GameConfig.HAMMER_MAX_LEN * PX_PER_M);
+    /** 원본 Game Loop 의 MAX LEN (비교·문서용) */
+    static final double ORIGINAL_MAX_LEN = 102;
     /** 원본 마우스 범위 = 무대 480 x 360 의 반 */
     static final double STAGE_HALF_W = 240, STAGE_HALF_H = 180;
     /** last contact: 마지막으로 닿은 곳보다 이만큼(px) 아래에서 닿으면 "Fall" */
@@ -95,8 +105,8 @@ final class ScratchClimber {
     private final double minX, maxX;
 
     // 이번 프레임에 쓰는 손맛 값 (frame() 처음에 Tuning 에서 한 번 읽음)
-    private double follow, maxChange, maxSpeed, pushBack, momentumKeep, blend, blendDown, impact, gravity, maxFall,
-            slide;
+    private double follow, maxChange, maxSpeed, maxLen, pushBack, momentumKeep, blend, blendDown, impact, gravity,
+            maxFall, slide;
 
     /** 이번 프레임에 생긴 소리 사건 (이름 → 가장 센 값) */
     private final Map<String, Double> events = new LinkedHashMap<>();
@@ -163,6 +173,7 @@ final class ScratchClimber {
         follow = v[Tuning.Param.FOLLOW.ordinal()];
         maxChange = v[Tuning.Param.MAX_CHANGE.ordinal()];
         maxSpeed = v[Tuning.Param.MAX_SPEED.ordinal()];
+        maxLen = v[Tuning.Param.MAX_LEN.ordinal()];
         pushBack = v[Tuning.Param.PUSH_BACK.ordinal()];
         momentumKeep = v[Tuning.Param.MOMENTUM.ordinal()];
         blend = v[Tuning.Param.MOMENTUM_BLEND.ordinal()];
@@ -226,7 +237,7 @@ final class ScratchClimber {
             tx = tx / (distance / maxSpeed);
             ty = ty / (distance / maxSpeed);
         }
-        // 망치 길이 26 ~ 102
+        // 망치 길이 26 ~ 77 (원본 102, 12주차에 줄임)
         extent(((hammerX + tx) - playerX), ((hammerY + ty) - playerY));
         // 하위 스텝 수 = 망치 이동과 (몸 속도 + 망치 이동) 중 긴 쪽을 1 px 단위로
         distance = dist(tx, ty);
@@ -245,12 +256,15 @@ final class ScratchClimber {
         lastHDist = dist(hammerX - lastHx, hammerY - lastHy);
     }
 
-    /** 원본: define Extent (dx, dy) — 망치 머리가 기준점에서 MIN LEN ~ MAX LEN 안에 있게 tx, ty 를 고친다 */
+    /**
+     * 원본: define Extent (dx, dy) — 망치 머리가 기준점에서 MIN LEN ~ MAX LEN 안에 있게 tx, ty 를 고친다.
+     * MAX LEN 은 원본 102 대신 손맛 값 maxLen (기본 77, 12주차에 줄임). 계산은 원본 그대로.
+     */
     private void extent(double edx, double edy) {
         distance = dist(edx, edy);
-        if (distance > MAX_LEN) {
-            tx += (div(edx, distance) * MAX_LEN) - edx;
-            ty += (div(edy, distance) * MAX_LEN) - edy;
+        if (distance > maxLen) {
+            tx += (div(edx, distance) * maxLen) - edx;
+            ty += (div(edy, distance) * maxLen) - edy;
         }
         if (distance < MIN_LEN) {
             tx += (div(edx, distance) * MIN_LEN) - edx;
@@ -697,6 +711,110 @@ final class ScratchClimber {
     /** 몸 상자를 (x, y) px 에 두면 지형과 겹치는가 (반올림해서 검사) */
     boolean bodyBlockedAt(double x, double y) {
         return collider.bodyTouches(round(x), round(y));
+    }
+
+    /** 카메라를 지금 몸 기준점으로 바로 옮긴다 (원본 Game Loop 처음과 같음. 세이브 포인트로 되돌릴 때) */
+    void snapCamera() {
+        camera.snapTo(playerX, playerY);
+    }
+
+    // ==================================================================
+    // 12주차: 땅 디딤 판정, 장치 모양이 바뀔 때 빼내기 (원본에 없음 — 우리가 더한 것)
+    // ==================================================================
+
+    /** 몸 아래 이만큼(px) 안에 땅이 있으면 "땅을 디디고 있다"로 본다 */
+    static final double GROUND_PROBE = 2;
+    /** 장치 때문에 낀 몸을 빼낼 때 찾아보는 가장 먼 거리 (px, 1.6 m) */
+    static final int UNSTICK_BODY_RANGE = 64;
+    /** 장치 때문에 낀 망치를 빼낼 때 찾아보는 가장 먼 거리 (px, 1 m) */
+    static final int UNSTICK_HAMMER_RANGE = 40;
+
+    /**
+     * 몸이 땅(지형·장치)을 디디고 있는가: 몸 상자를 2 px 아래로 내려 보면 닿는가.
+     * 서 있거나 비탈을 미끄러지는 중이면 true, 허공·망치로만 매달려 있으면 false (떨어져서 게임오버 판정용).
+     * 원본 last contact 는 망치가 박힌 때도 높이를 기억하지만, 이 판정은 몸이 디딘 곳만 본다
+     * (매달린 채 떨어지다 망치가 벽을 긁어도 "디딘 곳"이 바뀌지 않게).
+     */
+    boolean bodyOnGround() {
+        return collider.bodyTouches(round(playerX), round(playerY) - GROUND_PROBE);
+    }
+
+    /**
+     * 협동 장치(문·승강판·다리) 모양이 바뀐 직후에 부른다. 몸·망치가 새 모양과 겹쳐 있으면 빼낸다.
+     * ① 먼저 원본 fix player / fix hammer 를 한 번 한다(얕게 낀 것은 이걸로 빠진다 — 원본이 다음 프레임 처음에 하는 일과 같다).
+     * ② 그래도 끼어 있으면(닫힌 문 한가운데처럼 깊이 낀 것) fix 로는 프레임마다 위로 2 px 씩밖에 못 나와서
+     *    문 위로 들려 넘어가 버리므로, 원래 자리에서 가장 가까운 빈자리(같은 거리면 위 → 옆 → 아래)로 옮긴다.
+     * 속도는 그대로 둔다(원본 fix 와 같음). 원본에는 장치가 없어서 ②는 우리가 더한 것이다.
+     *
+     * @return 몸이나 망치를 옮겼으면 true
+     */
+    boolean unstick() {
+        boolean moved = false;
+        if (touchingPlayer()) {
+            double x0 = playerX, y0 = playerY;
+            fixPlayer();
+            if (touchingPlayer()) {
+                playerX = x0;
+                playerY = y0;
+                int[] d = nearestFree(UNSTICK_BODY_RANGE, true);
+                if (d != null) {
+                    playerX = round(x0) + d[0];
+                    playerY = round(y0) + d[1];
+                }
+                // 못 찾으면 원래 자리에 두고 다음 프레임부터 원본 fix player 에 맡긴다
+            }
+            moved = playerX != x0 || playerY != y0;
+        }
+        if (touchingHammer()) {
+            double x0 = hammerX, y0 = hammerY;
+            fixHammer();
+            if (touchingHammer()) {
+                hammerX = x0;
+                hammerY = y0;
+                int[] d = nearestFree(UNSTICK_HAMMER_RANGE, false);
+                if (d != null) {
+                    hammerX = round(x0) + d[0];
+                    hammerY = round(y0) + d[1];
+                } else {
+                    hammerX = playerX;   // 순간이동 때처럼 몸 기준점에 두면 다음 프레임 Extent 가 밖으로 민다
+                    hammerY = playerY;
+                }
+            }
+            lastHDist = 99;   // 옮긴 망치를 "박혀 있다"고 착각하지 않게
+            moved = true;
+        }
+        return moved;
+    }
+
+    /** 반지름 range 안의 정수 칸(dx, dy)을 가까운 순(같은 거리면 위 → 옆 → 아래)으로 늘어놓은 것. range 별로 한 번만 만든다 */
+    private static final Map<Integer, int[][]> RINGS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int[][] offsets(int range) {
+        return RINGS.computeIfAbsent(range, r -> {
+            java.util.List<int[]> list = new java.util.ArrayList<>();
+            for (int dy = -r; dy <= r; dy++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if ((dx != 0 || dy != 0) && dx * dx + dy * dy <= r * r) list.add(new int[] {dx, dy});
+                }
+            }
+            list.sort((a, b) -> {
+                int c = Integer.compare(a[0] * a[0] + a[1] * a[1], b[0] * b[0] + b[1] * b[1]);
+                if (c != 0) return c;
+                c = Integer.compare(Integer.signum(b[1]), Integer.signum(a[1]));   // 위(+) 먼저, 아래(-) 나중
+                return c != 0 ? c : Integer.compare(Math.abs(a[0]), Math.abs(b[0]));
+            });
+            return list.toArray(new int[0][]);
+        });
+    }
+
+    /** 반올림한 지금 자리에서 가장 가까운 빈 칸 (body = 몸 상자, 아니면 망치 머리). 없으면 null */
+    private int[] nearestFree(int range, boolean body) {
+        double bx = round(body ? playerX : hammerX), by = round(body ? playerY : hammerY);
+        for (int[] d : offsets(range)) {
+            boolean hit = body ? collider.bodyTouches(bx + d[0], by + d[1]) : collider.hammerTouches(bx + d[0], by + d[1]);
+            if (!hit) return d;
+        }
+        return null;
     }
 
     /** 지금 상태 (px). 화면 보간·네트워크 전송용 */

@@ -37,7 +37,12 @@ class TuningTest {
         assertEquals(1.3, t.get(Tuning.Param.GRAVITY), 0);
         assertEquals(64, t.get(Tuning.Param.MAX_FALL), 0);
         assertEquals(0.7, t.get(Tuning.Param.SLIDE), 0);
+        // 망치 최대 길이만 원본(102)과 다른 기본값: 12주차에 77 px 로 줄임
+        assertEquals(77, t.get(Tuning.Param.MAX_LEN), 0);
+        assertEquals(102, Tuning.Param.MAX_LEN.originalValue, 0);
         for (Tuning.Param p : Tuning.Param.values()) {
+            assertEquals(p == Tuning.Param.MAX_LEN, p.changedFromOriginal(), p.name() + " 원본과 다른 기본값인지");
+            assertTrue(p.originalValue >= p.min && p.originalValue <= p.max, p.name() + " 원본값도 슬라이더 범위 안");
             assertTrue(p.defaultValue >= p.min && p.defaultValue <= p.max, p.name() + " 기본값이 슬라이더 범위 안");
             assertEquals(p.defaultValue, p.clamp(p.defaultValue), 1e-9, p.name() + " 기본값이 슬라이더 칸에 맞음");
         }
@@ -70,13 +75,20 @@ class TuningTest {
     }
 
     @Test
-    void originalPresetPutsEverythingBack() {
+    void presetsPutEverythingBackToDefaultsOrTheOriginal() {
         Tuning t = new Tuning();
         t.set(Tuning.Param.GRAVITY, 3);
         t.set(Tuning.Param.MOMENTUM, 1.1);
-        t.applyPreset(Tuning.Preset.ORIGINAL);
+        t.set(Tuning.Param.MAX_LEN, 90);
+        t.applyPreset(Tuning.Preset.DEFAULT);
         for (Tuning.Param p : Tuning.Param.values()) assertEquals(p.defaultValue, t.get(p), 0, p.name());
-        assertEquals("원본 그대로", Tuning.Preset.ORIGINAL.label);
+        t.set(Tuning.Param.GRAVITY, 3);
+        t.applyPreset(Tuning.Preset.ORIGINAL);
+        for (Tuning.Param p : Tuning.Param.values()) assertEquals(p.originalValue, t.get(p), 0, p.name());
+        assertEquals(102, t.get(Tuning.Param.MAX_LEN), 0, "원본 그대로 = 망치 102 px");
+        assertTrue(Tuning.Preset.ORIGINAL.label.startsWith("원본 그대로"));
+        assertTrue(t.toText().contains("MAX_LEN=102.000"), t.toText());
+        assertTrue(t.toText().contains("(기본 77 px, 원본 102 px)"), "저장 파일에 기본값과 원본값을 같이 적는다");
     }
 
     @Test
@@ -103,7 +115,9 @@ class TuningTest {
         TuningPanel panel = new TuningPanel(t);
         panel.moveSlider(Tuning.Param.FOLLOW, 0.6);
         assertEquals(0.6, t.get(Tuning.Param.FOLLOW), 1e-9);
-        panel.moveSlider(Tuning.Param.GRAVITY, 2.0); // 그림에서 빨간 값(원본과 다름)으로 보여야 함
+        panel.moveSlider(Tuning.Param.GRAVITY, 2.0); // 그림에서 빨간 값(기본값과 다름)으로 보여야 함
+        panel.moveSlider(Tuning.Param.MAX_LEN, 90);
+        assertEquals(90, t.get(Tuning.Param.MAX_LEN), 1e-9, "망치 최대 길이 슬라이더");
 
         // 창 없이 그림으로 그려서 build/gameplay/tuning_panel.png 로 저장 (모양 확인용)
         Dimension d = panel.getPreferredSize();
