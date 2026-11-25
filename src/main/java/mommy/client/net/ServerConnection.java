@@ -6,12 +6,14 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -32,10 +34,19 @@ import mommy.common.SceneId;
  * 서버와의 통신 (NetworkClient 구현). 소켓 하나에 수신 스레드·송신 스레드를 따로 붙인다.
  *
  * 스레드 구조
- *   [EDT·게임 루프]  login(), sendChat() ... ──offer──▶ 송신 큐 ──take──▶ [송신 스레드] writeUTF + flush
+ *   [EDT·게임 루프]  login(), sendChat(), sendSwitch(), sendMash() ... ──offer──▶ 송신 큐 ──take──▶ [송신 스레드] writeUTF + flush
  *   [STATE 타이머]  초당 30번 source.get() → STATE ──▶ 송신 큐 (대기 중인 STATE 는 최신 1개만)
  *   [수신 스레드]   readUTF 반복 ─┬─ STATE  → 보간 버퍼(OpponentInterpolator), 리스너로는 안 감
  *                               └─ 그 밖  → 해석 → SwingUtilities.invokeLater → [EDT] NetEventListener
+ *                                          (12주차 DOLL 은 초당 10번 오지만 리스너로 보낸다. UI 가 받은 위치를 따라 부드럽게 그린다)
+ *
+ * 12주차 송신(SWITCH·MASH·FALL_OUT)
+ *   STATE 와 달리 "한 번 = 한 번"이라 최신 것으로 합치지 않고 큐에 넣은 순서대로 하나씩 보낸다.
+ *   STATE 를 최신 1개로 줄이는 putLatestState 는 "STATE|" 로 시작하는 줄만 빼므로 MASH·SWITCH 는 건드리지 않는다.
+ *   MASH 는 스페이스를 누를 때마다 오므로(초당 10번 넘게) 네트워크가 밀리면 큐에 쌓일 수 있다.
+ *   그래도 다른 메시지(SWITCH, SCENE_DONE 등)가 들어갈 자리를 남기려고, 아직 못 보낸 MASH 가
+ *   MASH_PENDING_LIMIT 개 이상이면 더 누른 것은 버린다(putMash). 서버는 한 사람 연타를 한 판에 그만큼까지만
+ *   세므로(초당 14번 × 5초) 그 이상 쌓인 것은 보내도 소용이 없다.
  *
  * 왜 수신·송신 스레드를 나누나?
  *   readUTF() 는 서버가 무언가 보낼 때까지 멈춰서 기다리고(블로킹), writeUTF() 도 네트워크가 밀리면 멈출 수 있다.
@@ -66,9 +77,17 @@ public class ServerConnection implements NetworkClient {
     static final int CLOSE_FLUSH_WAIT_MS = 300;
     /** 통계 로그 간격 (초). STATE 송신 중일 때만 찍는다 */
     static final int STATS_LOG_SECONDS = 5;
+    /**
+     * 송신 큐에서 기다릴 수 있는 MASH 최대 개수 = 서버가 한 판에 한 사람 몫으로 셀 수 있는 최대 연타 (14 × 5초 = 70).
+     * 네트워크가 밀려도 MASH 가 큐 한도(1000)를 다 차지해 SWITCH·SCENE_DONE 같은 메시지가 버려지는 일을 막는다.
+     */
+    static final int MASH_PENDING_LIMIT = GameConfig.MASH_MAX_PER_SECOND * GameConfig.MASH_DURATION_MS / 1000;
 
     /** 송신 스레드에게 "여기까지 보내고 끝내라"를 알리는 표시. Protocol 이 만드는 메시지와 겹치지 않는다 */
     private static final String CLOSE_MARK = "<CLOSE>";
+
+    /** DOLL_GONE 이유로 올 수 있는 값 (그 밖의 값은 건너뜀) */
+    private static final String[] DOLL_GONE_REASONS = {Protocol.GONE_PUSHED, Protocol.GONE_ESCAPED, Protocol.GONE_RESET};
 
     /**
      * 접속 한 번(connect ~ 끊김)에 쓰는 소켓·스트림·큐·스레드 묶음.
@@ -79,6 +98,8 @@ public class ServerConnection implements NetworkClient {
         final DataInputStream in;
         final DataOutputStream out;
         final BlockingQueue<String> sendQueue = new LinkedBlockingQueue<>(SEND_QUEUE_LIMIT);
+        /** 송신이 밀려 버린 MASH 수 (로그를 가끔만 찍으려고 센다) */
+        final AtomicInteger droppedMash = new AtomicInteger();
         Thread receiveThread;
         Thread sendThread;
         /** 사용자가 disconnect() 를 불렀으면 true. 이 연결에서 온 이벤트(끊김 포함)는 리스너에 알리지 않는다 */
@@ -316,6 +337,52 @@ public class ServerConnection implements NetworkClient {
                 String description = m.argOr(1, "");
                 post(s, l -> l.onError(code, description));
             }
+
+            // ---------------- 12주차: 협동 장치·박사의 인형·게임오버 ----------------
+            case Protocol.DEVICE -> {
+                String deviceId = textArg(m, 0);
+                boolean on = flagArg(m, 1);
+                post(s, l -> l.onDeviceState(deviceId, on));
+            }
+            case Protocol.DOLL -> {
+                // 초당 10번 오지만 STATE 와 달리 리스너로 보낸다 (UI 가 받은 위치를 향해 부드럽게 따라가게 그린다)
+                int dollId = m.intArg(0);
+                String kind = oneOfArg(m, 1, GameConfig.DOLL_KINDS);
+                double x = finiteArg(m, 2);
+                double y = finiteArg(m, 3);
+                int targetId = m.intArg(4);
+                post(s, l -> l.onDoll(dollId, kind, x, y, targetId));
+            }
+            case Protocol.DOLL_GONE -> {
+                int dollId = m.intArg(0);
+                String reason = oneOfArg(m, 1, DOLL_GONE_REASONS);
+                post(s, l -> l.onDollGone(dollId, reason));
+            }
+            case Protocol.MASH_START -> {
+                int dollId = m.intArg(0);
+                int targetId = m.intArg(1);
+                int required = intArgIn(m, 2, 1, Integer.MAX_VALUE);   // 0 이하면 게이지를 그릴 수 없다
+                int durationMs = intArgIn(m, 3, 1, Integer.MAX_VALUE);
+                post(s, l -> l.onMashStart(dollId, targetId, required, durationMs));
+            }
+            case Protocol.MASH_PROGRESS -> {
+                int count = intArgIn(m, 0, 0, Integer.MAX_VALUE);     // 마지막 한 번에 필요 수를 넘을 수는 있다
+                int required = intArgIn(m, 1, 1, Integer.MAX_VALUE);
+                post(s, l -> l.onMashProgress(count, required));
+            }
+            case Protocol.MASH_RESULT -> {
+                boolean success = flagArg(m, 0);
+                post(s, l -> l.onMashResult(success));
+            }
+            case Protocol.FALL_GAMEOVER -> {
+                int playerId = m.intArg(0);
+                int checkpoint = checkpointArg(m, 1);
+                post(s, l -> l.onFallGameOver(playerId, checkpoint));
+            }
+            case Protocol.RESPAWN -> {
+                int checkpoint = checkpointArg(m, 0);
+                post(s, l -> l.onRespawn(checkpoint));
+            }
             default -> log("모르는 메시지 건너뜀: \"" + m.raw() + "\"");
         }
     }
@@ -438,6 +505,19 @@ public class ServerConnection implements NetworkClient {
         return dropped;
     }
 
+    /**
+     * MASH 한 번을 송신 큐 맨 뒤에 넣는다. STATE 와 달리 합치지 않고 누른 횟수만큼 순서대로 넣는다.
+     * 단, 아직 못 보낸 MASH 가 MASH_PENDING_LIMIT 개 이상이면(네트워크가 밀림) 넣지 않는다.
+     * 큐를 한 번 훑어 세지만 큐는 길어야 1000개라 스페이스를 누를 때마다 해도 부담이 없다.
+     * @return 넣었으면 true, 밀려서 버렸으면 false
+     */
+    static boolean putMash(BlockingQueue<String> queue) {
+        String line = Protocol.mash();
+        long pending = queue.stream().filter(line::equals).count();
+        if (pending >= MASH_PENDING_LIMIT) return false;
+        return queue.offer(line);
+    }
+
     private void logStats() {
         try {
             if (statsLogging) log(stats.report(System.nanoTime()));
@@ -529,6 +609,37 @@ public class ServerConnection implements NetworkClient {
         send(Protocol.chat(text));
     }
 
+    // ---------------- 12주차: 협동 장치·인형 연타·게임오버 ----------------
+    // 셋 다 게임 루프 스레드(SWITCH·FALL_OUT)나 EDT(MASH)에서 바로 불린다. 큐에 넣고 바로 돌아온다.
+
+    @Override
+    public void sendSwitch(String deviceId, boolean pressed) {
+        if (deviceId == null || deviceId.isBlank()) {
+            log("장치id 가 비어서 SWITCH 를 보내지 않음");
+            return;
+        }
+        send(Protocol.switchState(deviceId, pressed));
+    }
+
+    @Override
+    public void sendMash() {
+        Session s = session;
+        if (s == null || s.isClosed()) {
+            log("연결 안 됨, 보내지 않음: " + Protocol.MASH);
+            return;
+        }
+        if (!putMash(s.sendQueue)) {
+            // 밀린 동안 누를 때마다 찍으면 로그가 넘치므로 처음 한 번과 20번마다만 찍는다
+            int n = s.droppedMash.incrementAndGet();
+            if (n == 1 || n % 20 == 0) log("송신이 밀려 MASH 를 버림 (이 연결에서 " + n + "번째)");
+        }
+    }
+
+    @Override
+    public void sendFallOut(int savePoint) {
+        send(Protocol.fallOut(savePoint));
+    }
+
     // ==================================================================
     // 작은 도구
     // ==================================================================
@@ -542,6 +653,56 @@ public class ServerConnection implements NetworkClient {
 
     private static double doubleArgOrZero(Message m, int i) {
         return m.argOr(i, "").isBlank() ? 0 : m.doubleArg(i);
+    }
+
+    // ---- 12주차 메시지용: 값이 이상하면 예외 → handleLine 이 로그만 찍고 그 메시지를 건너뛴다 ----
+
+    /** 비어 있으면 안 되는 글자 값 (장치id) */
+    private static String textArg(Message m, int i) {
+        String v = m.arg(i).trim();
+        if (v.isEmpty()) throw new IllegalArgumentException(i + "번째 값이 비어 있음");
+        return v;
+    }
+
+    /**
+     * 참·거짓 값. 프로토콜은 1/0 만 쓴다.
+     * Message.boolArg 는 "2"·"yes" 같은 값도 조용히 거짓으로 읽으므로, 장치·연타 결과는 1/0 이 아니면 건너뛴다.
+     */
+    private static boolean flagArg(Message m, int i) {
+        String v = m.arg(i).trim();
+        if (v.equals("1")) return true;
+        if (v.equals("0")) return false;
+        throw new IllegalArgumentException(i + "번째 값이 1/0 이 아님: " + v);
+    }
+
+    /** min 이상 max 이하인 정수 */
+    private static int intArgIn(Message m, int i, int min, int max) {
+        int v = m.intArg(i);
+        if (v < min || v > max) {
+            throw new IllegalArgumentException(i + "번째 값이 범위(" + min + "~" + max + ") 밖: " + v);
+        }
+        return v;
+    }
+
+    /** 되돌아갈 세이브 포인트 번호: 0(맨 처음) ~ 3(마지막 중간 체크포인트). 정상(4)으로 되돌아갈 일은 없다 */
+    private static int checkpointArg(Message m, int i) {
+        return intArgIn(m, i, 0, GameConfig.STORY_CHECKPOINTS);
+    }
+
+    /** 좌표. Double.parseDouble 은 "NaN"·"Infinity" 도 받아 주므로 따로 막는다 (그리면 화면이 깨진다) */
+    private static double finiteArg(Message m, int i) {
+        double v = m.doubleArg(i);
+        if (!Double.isFinite(v)) throw new IllegalArgumentException(i + "번째 값이 유한한 실수가 아님: " + v);
+        return v;
+    }
+
+    /** 정해진 값 중 하나여야 하는 글자 값 (인형 종류, 인형이 사라진 이유) */
+    private static String oneOfArg(Message m, int i, String[] allowed) {
+        String v = m.arg(i).trim();
+        for (String a : allowed) {
+            if (a.equals(v)) return a;
+        }
+        throw new IllegalArgumentException(i + "번째 값이 " + Arrays.toString(allowed) + " 중 하나가 아님: " + v);
     }
 
     /** 데몬 스레드: 창을 닫아 main 이 끝나면 같이 끝난다 (JVM 이 이 스레드를 기다리지 않음) */
