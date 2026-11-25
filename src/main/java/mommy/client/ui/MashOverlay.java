@@ -8,8 +8,10 @@ import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.LinearGradientPaint;
 import java.awt.RadialGradientPaint;
+import java.awt.RenderingHints;
 import java.awt.geom.Point2D;
 import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 
 /**
  * 인형에게 붙잡혔을 때의 "스페이스 연타" 화면 (12주차). GamePanel 이 등반 화면 위에 덮어 그린다. EDT 에서만 쓴다.
@@ -47,6 +49,11 @@ final class MashOverlay {
     private long lastPressAt = -1;
     private long lastCountAt = -1;
     private CreepyDollArt.Kind kind = CreepyDollArt.Kind.RABBIT;
+    // 우왁 인형 그림 캐시 (dollImage)
+    private final BufferedImage[] dollCache = new BufferedImage[2];
+    private CreepyDollArt.Kind cacheKind;
+    private int cacheW = -1, cacheH = -1;
+    private boolean cacheMe;
     /** 화면 가장자리 붉은 박동 (가장자리 띠만 캐시해서 빠르게) */
     private final EdgeGlow edge = new EdgeGlow(new Color(170, 0, 14));
 
@@ -98,6 +105,7 @@ final class MashOverlay {
     void clear() {
         shown = false;
         endAt = -1;
+        dollCache[0] = dollCache[1] = null; // 큰 그림이라 메모리를 돌려준다
     }
 
     int count() {
@@ -108,7 +116,7 @@ final class MashOverlay {
         return required;
     }
 
-    /** 화면 흔들림 (px). 등반 화면 전체를 이만큼 옮겨 그린다 */
+    /** 화면 흔들림 (px, 정수). 등반 화면 전체를 이만큼 옮겨 그린다 */
     Point2D.Double shake(long now) {
         if (!visible(now)) return new Point2D.Double();
         long age = now - startAt;
@@ -121,8 +129,9 @@ final class MashOverlay {
         } else {
             amp = 2.5 + (lastPressAt >= 0 && now - lastPressAt < 90 ? 4 : 0);
         }
-        return new Point2D.Double(Math.sin(now * 0.091) * amp + Math.sin(now * 0.23) * amp * 0.4,
-                Math.cos(now * 0.077) * amp * 0.7);
+        // 정수 px 로 반올림: 소수점만큼 옮기면 배경·어둠 같은 화면 크기 그림을 붙일 때마다 보간이 걸려 몇 배 느려진다
+        return new Point2D.Double(Math.round(Math.sin(now * 0.091) * amp + Math.sin(now * 0.23) * amp * 0.4),
+                Math.round(Math.cos(now * 0.077) * amp * 0.7));
     }
 
     // ==================================================================
@@ -147,10 +156,16 @@ final class MashOverlay {
             g.fillRect(0, 0, w, h);
             edge.paint(g, w, h, (float) ((110 + 110 * beat) / 255.0));
 
-            // 2) 인형
+            // 2) 위쪽 어두운 띠: 등반 화면의 알림 토스트("박사의 인형이 나를 쫓아온다…")가 제목 뒤로 비치지 않게 가린다
+            int band = HudPainter.TOP_BAR_H + 200;
+            g.setPaint(new LinearGradientPaint(0, 0, 0, band, new float[]{0f, 0.6f, 1f},
+                    new Color[]{new Color(4, 2, 6, 248), new Color(4, 2, 6, 235), new Color(4, 2, 6, 0)}));
+            g.fillRect(0, 0, w, band);
+
+            // 3) 인형
             paintDoll(g, w, h, now, age, intro, endK);
 
-            // 3) 처음 "우왁" 하얀 번쩍 / 성공 금빛 번쩍
+            // 4) 처음 "우왁" 하얀 번쩍 / 성공 금빛 번쩍
             if (age < 110) {
                 g.setColor(new Color(255, 255, 255, (int) (220 * (1 - age / 110.0))));
                 g.fillRect(0, 0, w, h);
@@ -160,7 +175,7 @@ final class MashOverlay {
                 g.fillRect(0, 0, w, h);
             }
 
-            // 4) 글·게이지 (우왁이 끝날 무렵부터 나타남)
+            // 5) 글·게이지 (우왁이 끝날 무렵부터 나타남)
             float ui = (float) Math.max(0, Math.min(1, (age - INTRO_MS * 0.6) / 250.0));
             if (endAt >= 0) {
                 paintResult(g, w, h, now);
@@ -177,55 +192,123 @@ final class MashOverlay {
         }
     }
 
-    /** 달려드는·버티는·튕겨 나가는·덮치는 인형 */
+    /**
+     * 달려드는·버티는·튕겨 나가는·덮치는 인형. 점프스케어 그림처럼 얼굴이 화면을 꽉 채우게 크게 그린다
+     * (얼굴 높이 ≈ 화면 높이의 62%, 상대가 잡혔으면 50%). 우왁 동안에는 가운데에서 바깥으로 속도선이 터진다.
+     */
     private void paintDoll(Graphics2D g, int w, int h, long now, long age, double intro, double endK) {
         double frac = Math.min(1, count / (double) required);
         double timeFrac = Math.min(1, Math.max(0, (age - INTRO_MS) / (double) durationMs));
-        double base = h * (targetIsMe ? 0.95 : 0.82);
-        double size, cx = w / 2.0, cy;
+        double faceH = h * (targetIsMe ? 0.62 : 0.5);
+        double base = faceH / CreepyDollArt.faceSize(kind);
+        double size, cx = w / 2.0, faceCy;
         CreepyDollArt.Pose pose;
         double rot = 0;
         if (age < INTRO_MS) {
-            // 아래에서 튀어 오르며 커짐 (살짝 넘쳤다가 자리 잡음)
+            // 어둠 속 한 점에서 튀어나오며 커짐 (살짝 넘쳤다가 자리 잡음)
             double s = easeOutBack(intro);
-            size = base * (0.3 + 0.75 * s);
-            cy = h * (1.15 - 0.6 * s);
-            pose = CreepyDollArt.Pose.lunge(Math.min(1, intro * 1.5));
+            size = base * (0.25 + 0.8 * s);
+            faceCy = h * (0.6 - 0.16 * s);
+            pose = CreepyDollArt.Pose.lunge(Math.min(1, intro * 1.4));
         } else {
             // 게이지가 찰수록 뒤로 밀리고(작아짐), 시간이 갈수록 다시 다가옴(커짐)
-            size = base * (1.0 + 0.18 * timeFrac - 0.38 * frac);
-            cy = h * (0.56 - 0.08 * frac);
-            pose = CreepyDollArt.Pose.lunge(0.85 + 0.15 * Math.sin(now / 140.0));
+            size = base * (1.0 + 0.15 * timeFrac - 0.4 * frac);
+            faceCy = h * (0.44 - 0.05 * frac);
+            pose = CreepyDollArt.Pose.lunge(0.82 + 0.18 * Math.sin(now / 130.0));
             boolean hit = lastPressAt >= 0 && now - lastPressAt < 120;
             if (hit) {
-                size *= 0.97;
-                cy -= h * 0.01;
+                size *= 0.965;
+                faceCy -= h * 0.012;
             }
-            cx += Math.sin(now * 0.06) * 3 + (hit ? Math.sin(now * 0.9) * 6 : 0);
+            cx += Math.sin(now * 0.06) * 3 + (hit ? Math.sin(now * 0.9) * 7 : 0);
             rot = Math.sin(now / 230.0) * 0.05;
         }
         if (endAt >= 0) {
             if (success) {
                 // 빙글 돌며 위쪽 옆으로 튕겨 날아감
                 double k = Math.min(1, endK * 1.4);
-                cx += w * 0.55 * k * k;
-                cy -= h * 0.5 * k;
-                size *= 1 - 0.6 * k;
+                cx += w * 0.6 * k * k;
+                faceCy -= h * 0.55 * k;
+                size *= 1 - 0.65 * k;
                 rot += 9 * k;
             } else {
-                // 화면을 덮을 만큼 다가옴
-                size *= 1 + 1.3 * endK;
-                cy += h * 0.15 * endK;
+                // 얼굴이 화면을 덮을 만큼 다가옴
+                size *= 1 + 1.4 * endK;
+                faceCy += h * 0.05 * endK;
             }
         }
-        // 인형 뒤 검붉은 기운
-        g.setPaint(new RadialGradientPaint(new Point2D.Double(cx, cy), (float) (size * 0.75), new float[]{0f, 1f},
-                new Color[]{new Color(90, 0, 12, 150), new Color(90, 0, 12, 0)}));
-        g.fill(new java.awt.geom.Ellipse2D.Double(cx - size * 0.75, cy - size * 0.75, size * 1.5, size * 1.5));
+        // 속도선 (우왁 때 가장 세고, 버티는 동안은 희미하게)
+        double rush = age < INTRO_MS ? 1 : (endAt >= 0 && !success ? 0.8 : 0.25);
+        paintSpeedLines(g, w, h, cx, faceCy, now, rush);
+        // 인형(+ 뒤의 검붉은 기운)은 미리 그려 둔 그림을 크기·기울기만 바꿔 붙인다.
+        // 이렇게 크게 매번 그리면 한 장에 20 ms 넘게 걸려서, 우왁 자세 두 장(입을 덜·다 벌림)을 한 번만 그려 두고
+        // 130 ms 마다 번갈아 보여 준다 → 턱이 덜컥덜컥 씹는 것처럼 보인다
+        int frame = pose.mouth() > 0.9 || age < INTRO_MS ? 1 : 0;
+        BufferedImage img = dollImage(frame, w, h, base, faceH);
+        double sc = size / base;
         Graphics2D gd = (Graphics2D) g.create();
-        gd.rotate(rot, cx, cy);
-        CreepyDollArt.draw(gd, kind, cx, cy, size, 0.78, 1.0, pose);
+        gd.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        gd.translate(cx, faceCy);
+        gd.rotate(rot);
+        gd.scale(sc, sc);
+        gd.drawImage(img, (int) Math.round(-img.getWidth() / 2.0), (int) Math.round(-h * CACHE_UP), null);
         gd.dispose();
+        // 아래에서 비추는 차가운 손전등 빛 + 위쪽 어둠 (얼굴 아래가 밝고 이마 위가 어두움)
+        g.setPaint(new GradientPaint(0, (float) (faceCy - faceH * 0.9), new Color(0, 0, 0, 150),
+                0, (float) (faceCy - faceH * 0.2), new Color(0, 0, 0, 0)));
+        g.fillRect(0, 0, w, (int) Math.max(0, faceCy - faceH * 0.2));
+    }
+
+    /** 미리 그린 인형 그림이 덮는 범위 (화면 크기 비율): 얼굴 가운데에서 좌우 0.9, 위 0.75, 아래 1.0 */
+    private static final double CACHE_X = 0.9, CACHE_UP = 0.75, CACHE_DOWN = 1.0;
+
+    /**
+     * 우왁 자세 인형 그림 (frame 0 = 입을 덜 벌림, 1 = 다 벌림). 종류·화면 크기·잡힌 사람이 바뀔 때만 다시 그린다.
+     * 얼굴 가운데가 그림의 (가운데, h × CACHE_UP) 에 온다.
+     */
+    private BufferedImage dollImage(int frame, int w, int h, double base, double faceH) {
+        if (cacheKind != kind || cacheW != w || cacheH != h || cacheMe != targetIsMe) {
+            dollCache[0] = dollCache[1] = null;
+            cacheKind = kind;
+            cacheW = w;
+            cacheH = h;
+            cacheMe = targetIsMe;
+        }
+        if (dollCache[frame] == null) {
+            int iw = (int) Math.ceil(w * CACHE_X * 2), ih = (int) Math.ceil(h * (CACHE_UP + CACHE_DOWN));
+            BufferedImage img = new BufferedImage(Math.max(1, iw), Math.max(1, ih), BufferedImage.TYPE_INT_ARGB);
+            Graphics2D c = img.createGraphics();
+            try {
+                UiStyle.smooth(c);
+                double fx = iw / 2.0, fy = h * CACHE_UP;
+                double aura = faceH * 1.1;
+                c.setPaint(new RadialGradientPaint(new Point2D.Double(fx, fy), (float) aura, new float[]{0f, 1f},
+                        new Color[]{new Color(90, 0, 12, 150), new Color(90, 0, 12, 0)}));
+                c.fill(new java.awt.geom.Ellipse2D.Double(fx - aura, fy - aura, aura * 2, aura * 2));
+                double cy = fy - CreepyDollArt.faceY(kind) * base;
+                CreepyDollArt.draw(c, kind, fx, cy, base, 0.78, 1.0, CreepyDollArt.Pose.lunge(frame == 1 ? 1.0 : 0.72));
+            } finally {
+                c.dispose();
+            }
+            dollCache[frame] = img;
+        }
+        return dollCache[frame];
+    }
+
+    /** 가운데에서 바깥으로 터지는 속도선 (검붉은 줄 + 흐린 흰 줄) */
+    private static void paintSpeedLines(Graphics2D g, int w, int h, double cx, double cy, long now, double strength) {
+        if (strength <= 0.01) return;
+        java.util.Random r = new java.util.Random(77 + (now / 70) % 5); // 70ms 마다 조금씩 바뀜
+        double inner = Math.min(w, h) * 0.32, outer = Math.hypot(w, h) * 0.7;
+        for (int i = 0; i < 50; i++) {
+            double a = r.nextDouble() * Math.PI * 2;
+            double r0 = inner * (0.8 + r.nextDouble() * 0.6), r1 = outer * (0.8 + r.nextDouble() * 0.4);
+            boolean red = r.nextInt(3) > 0;
+            int alpha = (int) ((red ? 90 + r.nextInt(90) : 25 + r.nextInt(40)) * strength);
+            g.setColor(red ? new Color(110, 0, 10, alpha) : new Color(210, 200, 190, alpha));
+            g.setStroke(new BasicStroke((float) (1.5 + r.nextDouble() * 4), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new java.awt.geom.Line2D.Double(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0, cx + Math.cos(a) * r1, cy + Math.sin(a) * r1));
+        }
     }
 
     /** 위: "스페이스 연타!" + [SPACE] 키 / 아래: 누가 잡혔는지, 게이지, 남은 시간 */
