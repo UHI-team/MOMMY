@@ -85,9 +85,13 @@ class TerrainColliderTest {
 
     @Test
     void gameConfigNumbersMatchTheOriginal() {
-        // 공통 상수(m)를 px 로 되돌리면 원본 숫자
+        // 공통 상수(m)를 px 로 되돌리면 원본 숫자 (망치 최대 길이만 12주차에 원본 102 → 77 px 로 줄임)
         assertEquals(26, GameConfig.HAMMER_MIN_LEN * GameConfig.SCRATCH_PX_PER_M, 1e-9);
-        assertEquals(102, GameConfig.HAMMER_MAX_LEN * GameConfig.SCRATCH_PX_PER_M, 1e-9);
+        assertEquals(77, GameConfig.HAMMER_MAX_LEN * GameConfig.SCRATCH_PX_PER_M, 1e-9);
+        assertEquals(77, ScratchClimber.MAX_LEN, 0, "계산기 기본 최대 길이 = 공통 상수");
+        assertEquals(102, ScratchClimber.ORIGINAL_MAX_LEN, 0, "원본 MAX LEN 은 기록으로 남겨 둔다");
+        assertEquals(77, Tuning.Param.MAX_LEN.defaultValue, 0, "손맛 창 기본값 = 77");
+        assertEquals(102, Tuning.Param.MAX_LEN.originalValue, 0);
         assertEquals(20, GameConfig.HAMMER_PIVOT_DY * GameConfig.SCRATCH_PX_PER_M, 1e-9);
         assertEquals(ScratchClimber.COY, GameConfig.HAMMER_PIVOT_DY * GameConfig.SCRATCH_PX_PER_M, 1e-9);
     }

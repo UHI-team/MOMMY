@@ -11,10 +11,14 @@ import java.nio.file.Paths;
 import java.util.Locale;
 import java.util.Properties;
 
+import mommy.common.GameConfig;
+
 /**
  * 손맛(조작감) 조정 값. 게임을 켠 채로 슬라이더 창(TuningWindow, F8)에서 바꿀 수 있다.
- * 기본값은 모두 원본 griffpatch "Getting Over It v1.4"
+ * 기본값은 원본 griffpatch "Getting Over It v1.4"
  * (https://scratch.mit.edu/projects/389464290, CC BY-SA 2.0) 블록에 적힌 숫자 그대로다.
+ * 단 하나, 망치 최대 길이(MAX_LEN)만 12주차에 "망치가 너무 길다"는 의견으로 원본 102 px 를
+ * 77 px(GameConfig.HAMMER_MAX_LEN = 1.93 m)로 줄인 값이 기본값이다(원본 값은 originalValue 에 남겨 둠).
  *
  *   슬라이더(EDT) ──set()──▶ Tuning ◀──get()── 게임 루프(ScratchClimber.frame, 초당 30번)
  *
@@ -42,6 +46,9 @@ public final class Tuning {
                 "한 프레임에 망치 움직임이 바뀔 수 있는 최대량. 크면 홱 휘두르기가 더 세진다"),
         MAX_SPEED("망치", "망치 속도 제한 (tick)", "px/프레임", 5, 120, 1, 50,
                 "망치가 한 프레임에 갈 수 있는 최대 거리"),
+        MAX_LEN("망치", "망치 최대 길이 (Extent)", "px", 40, 110, 1,
+                Math.round(GameConfig.HAMMER_MAX_LEN * GameConfig.SCRATCH_PX_PER_M), 102,
+                "몸 기준점에서 망치 머리까지 최대 거리. 원본 102 px(2.55 m)를 12주차에 77 px(1.93 m)로 줄였다"),
         PUSH_BACK("망치", "몸 밀어내기 배율 (move hammer)", "배", 0.1, 1.5, 0.05, 0.5,
                 "망치가 박혀 있을 때 마우스를 움직이면 몸이 반대로 이 배율만큼 움직인다"),
         // ---- 몸 튕기기 ----
@@ -64,11 +71,19 @@ public final class Tuning {
         public final String group;
         public final String label;
         public final String unit;
-        public final double min, max, step, defaultValue;
+        /** defaultValue = 우리 게임 기본값, originalValue = 원본 블록의 숫자 (MAX_LEN 만 서로 다름) */
+        public final double min, max, step, defaultValue, originalValue;
         public final String help;
 
+        /** 기본값 = 원본 숫자인 값 */
         Param(String group, String label, String unit, double min, double max, double step,
               double defaultValue, String help) {
+            this(group, label, unit, min, max, step, defaultValue, defaultValue, help);
+        }
+
+        /** 기본값을 원본과 다르게 정한 값 (망치 최대 길이) */
+        Param(String group, String label, String unit, double min, double max, double step,
+              double defaultValue, double originalValue, String help) {
             this.group = group;
             this.label = label;
             this.unit = unit;
@@ -76,7 +91,20 @@ public final class Tuning {
             this.max = max;
             this.step = step;
             this.defaultValue = defaultValue;
+            this.originalValue = originalValue;
             this.help = help;
+        }
+
+        /** 기본값이 원본 숫자와 다른가 */
+        public boolean changedFromOriginal() {
+            return defaultValue != originalValue;
+        }
+
+        /** 화면·저장 파일에 붙이는 설명: "(원본 0.40)" 또는 "(기본 77 px, 원본 102 px)" */
+        public String defaultNote() {
+            return changedFromOriginal()
+                    ? "(기본 " + format(defaultValue) + ", 원본 " + format(originalValue) + ")"
+                    : "(원본 " + format(defaultValue) + ")";
         }
 
         /** 범위 안으로 자르고 step 단위로 맞춘다 */
@@ -162,15 +190,19 @@ public final class Tuning {
         return version;
     }
 
-    /** 기본값(원본 숫자 그대로)으로 */
+    /** 기본값으로 (원본 숫자 그대로, 망치 최대 길이만 77 px) */
     public synchronized void resetToDefaults() {
         for (Param p : Param.values()) values[p.ordinal()] = p.defaultValue;
         version++;
     }
 
-    /** 빠른 설정. 지금은 [원본 그대로] 하나 (값을 이것저것 바꿔 보다가 원래대로 돌아오기) */
+    /**
+     * 빠른 설정 (값을 이것저것 바꿔 보다가 돌아오기, 원작과 손맛 비교하기).
+     * DEFAULT = 우리 기본값(망치 77 px), ORIGINAL = 원본 숫자 전부(망치 102 px 까지)
+     */
     public enum Preset {
-        ORIGINAL("원본 그대로");
+        DEFAULT("기본값 (망치 77 px)"),
+        ORIGINAL("원본 그대로 (망치 102 px)");
 
         public final String label;
 
@@ -181,7 +213,11 @@ public final class Tuning {
 
     public synchronized void applyPreset(Preset preset) {
         switch (preset) {
-            case ORIGINAL -> resetToDefaults();
+            case DEFAULT -> resetToDefaults();
+            case ORIGINAL -> {
+                for (Param p : Param.values()) values[p.ordinal()] = p.originalValue;
+                version++;
+            }
         }
     }
 
@@ -190,13 +226,13 @@ public final class Tuning {
         StringBuilder sb = new StringBuilder();
         for (Param p : Param.values()) {
             sb.append(p.name()).append('=').append(String.format(Locale.ROOT, "%.3f", values[p.ordinal()]))
-              .append("   # ").append(p.label).append(" (원본 ").append(p.format(p.defaultValue)).append(")\n");
+              .append("   # ").append(p.label).append(" ").append(p.defaultNote()).append("\n");
         }
         return sb.toString();
     }
 
     public void save(Path file) throws IOException {
-        String text = "# MOMMY 손맛 조정 값 (슬라이더 창에서 저장). 지우면 원본 값으로 돌아간다\n" + toText();
+        String text = "# MOMMY 손맛 조정 값 (슬라이더 창에서 저장). 지우면 기본값으로 돌아간다\n" + toText();
         try (Writer w = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
             w.write(text);
         }

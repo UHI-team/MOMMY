@@ -3,7 +3,12 @@ package mommy.client.game;
 import java.awt.event.KeyEvent;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
@@ -29,11 +34,21 @@ import mommy.common.Role;
  *   내놓는 값  F0~F1 가운데  F1   F1~F2 가운데  F2  ...  (두 프레임 사이를 보간해 60 Hz 로 부드럽게)
  *
  * 한 루프 틱에 하는 일
- *   ① 다른 스레드가 맡겨 둔 요청 처리 (순간이동, 디버그 키 F9·F10)
+ *   ① 다른 스레드가 맡겨 둔 요청 처리 (디버그 키 F9·F10, 순간이동, 세이브 포인트로 되돌리기, 장치 상태)
+ *      장치 상태가 바뀌면 그 충돌 모양으로 바꾸고, 몸·망치가 새 모양에 끼었으면 바로 빼낸다(ScratchClimber.unstick)
  *   ② 짝수 틱이면 원본 프레임 하나: 마우스 → 무대 좌표 → ScratchClimber.frame(), 소리 사건 모으기,
- *      체크포인트 판정(정상이면 멈춰 고정), 맵 밖으로 떨어졌으면 시작 위치로
- *   ③ 보간한 불변 스냅샷(PlayerState, CameraView)을 volatile 필드로 내놓기
- *   ④ (락 밖에서) 체크포인트 콜백, 소리 훅, repaint 훅
+ *      체크포인트 판정(정상이면 멈춰 고정), 떨어져서 게임오버 판정, 맵 밖으로 떨어졌으면 시작 위치로
+ *   ③ 버튼(망치 머리)·발판(몸 상자) 누름 판정 → 장치마다 "하나라도 누름"이 바뀌면 알릴 것으로 모아 두기
+ *   ④ 보간한 불변 스냅샷(PlayerState, CameraView)을 volatile 필드로 내놓기
+ *   ⑤ (락 밖에서) 스위치·체크포인트·게임오버 콜백, 소리 훅, repaint 훅
+ *
+ * ── 12주차: 협동 장치 · 떨어져서 게임오버 · 세이브 포인트 ─────────
+ *   장치   : setDeviceState(id, on) (서버 DEVICE) → 다음 틱 ①에서 충돌 모양 교체. 그림용 isDeviceOn() 은 반영된 상태.
+ *   스위치 : 망치 머리(8 x 8 px)가 BUTTON 영역과, 몸 충돌 상자가 PLATE 영역과 겹치면 그 장치를 누르는 중.
+ *            누름/뗌이 바뀔 때만 onSwitchChanged(id, 누름). pause·shutdown·respawnAt·setup 때 누르던 것은 뗌으로 알린다.
+ *   게임오버: 몸이 땅을 디딘 마지막 자리가 어려운 구간(HardZone) 안이고 그 세이브 포인트 y − 1.5 m 보다 위였는데,
+ *            그 뒤 몸 기준점 y 가 세이브 포인트 y − 1.5 m 아래로 가면 onFellOut(세이브 포인트) 한 번. 다시 디디면 초기화.
+ *   되돌리기: respawnAt(cp) → 그 체크포인트(0 = 시작) 위에 세우고 속도 0, 도착 기록 = cp, 정상 고정 풀기.
  *
  * ── 마우스 ───────────────────────────────────────────────────
  *   원본 마우스 좌표 = 무대(480 x 360) 가운데 기준 위치 = "망치 쥔 점에서 망치 머리로 가고 싶은 곳".
@@ -43,8 +58,11 @@ import mommy.common.Role;
  *
  * ── 스레드 ───────────────────────────────────────────────────
  *   - ScratchClimber 는 lock 을 잡은 채로만 만진다. 루프가 돌 때는 사실상 루프 스레드만 만진다.
- *   - teleport·keyPressed 는 EDT 에서 온다. 루프가 돌고 있으면 요청만 저장해 두고 다음 틱 ①에서 반영,
- *     멈춰 있으면(컷신 중 등) 락을 잡고 바로 반영한다.
+ *   - teleport·keyPressed·respawnAt·setDeviceState 는 EDT·네트워크 스레드에서 온다. 루프가 돌고 있으면 요청만
+ *     저장해 두고 다음 틱 ①에서 반영, 멈춰 있으면(컷신·게임오버 화면 중 등) 락을 잡고 바로 반영한다.
+ *   - 스위치 콜백은 생긴 순서대로 한 줄(switchQueue)에 넣고, 한 번에 한 스레드만(switchDeliverLock) 락 밖에서 꺼내 알린다.
+ *     보통은 게임 루프 스레드가 알리고(멈추거나 끝날 때도 루프가 멈추기 전에 뗌을 알린다), 루프가 없을 때만
+ *     pause·shutdown·respawnAt 을 부른 스레드가 알린다. 그래서 "누름"보다 "뗌"이 먼저 서버로 가는 일이 없다.
  *   - 마우스·화면 크기는 불변 값 하나로 묶어 volatile 로 받는다(x, y 가 섞이지 않게).
  *   - 그리는 쪽(EDT)은 getLocalState()/getCamera() 로 매 틱 새로 만든 불변 객체를 읽기만 한다.
  *
@@ -70,9 +88,13 @@ public class PotClimbGame implements ClimbGame {
     private record SoundEvent(String name, double strength) {
     }
 
-    /** 한 틱에서 생긴 일 (락 밖에서 콜백을 부르려고 모아 둔다) */
-    private record TickResult(List<Integer> checkpoints, List<SoundEvent> sounds) {
-        static final TickResult EMPTY = new TickResult(List.of(), List.of());
+    /** 버튼·발판 누름/뗌 하나 */
+    private record SwitchEvent(String deviceId, boolean pressed) {
+    }
+
+    /** 한 틱에서 생긴 일 (락 밖에서 콜백을 부르려고 모아 둔다). 스위치 사건은 따로 switchQueue 에 */
+    private record TickResult(List<Integer> checkpoints, List<SoundEvent> sounds, List<Integer> fellOut) {
+        static final TickResult EMPTY = new TickResult(List.of(), List.of(), List.of());
     }
 
     // ---- 루프 스레드 제어 (lock 으로 보호) ----
@@ -87,6 +109,20 @@ public class PotClimbGame implements ClimbGame {
     private boolean atSummit;
     private double[] pendingTeleport;
     private final ArrayDeque<Integer> pendingKeys = new ArrayDeque<>();
+    /** 루프가 돌 때 받은 세이브 포인트 되돌리기 (다음 틱에 반영). 없으면 null */
+    private Integer pendingRespawn;
+    /** 루프가 돌 때 받은 장치 상태 (id → 켜짐, 받은 순서대로, 다음 틱에 반영) */
+    private final Map<String, Boolean> pendingDevices = new LinkedHashMap<>();
+    /** 지금 내 망치·몸이 누르고 있는 장치 id */
+    private Set<String> pressed = new LinkedHashSet<>();
+    /** 아직 알리지 않은 스위치 사건 (생긴 순서대로) */
+    private final ArrayDeque<SwitchEvent> switchQueue = new ArrayDeque<>();
+    /** 몸이 마지막으로 땅을 디딘 곳이 들어 있던 어려운 구간 (그 구간 떨어짐 선보다 위에서 디뎠을 때만). 없으면 null */
+    private MapData.HardZone fallZone;
+    /** 이번에 떨어지면서 onFellOut 을 이미 알렸는지 (다시 땅을 디디면 false) */
+    private boolean fellOutSent;
+    /** 이미 "모르는 장치"라고 로그를 남긴 id */
+    private final Set<String> unknownDeviceLogged = new HashSet<>();
     /** 지금까지 돈 루프 틱 수 (짝수 틱에 원본 프레임) */
     private long loopTick;
     /** 바로 앞 원본 프레임과 지금 원본 프레임의 상태 (보간용) */
@@ -104,6 +140,12 @@ public class PotClimbGame implements ClimbGame {
     private volatile CameraView camera;
     private volatile int reachedView;
     private volatile boolean summitView;
+    /** 켜져 있는 장치 id (충돌에 반영된 상태, 불변 Set) */
+    private volatile Set<String> devicesOnView = Set.of();
+    /** 지금 누르고 있는 장치 id (불변 Set) */
+    private volatile Set<String> pressedView = Set.of();
+    /** 스위치 콜백을 한 번에 한 스레드만, 생긴 순서대로 부르게 하는 락 (lock 보다 먼저 잡는다) */
+    private final Object switchDeliverLock = new Object();
 
     private volatile ClimbListener listener;
     private volatile Runnable repaintHook;
@@ -151,22 +193,29 @@ public class PotClimbGame implements ClimbGame {
     public void setup(Role myRole) {
         stopLoop(); // 이전 판 루프가 돌고 있으면 끝낸다
         synchronized (lock) {
+            releaseSwitchesLocked(); // 이전 판에서 누르던 것은 뗀 것으로
             role = (myRole != null) ? myRole : Role.MOM;
             MapData m = mapSource.get();
             double px = ScratchClimber.PX_PER_M;
-            climber = new ScratchClimber(new TerrainCollider(m.terrain()), tuning,
+            // 지형 + 협동 장치(처음엔 모두 꺼짐). 서버가 등반 시작 때 DEVICE 로 상태를 다시 보내 준다
+            climber = new ScratchClimber(new TerrainCollider(m.terrain(), m.devices()), tuning,
                     m.spawnX(role) * px, m.spawnY() * px, m.width() * px);
             reached = 0;
             atSummit = false;
             pendingTeleport = null;
+            pendingRespawn = null;
             pendingKeys.clear();
+            pendingDevices.clear();
+            resetFallLocked();
             mouse = null;
             loopTick = 0;
             curSnap = climber.snapshot();
             prevSnap = curSnap;
             map = m;
+            devicesOnView = Set.of();
             publishLocked(1);
         }
+        flushSwitches();
     }
 
     @Override
@@ -183,16 +232,30 @@ public class PotClimbGame implements ClimbGame {
         }
     }
 
+    /**
+     * 일시 정지. 누르던 버튼·발판은 뗀 것으로 알린다: 루프 스레드가 살아 있으면 루프가 멈추기 직전에(게임 루프 스레드),
+     * 없으면 이 메서드를 부른 스레드에서 바로.
+     */
     @Override
     public void pause() {
+        boolean here;
         synchronized (lock) {
             running = false;
+            here = loopThread == null || !loopThread.isAlive();
+            if (here) releaseSwitchesLocked();
+            lock.notifyAll();
         }
+        if (here) flushSwitches();
     }
 
+    /** 루프 스레드 종료. 누르던 버튼·발판은 루프가 끝나기 전에(루프가 없었으면 여기서) 뗀 것으로 알린다 */
     @Override
     public void shutdown() {
         stopLoop();
+        synchronized (lock) {
+            releaseSwitchesLocked();
+        }
+        flushSwitches();
     }
 
     /** 루프 스레드를 끝내고 끝날 때까지 기다린다. 여러 번 불러도 안전 */
@@ -223,20 +286,28 @@ public class PotClimbGame implements ClimbGame {
         Thread me = Thread.currentThread();
         long next = System.nanoTime();
         while (true) {
-            TickResult result;
+            TickResult result = null;
             synchronized (lock) {
-                boolean waited = false;
-                while (loopThread == me && !running) {
-                    try {
-                        lock.wait();
-                    } catch (InterruptedException e) {
-                        // shutdown 이면 아래 검사에서 끝난다
-                    }
-                    waited = true;
+                if (loopThread == me && running) {
+                    result = safeTickLocked();
+                } else {
+                    releaseSwitchesLocked(); // 멈추거나 끝나기 전에 누르던 것을 뗀 것으로
                 }
-                if (loopThread != me) return;
-                if (waited) next = System.nanoTime(); // 멈췄다 다시 시작하면 시간을 새로 센다
-                result = safeTickLocked();
+            }
+            if (result == null) {
+                flushSwitches(); // 뗌 알림은 이 스레드(게임 루프)에서, 락 밖에서
+                synchronized (lock) {
+                    while (loopThread == me && !running) {
+                        try {
+                            lock.wait();
+                        } catch (InterruptedException e) {
+                            // shutdown 이면 아래 검사에서 끝난다
+                        }
+                    }
+                    if (loopThread != me) return;
+                }
+                next = System.nanoTime(); // 멈췄다 다시 시작하면 시간을 새로 센다
+                continue;
             }
             afterTick(result);
 
@@ -302,9 +373,19 @@ public class PotClimbGame implements ClimbGame {
             teleportLocked(pendingTeleport[0], pendingTeleport[1]);
             pendingTeleport = null;
         }
+        if (pendingRespawn != null) {
+            respawnLocked(pendingRespawn);
+            pendingRespawn = null;
+        }
+        if (!pendingDevices.isEmpty()) {
+            for (Map.Entry<String, Boolean> e : pendingDevices.entrySet()) applyDeviceLocked(e.getKey(), e.getValue());
+            pendingDevices.clear();
+            afterDeviceChangeLocked();
+        }
 
         List<Integer> checkpoints = new ArrayList<>(1);
         List<SoundEvent> sounds = new ArrayList<>(2);
+        List<Integer> fellOut = new ArrayList<>(1);
         int phase = (int) (loopTick % LOOP_TICKS_PER_FRAME);
         loopTick++;
         if (phase == 0 && !atSummit) {
@@ -315,23 +396,33 @@ public class PotClimbGame implements ClimbGame {
             climber.drainEvents((name, s) -> sounds.add(new SoundEvent(name, s)));
             curSnap = climber.snapshot();
             checkCheckpointsLocked(checkpoints);
-            fellOutCheckLocked();
+            if (!atSummit) checkFallOutLocked(fellOut);
+            outOfBoundsCheckLocked();
         }
-        // ③ 두 원본 프레임 사이를 보간해서 내놓기 (phase 0 → 가운데, 1 → 지금 프레임)
+        // ③ 버튼·발판 (틱마다, 보간하지 않은 실제 자리로)
+        checkSwitchesLocked();
+        // ④ 두 원본 프레임 사이를 보간해서 내놓기 (phase 0 → 가운데, 1 → 지금 프레임)
         publishLocked((phase + 1) / (double) LOOP_TICKS_PER_FRAME);
-        return new TickResult(checkpoints, sounds);
+        return new TickResult(checkpoints, sounds, fellOut);
     }
 
-    /** ④ 락 밖에서: 콜백, 소리, repaint. 다른 팀 코드에서 예외가 나도 루프는 계속 돈다 */
+    /** ⑤ 락 밖에서: 콜백, 소리, repaint. 다른 팀 코드에서 예외가 나도 루프는 계속 돈다 */
     private void afterTick(TickResult r) {
-        try {
-            ClimbListener l = listener;
-            if (l != null) {
+        flushSwitches();
+        ClimbListener l = listener;
+        if (l != null) {
+            try {
                 for (int idx : r.checkpoints()) l.onCheckpointReached(idx);
+            } catch (RuntimeException e) {
+                System.err.println("[game] 체크포인트 콜백 처리 중 오류: " + e);
+                e.printStackTrace();
             }
-        } catch (RuntimeException e) {
-            System.err.println("[game] 체크포인트 콜백 처리 중 오류: " + e);
-            e.printStackTrace();
+            try {
+                for (int savePoint : r.fellOut()) l.onFellOut(savePoint);
+            } catch (RuntimeException e) {
+                System.err.println("[game] 게임오버 콜백 처리 중 오류: " + e);
+                e.printStackTrace();
+            }
         }
         BiConsumer<String, Double> sh = soundHook;
         if (sh != null) {
@@ -410,19 +501,179 @@ public class PotClimbGame implements ClimbGame {
     }
 
     /** 맵 아래로 빠지면(원본: PLAYER Y < -180) 시작 위치로 */
-    private void fellOutCheckLocked() {
+    private void outOfBoundsCheckLocked() {
         if (climber.playerY() < OUT_OF_BOUNDS_Y) {
             teleportLocked(map.spawnX(role), map.spawnY());
         }
     }
 
-    /** 순간이동 (m). 보간이 옛 위치 → 새 위치를 미끄러지듯 그리지 않게 두 스냅샷을 같게 맞춘다 */
+    /**
+     * 순간이동 (m). 보간이 옛 위치 → 새 위치를 미끄러지듯 그리지 않게 두 스냅샷을 같게 맞춘다.
+     * 떨어짐 판정도 새로 시작한다(옮겨진 곳에서 다시 땅을 디딜 때부터).
+     */
     private void teleportLocked(double x, double y) {
         if (climber == null || atSummit) return; // 정상에서는 상대를 기다리며 고정
         double px = ScratchClimber.PX_PER_M;
         climber.teleport(x * px, y * px);
         curSnap = climber.snapshot();
         prevSnap = curSnap;
+        resetFallLocked();
+    }
+
+    // ==================================================================
+    // 12주차: 떨어져서 게임오버, 세이브 포인트로 되돌리기, 협동 장치, 버튼·발판
+    // ==================================================================
+
+    /** 어려운 구간 z 의 떨어짐 선 (m) = 세이브 포인트 y − FALL_OUT_MARGIN_M. 몸 기준점 y 가 이 아래면 게임오버 */
+    private double fallLine(MapData.HardZone z) {
+        return map.savePointY(z.savePoint()) - GameConfig.FALL_OUT_MARGIN_M;
+    }
+
+    /** (x, y) m 가 들어 있는 첫 어려운 구간. 없으면 null */
+    private MapData.HardZone zoneAt(double x, double y) {
+        for (MapData.HardZone z : map.hardZones()) {
+            if (z != null && z.area() != null && z.area().contains(x, y)) return z;
+        }
+        return null;
+    }
+
+    private void resetFallLocked() {
+        fallZone = null;
+        fellOutSent = false;
+    }
+
+    /**
+     * 떨어져서 게임오버 판정 (원본 프레임마다). 원본 last contact(닿은 높이 기억)와 비슷하지만 몸이 디딘 곳만 본다.
+     *   ① 마지막으로 디딘 곳이 어려운 구간 안(그 떨어짐 선보다 위)이었고, 지금 몸 기준점 y 가 떨어짐 선 아래면 → 한 번 알림
+     *   ② 지금 땅을 디디고 있으면 "마지막으로 디딘 곳"을 지금 자리로 바꾸고 알림 기록을 지운다
+     *      (구간 밖이거나 이미 떨어짐 선 아래에서 디뎠으면 null → 세이브 포인트 위에서 장난치다 떨어지는 건 알리지 않음)
+     */
+    private void checkFallOutLocked(List<Integer> out) {
+        if (map.hardZones().isEmpty()) return;
+        double px = ScratchClimber.PX_PER_M;
+        double x = climber.playerX() / px, y = climber.playerY() / px;
+        if (fallZone != null && !fellOutSent && y < fallLine(fallZone)) {
+            fellOutSent = true;
+            out.add(fallZone.savePoint());
+        }
+        if (climber.bodyOnGround()) {
+            MapData.HardZone z = zoneAt(x, y);
+            fallZone = (z != null && y >= fallLine(z)) ? z : null;
+            fellOutSent = false;
+        }
+    }
+
+    /**
+     * 세이브 포인트로 되돌리기. 체크포인트 cp(0 = 시작 위치) 단 위에 세우고 속도 0, 카메라도 바로 그곳으로.
+     * 도착 기록 = cp (그보다 높은 체크포인트는 다시 도착하면 다시 알린다), 정상 고정 풀기,
+     * 떨어짐 판정·버튼 누름 초기화(누르던 것은 뗌으로 알림).
+     */
+    private void respawnLocked(int cp) {
+        if (climber == null) return;
+        int idx = Math.max(0, Math.min(cp, GameConfig.SUMMIT_INDEX - 1));
+        MapData.Checkpoint c = idx > 0 ? map.checkpoint(idx) : null;
+        if (c == null) idx = 0; // 맵에 그 체크포인트가 없으면 시작 위치로
+        double px = ScratchClimber.PX_PER_M;
+        double x = (c != null ? c.x() : map.spawnX(role)) * px;
+        double y0 = (c != null ? c.y() : map.spawnY()) * px;
+        // 단 위 설 자리: 끼어 있으면 1 px 씩 위로(최대 1 m), 그다음 바닥 바로 위까지 내려 본다(최대 2 m)
+        double y = climber.findStandY(x, y0, 40, 80);
+        if (Double.isNaN(y)) y = y0 + 0.5 * px; // 못 찾으면 순간이동처럼 0.5 m 위에서 내려앉게
+        atSummit = false;
+        climber.standAt(x, y);
+        climber.snapCamera();
+        curSnap = climber.snapshot();
+        prevSnap = curSnap;
+        reached = idx;
+        resetFallLocked();
+        releaseSwitchesLocked();
+    }
+
+    /** 장치 상태 하나를 충돌 검사기에 넣는다 (모르는 id 는 한 번만 로그) */
+    private void applyDeviceLocked(String id, boolean on) {
+        TerrainCollider col = climber.collider();
+        if (!col.hasDevice(id)) {
+            if (unknownDeviceLogged.add(id)) System.err.println("[game] 맵에 없는 장치 id (무시): " + id);
+            return;
+        }
+        col.setDeviceOn(id, on);
+    }
+
+    /** 장치 모양이 바뀐 뒤: 끼었으면 빼내고(정상 고정 중엔 그대로), 그림용 상태를 내놓는다 */
+    private void afterDeviceChangeLocked() {
+        if (!atSummit && climber.unstick()) curSnap = climber.snapshot(); // 다음 보간이 빼낸 자리까지 이어지게
+        Set<String> on = new LinkedHashSet<>();
+        for (MapData.Device d : map.devices()) {
+            if (d != null && climber.collider().isDeviceOn(d.id())) on.add(d.id());
+        }
+        devicesOnView = Set.copyOf(on);
+    }
+
+    /**
+     * 버튼·발판 누름 판정 (틱마다). 망치 머리(8 x 8 px)가 BUTTON 영역과, 몸 충돌 상자가 PLATE 영역과 겹치면 그 장치를 누르는 중.
+     * 장치마다 "하나라도 누름"이 바뀐 것만 switchQueue 에 넣는다.
+     */
+    private void checkSwitchesLocked() {
+        if (map.triggers().isEmpty() && pressed.isEmpty()) return;
+        double px = ScratchClimber.PX_PER_M;
+        double bx = climber.playerX() / px, by = climber.playerY() / px;
+        double hx = climber.hammerX() / px, hy = climber.hammerY() / px;
+        double hr = GameConfig.HAMMER_HEAD_RADIUS;
+        Set<String> now = new LinkedHashSet<>();
+        for (MapData.Trigger t : map.triggers()) {
+            if (t == null || t.area() == null || t.deviceId() == null) continue;
+            boolean hit;
+            if (MapData.TRIGGER_BUTTON.equals(t.kind())) {
+                hit = t.area().intersects(hx - hr, hy - hr, 2 * hr, 2 * hr);
+            } else if (MapData.TRIGGER_PLATE.equals(t.kind())) {
+                hit = t.area().intersects(bx + GameConfig.BODY_LEFT, by + GameConfig.BODY_BOTTOM,
+                        GameConfig.BODY_RIGHT - GameConfig.BODY_LEFT, GameConfig.BODY_TOP - GameConfig.BODY_BOTTOM);
+            } else {
+                hit = false;
+            }
+            if (hit) now.add(t.deviceId());
+        }
+        if (now.equals(pressed)) return;
+        for (String id : pressed) {
+            if (!now.contains(id)) switchQueue.add(new SwitchEvent(id, false));
+        }
+        for (String id : now) {
+            if (!pressed.contains(id)) switchQueue.add(new SwitchEvent(id, true));
+        }
+        pressed = now;
+        pressedView = Set.copyOf(now);
+    }
+
+    /** 누르던 것을 모두 뗀 것으로 (알림은 switchQueue 에) */
+    private void releaseSwitchesLocked() {
+        if (pressed.isEmpty()) return;
+        for (String id : pressed) switchQueue.add(new SwitchEvent(id, false));
+        pressed = new LinkedHashSet<>();
+        pressedView = Set.of();
+    }
+
+    /**
+     * 쌓인 스위치 사건을 생긴 순서대로 알린다. lock 을 잡지 않은 채로 불러야 한다.
+     * switchDeliverLock 으로 한 번에 한 스레드만 알리므로 순서가 뒤바뀌지 않는다.
+     */
+    private void flushSwitches() {
+        synchronized (switchDeliverLock) {
+            while (true) {
+                SwitchEvent e;
+                synchronized (lock) {
+                    e = switchQueue.poll();
+                }
+                if (e == null) return;
+                ClimbListener l = listener;
+                if (l == null) continue;
+                try {
+                    l.onSwitchChanged(e.deviceId(), e.pressed());
+                } catch (RuntimeException ex) {
+                    System.err.println("[game] 스위치 콜백 처리 중 오류: " + ex);
+                    ex.printStackTrace();
+                }
+            }
+        }
     }
 
     private void handleKeyLocked(int keyCode) {
@@ -504,6 +755,43 @@ public class PotClimbGame implements ClimbGame {
         }
     }
 
+    /** 협동 장치 상태 (서버 DEVICE). 루프가 돌면 다음 틱에, 멈춰 있으면 바로 충돌 모양을 바꾼다 */
+    @Override
+    public void setDeviceState(String deviceId, boolean on) {
+        if (deviceId == null) return;
+        synchronized (lock) {
+            if (climber == null) return;
+            if (running) {
+                pendingDevices.remove(deviceId); // 같은 장치는 마지막 값만, 받은 순서 유지
+                pendingDevices.put(deviceId, on);
+            } else {
+                applyDeviceLocked(deviceId, on);
+                afterDeviceChangeLocked();
+                publishLocked(1);
+            }
+        }
+    }
+
+    /**
+     * 세이브 포인트로 되돌리기 (서버 RESPAWN). 루프가 돌면 다음 틱에, 멈춰 있으면(게임오버 화면 중) 바로.
+     * 누르던 버튼·발판의 뗌 알림은 바로 반영한 경우 이 스레드에서 한다.
+     */
+    @Override
+    public void respawnAt(int checkpointIndex) {
+        boolean now;
+        synchronized (lock) {
+            if (climber == null) return;
+            now = !running;
+            if (now) {
+                respawnLocked(checkpointIndex);
+                publishLocked(1);
+            } else {
+                pendingRespawn = checkpointIndex;
+            }
+        }
+        if (now) flushSwitches();
+    }
+
     // ==================================================================
     // ClimbView (아무 스레드에서 읽기)
     // ==================================================================
@@ -531,6 +819,18 @@ public class PotClimbGame implements ClimbGame {
     @Override
     public boolean isAtSummit() {
         return summitView;
+    }
+
+    /** 장치가 켜져 있는지 (충돌에 반영된 상태, 그리기용). 모르는 id 면 false */
+    @Override
+    public boolean isDeviceOn(String deviceId) {
+        return deviceId != null && devicesOnView.contains(deviceId);
+    }
+
+    /** 내 망치·몸이 지금 누르고 있는 장치 id (불변) */
+    @Override
+    public Set<String> pressedDevices() {
+        return pressedView;
     }
 
     // ==================================================================

@@ -2,6 +2,7 @@ package mommy.client.game;
 
 import java.awt.Shape;
 import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import mommy.common.PlayerState;
 /**
  * 테스트용 작은 지형. 좌표를 원본 px(1 px = 1/40 m)로 적고 MapData(m)로 바꿔 준다.
  * PizzeriaMap 은 옛 크기용이라 조작 확인은 여기 지형으로 한다.
+ * 12주차: 협동 장치 시험 맵(deviceMap), 떨어져서 게임오버 시험 맵(fallMap)을 더했다.
  *
  * 담당: 게임플레이팀(조작)
  */
@@ -114,6 +116,84 @@ final class TestTerrain {
         } catch (IOException e) {
             throw new RuntimeException(e);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 12주차: 협동 장치 · 떨어져서 게임오버
+    // ------------------------------------------------------------------
+
+    /** px 좌표 사각형 → m 단위 Rectangle2D (버튼·발판·어려운 구간 영역) */
+    static Rectangle2D rect(double x0, double y0, double x1, double y1) {
+        return new Rectangle2D.Double(x0 / PX, y0 / PX, (x1 - x0) / PX, (y1 - y0) / PX);
+    }
+
+    /** 장치 시험 맵 장치 id */
+    static final String GATE = "gate", BRIDGE = "bridge", LIFT = "lift";
+    /** 문 x 범위 (px) */
+    static final double GATE_X0 = 700, GATE_X1 = 712;
+    /** 다리 구덩이 x 범위와 구덩이 바닥 윗면, 다리 판 윗면 (px) */
+    static final double PIT_X0 = 1000, PIT_X1 = 1200, PIT_TOP = 10, BRIDGE_TOP = 100;
+    /** 승강판 x 범위, 꺼짐(낮은)·켜짐(높은) 판 윗면 (px) */
+    static final double LIFT_X0 = 1400, LIFT_X1 = 1500, LIFT_LOW_TOP = 108, LIFT_HIGH_TOP = 308;
+
+    /**
+     * 협동 장치 시험 맵 (px, 2000 x 1200). 시작 x = 300 (엄마·아빠 같음).
+     *
+     *   바닥 윗면 100 (x 0~1000, 1200~2000), 구덩이 x 1000~1200 (구덩이 바닥 윗면 10)
+     *   문 "gate"    : 꺼짐 = x 700~712, y 100~600 벽 / 켜짐 = 없음
+     *   다리 "bridge" : 꺼짐 = 없음 / 켜짐 = 구덩이 위 판 (y 92~100)
+     *   승강판 "lift" : 꺼짐 = x 1400~1500 의 y 100~108 판 / 켜짐 = 같은 x 의 y 300~308 판
+     *   버튼 "gate" ① : (335~365, 140~175)  ← 몸 x 300 에 서서 무대 마우스 (50, 0) 이면 망치 머리가 (350, 158)
+     *   발판 "lift"    : (480~540, 96~110)   ← 몸 x 510 에 서면 눌림
+     *   발판 "gate"    : (560~620, 96~110)   ← 몸 x 590 에 서면 눌림
+     *   버튼 "gate" ② : (625~655, 140~175)  ← 몸 x 590 + 마우스 (50, 0)
+     */
+    static MapData deviceMap() {
+        List<Shape> t = new ArrayList<>();
+        t.add(box(0, 0, PIT_X0, FLOOR_TOP));
+        t.add(box(PIT_X1, 0, 2000, FLOOR_TOP));
+        t.add(box(PIT_X0, 0, PIT_X1, PIT_TOP));
+        List<MapData.Device> devices = List.of(
+                new MapData.Device(GATE, MapData.DEVICE_GATE, box(GATE_X0, FLOOR_TOP, GATE_X1, 600), null),
+                new MapData.Device(BRIDGE, MapData.DEVICE_BRIDGE, null, box(PIT_X0, 92, PIT_X1, BRIDGE_TOP)),
+                new MapData.Device(LIFT, MapData.DEVICE_LIFT, box(LIFT_X0, FLOOR_TOP, LIFT_X1, LIFT_LOW_TOP),
+                        box(LIFT_X0, 300, LIFT_X1, LIFT_HIGH_TOP)));
+        List<MapData.Trigger> triggers = List.of(
+                new MapData.Trigger(GATE, MapData.TRIGGER_BUTTON, rect(335, 140, 365, 175)),
+                new MapData.Trigger(LIFT, MapData.TRIGGER_PLATE, rect(480, 96, 540, 110)),
+                new MapData.Trigger(GATE, MapData.TRIGGER_PLATE, rect(560, 96, 620, 110)),
+                new MapData.Trigger(GATE, MapData.TRIGGER_BUTTON, rect(625, 140, 655, 175)));
+        return new MapData(2000 / PX, 1200 / PX, t, null, null, devices, triggers, null, List.of(),
+                300 / PX, 300 / PX, standY(FLOOR_TOP) / PX);
+    }
+
+    /** 떨어짐 시험 맵: 어려운 구간 안 높은 판 x 범위, 걸리는 턱 x 범위, 구간 밖 높은 판 x 범위 (px) */
+    static final double ZONE_PLAT_X0 = 400, ZONE_PLAT_X1 = 600, CATCH_X0 = 720, CATCH_X1 = 820,
+            OUT_PLAT_X0 = 1000, OUT_PLAT_X1 = 1100;
+    /** 높은 판 윗면, 걸리는 턱 윗면, 세이브 턱(체크포인트 1) 윗면 (px) */
+    static final double HIGH_TOP = 500, CATCH_TOP = 280, SAVE_TOP = 262;
+
+    /**
+     * 떨어져서 게임오버 시험 맵 (px, 2000 x 1200). 시작 x = 200.
+     *
+     *   바닥 윗면 100 (서는 y ≈ 138)
+     *   세이브 턱 = 체크포인트 1: x 1400~1600, 윗면 262 → 서는 y ≈ 300 px (7.5 m). 떨어짐 선 = 300 − 60 = 240 px
+     *   어려운 구간 (세이브 1): x 300~820, y 320~1000
+     *     · 그 안 높은 판 x 400~600 윗면 500 (서는 y 538)
+     *     · 걸리는 턱 x 720~820 윗면 280 (서는 y 318: 떨어짐 선 위, 구간 아래쪽 밖)
+     *   구간 밖 높은 판 x 1000~1100 윗면 500
+     */
+    static MapData fallMap() {
+        List<Shape> t = floor();
+        t.add(box(ZONE_PLAT_X0, 480, ZONE_PLAT_X1, HIGH_TOP));
+        t.add(box(CATCH_X0, 260, CATCH_X1, CATCH_TOP));
+        t.add(box(OUT_PLAT_X0, 480, OUT_PLAT_X1, HIGH_TOP));
+        t.add(box(1400, FLOOR_TOP - 1, 1600, SAVE_TOP));
+        List<MapData.HardZone> zones = List.of(new MapData.HardZone(1, rect(300, 320, 820, 1000)));
+        List<MapData.Checkpoint> cps = List.of(
+                new MapData.Checkpoint(1, "세이브 턱", 1500 / PX, standY(SAVE_TOP) / PX));
+        return new MapData(2000 / PX, 1200 / PX, t, null, null, null, null, zones, cps,
+                200 / PX, 200 / PX, standY(FLOOR_TOP) / PX);
     }
 
     /** 지형만으로 그림용 MapData (체크포인트 없음) */
