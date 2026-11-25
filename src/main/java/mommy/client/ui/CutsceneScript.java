@@ -77,6 +77,11 @@ public final class CutsceneScript {
                     Slide.of(Art.SUNRISE, "마침내 낭떠러지 끝.\n어둠이 걷히고 아침 해가 떠올랐다.", 5400),
                     Slide.of(Art.DOLL_SUNLIGHT, "햇빛을 받은 인형이 천천히 고개를 들었다.\n\"…엄마? 아빠?\"", 5600),
                     Slide.of(Art.WALK_HOME, "인형은 아들처럼 두 사람을 기억해 냈다.\n셋은 손을 잡고 집으로 돌아갔다.", 6000));
+            case PUSHED -> List.of( // 12주차 임시 대본(팀장): 인형 연타 실패 → 맨 처음으로. 그래픽팀이 다듬는다
+                    Slide.of(Art.DOLL_CLOSE, "밀어내지 못했다.\n인형이 차가운 손으로 두 사람을 붙잡았다.", 3800, Sfx.MOMMY),
+                    new Slide(Art.DOLL_SCARE, "", 1500, 0, Sfx.JUMPSCARE, true),
+                    Slide.of(Art.FALLING, "인형이 두 사람을 다시 낭떠러지 맨 아래로 밀어 떨어뜨렸다.", 4200),
+                    Slide.of(Art.CLIFF_BOTTOM, "처음부터 다시… 올라가야 한다.", 3600));
             case EPILOGUE -> List.of(
                     Slide.of(Art.BEDROOM_NIGHT, "그날 밤.\n엄마는 이상한 소리에 잠에서 깼다.", 5000),
                     Slide.of(Art.BEDROOM_DOLL, "방 구석, 의자 위의 인형이 이쪽을 보고 있었다.\n\"마미~\"", 5600, Sfx.MOMMY),

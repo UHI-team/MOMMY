@@ -82,4 +82,34 @@ public interface ClientUi {
      */
     default void playGameSound(String name, double strength) {
     }
+
+    // ---------------- 12주차: 박사의 인형·연타·게임오버 (모두 EDT) ----------------
+
+    /** 인형 나타남·위치 갱신 (월드 좌표, 초당 10번 옴 → 그릴 때 부드럽게 따라가게). kind = GameConfig.DOLL_KINDS 중 하나 */
+    default void updateDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
+    }
+
+    /** 인형 사라짐. reason = Protocol.GONE_PUSHED(밀어냄)/GONE_ESCAPED(도망침)/GONE_RESET */
+    default void removeDoll(int dollId, String reason) {
+    }
+
+    /** 연타 시작: 게이지와 "스페이스 연타!" 안내. targetIsMe 면 내가 잡힌 것(인형이 내 앞에서 우왁) */
+    default void showMash(String targetNickname, boolean targetIsMe, int required, int durationMs) {
+    }
+
+    /** 연타 진행 (두 사람 합) */
+    default void updateMash(int count, int required) {
+    }
+
+    /** 연타 끝 (성공이면 인형이 튕겨 나가는 연출, 실패면 곧 PUSHED 컷신이 온다) */
+    default void endMash(boolean success) {
+    }
+
+    /** 떨어져서 게임오버 화면 (GAMEOVER_SCREEN_MS 동안). 곧 RESPAWN 이 온다 */
+    default void showFallGameOver(String fallenNickname, int respawnCheckpoint) {
+    }
+
+    /** 세이브 포인트로 되돌아감 알림 (0 = 맨 처음) */
+    default void showRespawn(int checkpointIndex) {
+    }
 }

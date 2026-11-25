@@ -54,4 +54,19 @@ public interface ClimbGame extends ClimbView {
      */
     default void setSoundHook(java.util.function.BiConsumer<String, Double> hook) {
     }
+
+    /**
+     * 협동 장치 상태 (서버의 DEVICE 메시지). 아무 스레드에서 불러도 된다.
+     * 다음 틱부터 그 장치의 충돌 모양(MapData.Device 의 offShape/onShape)을 바꿔 쓴다 (12주차).
+     */
+    default void setDeviceState(String deviceId, boolean on) {
+    }
+
+    /**
+     * 세이브 포인트로 되돌리기 (서버의 RESPAWN). 체크포인트 checkpointIndex 위(0 = 맨 처음 시작 위치)에
+     * 세우고 속도 0, 도착 기록도 그 번호로 맞춘다(그보다 높은 체크포인트는 다시 도착하면 다시 알린다).
+     * 정상 고정도 풀린다. 아무 스레드에서 불러도 된다 (12주차).
+     */
+    default void respawnAt(int checkpointIndex) {
+    }
 }

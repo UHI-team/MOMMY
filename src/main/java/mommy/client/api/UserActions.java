@@ -46,4 +46,8 @@ public interface UserActions {
 
     /** 창 닫기 */
     void quit();
+
+    /** 인형 연타 중 스페이스 한 번 (12주차) */
+    default void mash() {
+    }
 }

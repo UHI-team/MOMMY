@@ -85,6 +85,40 @@ public interface NetEventListener {
     default void onError(String code, String description) {
     }
 
+    // ---------------- 12주차 ----------------
+
+    /** DEVICE|장치id|1/0 */
+    default void onDeviceState(String deviceId, boolean on) {
+    }
+
+    /** DOLL|인형id|종류|x|y|쫓는playerId (나타남·위치 갱신, 초당 10번) */
+    default void onDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
+    }
+
+    /** DOLL_GONE|인형id|이유 */
+    default void onDollGone(int dollId, String reason) {
+    }
+
+    /** MASH_START|인형id|잡힌playerId|필요횟수|제한ms */
+    default void onMashStart(int dollId, int targetPlayerId, int required, int durationMs) {
+    }
+
+    /** MASH_PROGRESS|지금횟수|필요횟수 */
+    default void onMashProgress(int count, int required) {
+    }
+
+    /** MASH_RESULT|1/0 */
+    default void onMashResult(boolean success) {
+    }
+
+    /** FALL_GAMEOVER|떨어진playerId|되돌아갈체크포인트 */
+    default void onFallGameOver(int playerId, int respawnCheckpoint) {
+    }
+
+    /** RESPAWN|체크포인트번호 (0 = 맨 처음) */
+    default void onRespawn(int checkpointIndex) {
+    }
+
     /** 서버와 연결이 끊김 (서버 종료, 네트워크 오류) */
     default void onDisconnected(String reason) {
     }

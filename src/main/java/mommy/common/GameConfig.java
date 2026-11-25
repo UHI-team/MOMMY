@@ -64,9 +64,12 @@ public final class GameConfig {
     /** 망치 머리 반 너비 (m). 원본 "hammer hitbox" 8 x 8 px 둥근 사각형 */
     public static final double HAMMER_HEAD_RADIUS = 4 / SCRATCH_PX_PER_M;
 
-    /** 망치 최소/최대 길이: 몸 기준점 ~ 망치 머리 (m). 원본 MIN LEN 26 px, MAX LEN 102 px */
+    /**
+     * 망치 최소/최대 길이: 몸 기준점 ~ 망치 머리 (m). 원본은 MIN LEN 26 px, MAX LEN 102 px.
+     * 12주차에 "망치가 너무 길다"는 의견으로 최대 길이를 원본의 약 75% 인 77 px(1.93 m)로 줄였다.
+     */
     public static final double HAMMER_MIN_LEN = 26 / SCRATCH_PX_PER_M;
-    public static final double HAMMER_MAX_LEN = 102 / SCRATCH_PX_PER_M;
+    public static final double HAMMER_MAX_LEN = 77 / SCRATCH_PX_PER_M;
 
     /** 항아리를 그릴 때 쓰는 반지름 (m). 몸 상자 아래쪽을 채우는 크기 (그리기용, 충돌은 BODY_* 상자) */
     public static final double POT_RADIUS = (BODY_RIGHT - BODY_LEFT) / 2 + 0.06;
@@ -90,4 +93,34 @@ public final class GameConfig {
     public static final int THREAT_DURATION_MS = 4000;
     /** 인형이 한 번 나온 뒤 다시 나올 수 있을 때까지 쉬는 시간 (초) */
     public static final int THREAT_COOLDOWN_SECONDS = 20;
+
+    // ---------------- 12주차: 박사의 인형 추격 (서버가 움직임) ----------------
+    // 둘 다 THREAT_IDLE_SECONDS 동안 못 올라가면, 박사가 만든 인형이 더 낮은 사람 아래에서 나타나 쫓아 올라온다.
+    // 인형은 지형을 뚫고(유령처럼) 똑바로 다가온다. 닿으면 두 사람이 스페이스 연타로 밀어내야 한다.
+    /** 인형 종류 (DOLL 메시지 값). 구간 1~4 에 하나씩 */
+    public static final String[] DOLL_KINDS = {"RABBIT", "PORCELAIN", "SLICE", "ROLYPOLY"};
+    /** 쫓는 사람보다 이만큼 아래에서 나타난다 (m) */
+    public static final double DOLL_SPAWN_BELOW_M = 8.0;
+    /** 다가오는 빠르기 (m/s) = 기본 + 구간마다 더함 (구간 = 쫓는 사람이 도착한 체크포인트 수, 0~3) */
+    public static final double DOLL_SPEED_BASE = 0.9, DOLL_SPEED_PER_SECTION = 0.25;
+    /** 몸 기준점과 이만큼 가까워지면 붙잡힘 (m) */
+    public static final double DOLL_CATCH_RADIUS = 0.9;
+    /** 쫓는 사람이 인형보다 이만큼 멀어지면(도망) 인형이 사라진다 (m) */
+    public static final double DOLL_GIVE_UP_M = 14.0;
+    /** 인형 위치를 보내는 횟수 (초당) */
+    public static final int DOLL_UPDATE_HZ = 10;
+
+    // ---------------- 12주차: 스페이스 연타로 밀어내기 ----------------
+    /** 필요한 연타 수 = 기본 + 구간마다 더함 (두 사람 합). 올라갈수록 어렵다 */
+    public static final int MASH_BASE = 24, MASH_PER_SECTION = 10;
+    /** 연타 제한 시간 (ms) */
+    public static final int MASH_DURATION_MS = 5000;
+    /** 한 사람이 1초에 셀 수 있는 최대 연타 (매크로 방지, 서버가 넘는 건 버림) */
+    public static final int MASH_MAX_PER_SECOND = 14;
+
+    // ---------------- 12주차: 떨어져서 게임오버 ----------------
+    /** 어려운 구간(MapData.HardZone)에서 떨어져 그 구간 세이브 포인트 y 보다 이만큼 더 아래로 가면 게임오버 (m) */
+    public static final double FALL_OUT_MARGIN_M = 1.5;
+    /** 게임오버 화면을 보여 주는 시간 (ms). 그 뒤 서버가 RESPAWN 을 보낸다 */
+    public static final int GAMEOVER_SCREEN_MS = 3000;
 }

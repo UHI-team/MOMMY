@@ -51,6 +51,8 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     private boolean climbing;
     private SceneId currentScene;
     private boolean sceneDoneSent;
+    /** 인형 연타 중인지 (12주차) */
+    private boolean mashActive;
 
     /** UI 가 매 프레임 부르는 상대 정보 */
     private final OpponentView opponentView = new OpponentView() {
@@ -192,6 +194,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void sendChat(String text) {
         if (text != null && !text.isBlank()) net.sendChat(text);
+    }
+
+    @Override
+    public void mash() {
+        if (mashActive) net.sendMash();
     }
 
     @Override
@@ -345,6 +352,60 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         if (wasInGame && room != null) ui.showRoom(room, myId); // 곧 서버가 새 ROOM_STATE 를 보낸다
     }
 
+    // ---------------- 12주차: 협동 장치·박사의 인형·게임오버 ----------------
+
+    @Override
+    public void onDeviceState(String deviceId, boolean on) {
+        game.setDeviceState(deviceId, on); // 다음 틱부터 문·승강판·다리 충돌 모양이 바뀐다
+    }
+
+    @Override
+    public void onDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
+        if (inGame) ui.updateDoll(dollId, kind, x, y, targetPlayerId);
+    }
+
+    @Override
+    public void onDollGone(int dollId, String reason) {
+        ui.removeDoll(dollId, reason);
+    }
+
+    @Override
+    public void onMashStart(int dollId, int targetPlayerId, int required, int durationMs) {
+        mashActive = true;
+        boolean me = targetPlayerId == myId;
+        ui.showMash(me ? myNickname : opponentView.nickname(), me, required, durationMs);
+    }
+
+    @Override
+    public void onMashProgress(int count, int required) {
+        ui.updateMash(count, required);
+    }
+
+    @Override
+    public void onMashResult(boolean success) {
+        mashActive = false;
+        ui.endMash(success); // 실패면 곧 SCENE_PLAY|PUSHED → RESPAWN|0 → CLIMB_START 가 온다
+    }
+
+    @Override
+    public void onFallGameOver(int playerId, int respawnCheckpoint) {
+        mashActive = false;
+        if (climbing) {
+            climbing = false;
+            game.pause();
+            net.stopStateStream();
+        }
+        String who = playerId == myId ? myNickname : opponentView.nickname();
+        ui.showFallGameOver(who, respawnCheckpoint); // 곧 RESPAWN → CLIMB_START 가 온다
+    }
+
+    @Override
+    public void onRespawn(int checkpointIndex) {
+        mashActive = false;
+        game.respawnAt(checkpointIndex); // 둘 다 그 세이브 포인트(0 = 맨 처음) 위로
+        ui.showRespawn(checkpointIndex);
+    }
+
     @Override
     public void onError(String code, String description) {
         ui.showError(description + " (" + code + ")");
@@ -367,6 +428,16 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void onCheckpointReached(int index) {
         net.reachCheckpoint(index); // 송신 메서드는 스레드 안전
+    }
+
+    @Override
+    public void onSwitchChanged(String deviceId, boolean pressed) {
+        net.sendSwitch(deviceId, pressed); // 내 망치·몸이 버튼·발판을 누름/뗌 → 서버가 장치 상태를 정해 둘에게 알린다
+    }
+
+    @Override
+    public void onFellOut(int savePoint) {
+        net.sendFallOut(savePoint); // 어려운 구간에서 세이브 포인트 아래로 떨어짐 → 서버가 게임오버를 정한다
     }
 
     // ==================================================================

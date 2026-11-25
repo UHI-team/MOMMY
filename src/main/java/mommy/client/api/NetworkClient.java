@@ -81,4 +81,17 @@ public interface NetworkClient {
     void acceptHelp();
 
     void sendChat(String text);
+
+    // ---------------- 12주차: 협동 장치·인형 연타·게임오버 ----------------
+    /** SWITCH|장치id|1/0 */
+    default void sendSwitch(String deviceId, boolean pressed) {
+    }
+
+    /** MASH (스페이스 한 번) */
+    default void sendMash() {
+    }
+
+    /** FALL_OUT|세이브포인트 */
+    default void sendFallOut(int savePoint) {
+    }
 }

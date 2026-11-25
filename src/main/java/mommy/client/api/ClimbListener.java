@@ -14,4 +14,18 @@ public interface ClimbListener {
      * index == GameConfig.SUMMIT_INDEX 이면 정상 도착.
      */
     void onCheckpointReached(int index);
+
+    /**
+     * 내 망치 머리(BUTTON)나 몸(PLATE)이 장치의 버튼·발판을 누르기 시작(pressed=true)하거나 뗐을 때(false).
+     * 같은 장치에 버튼이 여러 개면 "하나라도 누르고 있는지"로 한 번씩만 알린다 (12주차).
+     */
+    default void onSwitchChanged(String deviceId, boolean pressed) {
+    }
+
+    /**
+     * 어려운 구간(MapData.HardZone)에서 떨어져 그 세이브 포인트 y - FALL_OUT_MARGIN_M 보다 아래로 내려갔을 때 한 번.
+     * savePoint = 그 구간의 세이브 포인트 번호 (12주차). 서버가 게임오버를 정한다.
+     */
+    default void onFellOut(int savePoint) {
+    }
 }

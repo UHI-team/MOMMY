@@ -86,6 +86,37 @@ public final class Protocol {
     /** C→S CHAT|내용  /  S→C CHAT|playerId|닉네임|내용 */
     public static final String CHAT = "CHAT";
 
+    // ======================= 12주차: 협동 장치 =======================
+    /** C→S SWITCH|장치id|1/0  (내 망치·몸이 그 장치의 버튼·발판을 누르기 시작/그만) */
+    public static final String SWITCH = "SWITCH";
+    /** S→C DEVICE|장치id|1/0  (장치 켜짐/꺼짐. 두 사람 중 하나라도 누르고 있으면 켜짐) */
+    public static final String DEVICE = "DEVICE";
+
+    // ======================= 12주차: 박사의 인형 추격·연타 =======================
+    /** S→C DOLL|인형id|종류|x|y|쫓는playerId  (나타남·위치. 초당 DOLL_UPDATE_HZ 번) */
+    public static final String DOLL = "DOLL";
+    /** S→C DOLL_GONE|인형id|이유  (PUSHED=밀어냄, ESCAPED=도망침, RESET=다시 시작) */
+    public static final String DOLL_GONE = "DOLL_GONE";
+    /** S→C MASH_START|인형id|잡힌playerId|필요횟수|제한ms  (둘 다 스페이스 연타 시작) */
+    public static final String MASH_START = "MASH_START";
+    /** C→S MASH  (스페이스 한 번) */
+    public static final String MASH = "MASH";
+    /** S→C MASH_PROGRESS|지금횟수|필요횟수 */
+    public static final String MASH_PROGRESS = "MASH_PROGRESS";
+    /** S→C MASH_RESULT|성공(1/0)  (실패면 곧 SCENE_PLAY|PUSHED → RESPAWN|0) */
+    public static final String MASH_RESULT = "MASH_RESULT";
+
+    // ======================= 12주차: 떨어져서 게임오버 =======================
+    /** C→S FALL_OUT|구간  (어려운 구간에서 떨어져 세이브 포인트 아래로 감) */
+    public static final String FALL_OUT = "FALL_OUT";
+    /** S→C FALL_GAMEOVER|떨어진playerId|되돌아갈체크포인트  (게임오버 화면, GAMEOVER_SCREEN_MS 뒤 RESPAWN) */
+    public static final String FALL_GAMEOVER = "FALL_GAMEOVER";
+    /** S→C RESPAWN|체크포인트번호  (둘 다 그 세이브 포인트 위로. 0 = 맨 처음 시작 위치. 뒤이어 CLIMB_START) */
+    public static final String RESPAWN = "RESPAWN";
+
+    /** DOLL_GONE 이유 */
+    public static final String GONE_PUSHED = "PUSHED", GONE_ESCAPED = "ESCAPED", GONE_RESET = "RESET";
+
     // ======================= 공통 =======================
     /** S→C ERROR|코드|설명 */
     public static final String ERROR = "ERROR";
@@ -202,6 +233,21 @@ public final class Protocol {
         return build(CHAT, clean(text, GameConfig.CHAT_MAX));
     }
 
+    /** C→S SWITCH|장치id|1/0 */
+    public static String switchState(String deviceId, boolean pressed) {
+        return build(SWITCH, deviceId, pressed);
+    }
+
+    /** C→S MASH */
+    public static String mash() {
+        return MASH;
+    }
+
+    /** C→S FALL_OUT|구간 */
+    public static String fallOut(int section) {
+        return build(FALL_OUT, section);
+    }
+
     // =================================================================
     // S→C 메시지 만들기
     // =================================================================
@@ -294,6 +340,46 @@ public final class Protocol {
     /** S→C CHAT|playerId|닉네임|내용 */
     public static String chatFrom(int playerId, String nickname, String text) {
         return build(CHAT, playerId, nickname, clean(text, GameConfig.CHAT_MAX));
+    }
+
+    /** S→C DEVICE|장치id|1/0 */
+    public static String device(String deviceId, boolean on) {
+        return build(DEVICE, deviceId, on);
+    }
+
+    /** S→C DOLL|인형id|종류|x|y|쫓는playerId */
+    public static String doll(int dollId, String kind, double x, double y, int targetPlayerId) {
+        return build(DOLL, dollId, kind, x, y, targetPlayerId);
+    }
+
+    /** S→C DOLL_GONE|인형id|이유 */
+    public static String dollGone(int dollId, String reason) {
+        return build(DOLL_GONE, dollId, reason);
+    }
+
+    /** S→C MASH_START|인형id|잡힌playerId|필요횟수|제한ms */
+    public static String mashStart(int dollId, int targetPlayerId, int required, int durationMs) {
+        return build(MASH_START, dollId, targetPlayerId, required, durationMs);
+    }
+
+    /** S→C MASH_PROGRESS|지금횟수|필요횟수 */
+    public static String mashProgress(int count, int required) {
+        return build(MASH_PROGRESS, count, required);
+    }
+
+    /** S→C MASH_RESULT|1/0 */
+    public static String mashResult(boolean success) {
+        return build(MASH_RESULT, success);
+    }
+
+    /** S→C FALL_GAMEOVER|떨어진playerId|되돌아갈체크포인트 */
+    public static String fallGameOver(int playerId, int respawnCheckpoint) {
+        return build(FALL_GAMEOVER, playerId, respawnCheckpoint);
+    }
+
+    /** S→C RESPAWN|체크포인트번호 (0 = 맨 처음) */
+    public static String respawn(int checkpointIndex) {
+        return build(RESPAWN, checkpointIndex);
     }
 
     public static String error(String code, String description) {

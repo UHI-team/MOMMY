@@ -7,6 +7,7 @@ package mommy.common;
  * 진행 순서(P1):
  *   PROLOGUE → PIZZERIA → FALL → (등반) → ENDING → EPILOGUE
  * 등반 중 두 사람이 모두 체크포인트 k(1~3)에 도착하면 STORY_k 를 재생하고 다시 등반으로 돌아간다(P2).
+ * 인형 연타에 실패하면 PUSHED 를 재생하고 둘 다 맨 처음(RESPAWN|0)으로 돌아간다(12주차).
  *
  * 담당: 팀장(공통 코드). 장면의 그림·자막 내용은 연출·UI팀이 만든다.
  */
@@ -18,6 +19,8 @@ public enum SceneId {
     STORY_2("체크포인트 2"),
     STORY_3("체크포인트 3"),
     ENDING("엔딩: 아침"),
+    /** 12주차: 인형 연타에 실패하면 인형이 두 사람을 다시 낭떠러지 맨 아래로 밀어 떨어뜨린다 (그 뒤 둘 다 처음부터) */
+    PUSHED("다시 떠밀림"),
     EPILOGUE("에필로그: 다시 밤");
 
     private final String title;

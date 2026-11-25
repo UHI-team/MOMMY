@@ -25,4 +25,14 @@ public interface ClimbView {
 
     /** 정상에 도착해서 멈춰 있는지 */
     boolean isAtSummit();
+
+    /** 협동 장치가 지금 켜져 있는지 (서버가 보낸 DEVICE 상태). 모르는 id 면 false (12주차) */
+    default boolean isDeviceOn(String deviceId) {
+        return false;
+    }
+
+    /** 내 망치·몸이 지금 누르고 있는 장치 id 목록 (버튼·발판 그림용, 12주차) */
+    default java.util.Set<String> pressedDevices() {
+        return java.util.Set.of();
+    }
 }

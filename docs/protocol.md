@@ -130,3 +130,31 @@ C2→S  CHECKPOINT|4                  S→C*  CHECKPOINT|2|4
 S→C*  CLEAR|312000
 S→C*  SCENE_PLAY|ENDING  …  SCENE_PLAY|EPILOGUE  …  GAME_OVER
 ```
+
+## 6. 12주차 추가: 협동 장치·박사의 인형·게임오버
+
+사용자 결정(2026-11-26): 원작처럼 "뚝 떨어지는" 긴장, 박사가 만든 인형의 추격, 실제 협동 장치를 넣는다. 2인 전용.
+
+| 명령 | 방향 | 형식 | 예 | 처리 |
+|---|---|---|---|---|
+| SWITCH | C→S | `SWITCH\|장치id\|1/0` | `SWITCH\|gate2\|1` | 내 망치(버튼)·몸(발판)이 그 장치를 누르기 시작/그만. 서버가 사람별로 기억 |
+| DEVICE | S→C | `DEVICE\|장치id\|1/0` | `DEVICE\|gate2\|1` | 두 사람 중 하나라도 누르고 있으면 1. 바뀔 때마다 둘에게. 등반 시작·재시작 때 전부 다시 보냄 |
+| DOLL | S→C | `DOLL\|인형id\|종류\|x\|y\|쫓는playerId` | `DOLL\|3\|RABBIT\|12.500\|20.100\|2` | 인형 나타남·위치 (초당 10번). 종류는 구간별 RABBIT/PORCELAIN/SLICE/ROLYPOLY |
+| DOLL_GONE | S→C | `DOLL_GONE\|인형id\|이유` | `DOLL_GONE\|3\|PUSHED` | PUSHED 밀어냄, ESCAPED 도망침(14 m 넘게 멀어짐), RESET 다시 시작 |
+| MASH_START | S→C | `MASH_START\|인형id\|잡힌playerId\|필요\|제한ms` | `MASH_START\|3\|2\|44\|5000` | 인형이 닿음 → 두 화면에 게이지. 필요 = 24 + 10 × 구간 |
+| MASH | C→S | `MASH` | `MASH` | 스페이스 한 번. 서버는 사람마다 초당 14번까지만 센다 |
+| MASH_PROGRESS | S→C | `MASH_PROGRESS\|지금\|필요` | `MASH_PROGRESS\|17\|44` | 두 사람 합 |
+| MASH_RESULT | S→C | `MASH_RESULT\|1/0` | `MASH_RESULT\|0` | 성공: DOLL_GONE PUSHED. 실패: `SCENE_PLAY\|PUSHED` → 둘 다 다 보면 `RESPAWN\|0` → `CLIMB_START` |
+| FALL_OUT | C→S | `FALL_OUT\|세이브포인트` | `FALL_OUT\|2` | 어려운 구간에서 떨어져 세이브 포인트 아래로 감(클라이언트가 자기 물리로 판정) |
+| FALL_GAMEOVER | S→C | `FALL_GAMEOVER\|떨어진playerId\|되돌아갈체크포인트` | `FALL_GAMEOVER\|1\|2` | 게임오버 화면 3초 → `RESPAWN` → `CLIMB_START` |
+| RESPAWN | S→C | `RESPAWN\|체크포인트` | `RESPAWN\|0` | 둘 다 그 세이브 포인트 위로(0 = 맨 처음). 도착 기록·장치·인형 초기화 |
+
+새 장면: `SCENE_PLAY|PUSHED` (인형이 다시 낭떠러지 맨 아래로 밀어 떨어뜨림).
+
+규칙
+
+- **떨어지기**: 맵이 보통은 구간 세이브 포인트 턱으로 받쳐 주도록 생겼다. 맵의 "어려운 구간(HardZone)"에서 마지막으로 디딘 뒤 그 구간 세이브 포인트 y − 1.5 m 아래로 떨어지면 FALL_OUT → **게임오버, 둘 다 "둘 다 도착한 가장 높은 세이브 포인트"에서 다시**. 세이브 포인트 위에서 장난치다 떨어지는 건 그냥 떨어진 것.
+- **박사의 인형**: 둘 다 45초 동안 1 m 도 못 올라가면 더 낮은 사람 8 m 아래에서 인형이 나타나 지형을 뚫고 다가온다(빠르기 0.9 + 0.25 × 구간 m/s). 0.9 m 안에 들면 붙잡힘 → MASH. 한 번에 인형 하나.
+- **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다. 실패하면 **둘 다 맨 처음으로**(이야기 컷신은 다시 보여 주지 않음).
+- **협동 장치**: 문(GATE)은 버튼을 망치로 누르고 있는 동안 열린다. 승강판(LIFT)·다리(BRIDGE)는 발판에 올라서 있는 동안 내려오거나 펼쳐진다. 한 사람이 눌러 줘야 다른 사람이 지나가는 자리를 구간마다 둔다.
+- 끌어올려주기(HELP_REQ/ACCEPT/RESULT)는 그대로.
