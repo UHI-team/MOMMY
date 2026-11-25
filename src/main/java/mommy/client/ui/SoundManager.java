@@ -73,6 +73,12 @@ public class SoundManager {
     private final Random random = new Random();
     /** 동시에 울릴 수 있는 조작 소리 수 */
     private static final int MAX_GAME_CLIPS = 8;
+    // 배경음악 (sound 스레드에서만). 한 번에 한 곡만 반복한다
+    private String musicRequest;   // 마지막으로 받은 요청 (같은 요청이 또 오면 무시)
+    private Sound musicSound;      // 지금 고른 곡 (null = 조용히)
+    private Clip musicClip;        // 지금 울리는 곡 (음소거 중이면 null)
+    private final Map<String, Sound> musicCache = new HashMap<>(); // 이름 → wav (파일이 없으면 NO_FILE)
+    private static final Sound NO_FILE = new Sound(null, new byte[0]);
 
     private volatile boolean muted;
     private volatile boolean broken;   // 오디오 장치를 못 쓰는 환경이면 true (다시 시도하지 않음)
@@ -115,6 +121,38 @@ public class SoundManager {
         run(() -> startGameClip(name, s));
     }
 
+    /**
+     * 배경음악 (한 번에 한 곡, 반복). names 순서대로 sound/<이름>.wav 를 찾아 처음 있는 것을 튼다.
+     * 하나도 없으면 synthFallback 소리(그 Sfx 의 wav, 없으면 합성)를, synthFallback 이 null 이면 조용히 있는다.
+     * 고른 곡이 지금 울리는 곡과 같으면 처음부터 다시 틀지 않는다(예: chase.wav 가 없어서 구간 음악이 그대로 이어짐).
+     *
+     * 곡 이름 (docs/media-request.md 3절): lobby, climb1~climb4(등반 구간), chase(인형 추격·연타)
+     */
+    public void music(Sfx synthFallback, String... names) {
+        List<String> list = List.of(names);
+        String request = String.join(",", list) + "|" + synthFallback;
+        run(() -> {
+            if (request.equals(musicRequest)) return;
+            musicRequest = request;
+            Sound s = pickMusic(list, synthFallback);
+            if (s == musicSound && (musicClip != null || muted)) return; // 같은 곡이 이미 울리는 중
+            close(musicClip);
+            musicClip = null;
+            musicSound = s;
+            if (s != null) musicClip = startSound(s, true, "음악");
+        });
+    }
+
+    /** 배경음악 멈춤 */
+    public void stopMusic() {
+        run(() -> {
+            musicRequest = null;
+            musicSound = null;
+            close(musicClip);
+            musicClip = null;
+        });
+    }
+
     /** 반복 재생 시작 (이미 돌고 있으면 그대로) */
     public void loop(Sfx sfx) {
         run(() -> {
@@ -140,6 +178,10 @@ public class SoundManager {
             wantedLoops.clear();
             for (Clip c : loops.values()) close(c);
             loops.clear();
+            musicRequest = null;
+            musicSound = null;
+            close(musicClip);
+            musicClip = null;
         });
     }
 
@@ -151,6 +193,8 @@ public class SoundManager {
             if (nowMuted) {
                 for (Clip c : loops.values()) close(c);
                 loops.clear();
+                close(musicClip);
+                musicClip = null;
             } else {
                 for (Sfx s : wantedLoops) {
                     if (!loops.containsKey(s)) {
@@ -158,6 +202,7 @@ public class SoundManager {
                         if (c != null) loops.put(s, c);
                     }
                 }
+                if (musicSound != null && musicClip == null) musicClip = startSound(musicSound, true, "음악");
             }
         });
         return nowMuted;
@@ -181,8 +226,20 @@ public class SoundManager {
     /** sound 스레드에서: Clip 을 열고 재생. 실패하면 null */
     private Clip startClip(Sfx sfx, boolean loop) {
         if (muted || broken) return null;
+        Sound s;
         try {
-            Sound s = load(sfx);
+            s = load(sfx);
+        } catch (Exception e) {
+            System.err.println("[UI] 소리 파일 읽기 실패 (" + sfx + "): " + e.getMessage());
+            return null;
+        }
+        return startSound(s, loop, sfx.name());
+    }
+
+    /** sound 스레드에서: 소리 데이터로 Clip 을 열고 재생. 실패하면 null */
+    private Clip startSound(Sound s, boolean loop, String label) {
+        if (muted || broken) return null;
+        try {
             Clip clip = AudioSystem.getClip();
             clip.open(s.format(), s.data(), 0, s.data().length);
             if (loop) {
@@ -201,7 +258,7 @@ public class SoundManager {
             return null;
         } catch (Exception e) {
             // 장치가 잠깐 바쁨 등 → 이번 소리만 건너뜀
-            System.err.println("[UI] 소리 재생 실패 (" + sfx + "): " + e.getMessage());
+            System.err.println("[UI] 소리 재생 실패 (" + label + "): " + e.getMessage());
             return null;
         }
     }
@@ -254,6 +311,29 @@ public class SoundManager {
         }
         gameCache.put(name, list);
         return list;
+    }
+
+    /** sound 스레드에서: 배경음악 고르기 (names 중 처음 있는 wav → synthFallback → null) */
+    private Sound pickMusic(List<String> names, Sfx synthFallback) {
+        for (String name : names) {
+            Sound s = musicCache.computeIfAbsent(name, n -> {
+                try {
+                    Sound w = loadWav("sound/" + n + ".wav");
+                    return w != null ? w : NO_FILE;
+                } catch (Exception e) {
+                    System.err.println("[UI] 음악 파일 읽기 실패 (" + n + ".wav): " + e.getMessage());
+                    return NO_FILE;
+                }
+            });
+            if (s != NO_FILE) return s;
+        }
+        if (synthFallback == null) return null;
+        try {
+            return load(synthFallback);
+        } catch (Exception e) {
+            System.err.println("[UI] 소리 파일 읽기 실패 (" + synthFallback + "): " + e.getMessage());
+            return null;
+        }
     }
 
     /** 리소스 wav 를 읽는다. 없으면 null */

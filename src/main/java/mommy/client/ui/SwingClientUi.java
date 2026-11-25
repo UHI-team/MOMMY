@@ -130,6 +130,11 @@ public class SwingClientUi implements ClientUi {
         current = name;
         cards.show(root, name);
         if (frame != null) frame.setTitle("MOMMY - " + title);
+        // 배경음악: 접속·로비·대기실은 lobby.wav (없으면 조용히), 컷신은 영상 소리만, 등반은 GamePanel 이 구간마다 고른다
+        if (sound != null) {
+            if (CONNECT.equals(name) || LOBBY.equals(name) || ROOM.equals(name)) sound.music(null, "lobby");
+            else if (CUTSCENE.equals(name)) sound.stopMusic();
+        }
     }
 
     /** 지금 보이는 화면 이름 (테스트·디버그용) */

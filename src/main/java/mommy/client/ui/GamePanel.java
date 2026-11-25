@@ -144,6 +144,8 @@ public class GamePanel extends JPanel {
     private final GameOverOverlay gameOver = new GameOverOverlay();
     private final DevicePainter devices = new DevicePainter();
     private boolean heartbeatOn;
+    /** 지금 요청한 배경음악 ("" = 조용히, null = 아직 안 정함). 예: "climb2", "chase,climb2" */
+    private String musicWant;
     /** 테스트용: 마지막으로 그린 화면 밖 상대 화살표 자리 (없으면 null) */
     Point2D.Double lastArrowAt;
 
@@ -242,7 +244,8 @@ public class GamePanel extends JPanel {
         active = true;
         gameOver.activated(now); // PUSHED 컷신 중에 온 리스폰 안내는 지금 보여 준다
         frameTimer.start();
-        sound.loop(Sfx.DRONE);
+        musicWant = null;
+        syncMusic();
         requestFocusInWindow();
         repaint();
     }
@@ -253,7 +256,8 @@ public class GamePanel extends JPanel {
         active = false;
         pausedAt = clock.getAsLong();
         frameTimer.stop();
-        sound.stop(Sfx.DRONE);
+        sound.stopMusic();
+        musicWant = null;
         sound.stop(Sfx.HEARTBEAT);
         heartbeatOn = false;
         threat = null;
@@ -383,8 +387,37 @@ public class GamePanel extends JPanel {
         return opponent != null && opponent.role() != null ? opponent.role() : myRole.other();
     }
 
+    /**
+     * 배경음악 (12주차): 등반 구간마다 climb1~climb4 (구간 = 도착한 체크포인트 수 + 1),
+     * 인형이 쫓는 동안·연타 중에는 chase. 게임오버·정상 화면에서는 끈다.
+     * 파일이 없으면 다음 후보로 넘어가고, 하나도 없으면 drone(지금까지의 합성 등반음)을 튼다.
+     */
+    private void syncMusic() {
+        if (!active) return;
+        long now = clock.getAsLong();
+        String want;
+        if (gameOver.isGameOver() || clearElapsedMs >= 0) {
+            want = "";
+        } else {
+            int reached = game != null ? game.getReachedCheckpoint() : 0;
+            int section = Math.max(0, Math.min(GameConfig.STORY_CHECKPOINTS, reached)) + 1;
+            boolean danger = threat != null || chase.hasActive() || mash.accepting(now);
+            want = (danger ? "chase," : "") + "climb" + section;
+        }
+        if (want.equals(musicWant)) return;
+        musicWant = want;
+        if (want.isEmpty()) sound.stopMusic();
+        else sound.music(Sfx.DRONE, want.split(","));
+    }
+
+    /** 테스트용: 지금 요청한 배경음악 */
+    String musicWant() {
+        return musicWant;
+    }
+
     /** 심장 박동 소리: 위협이나 쫓는 인형이 있는 동안만 (게임오버 화면에서는 끔) */
     private void syncHeartbeat() {
+        syncMusic();
         boolean want = active && (threat != null || chase.hasActive()) && !gameOver.isGameOver();
         if (want == heartbeatOn) return;
         heartbeatOn = want;
@@ -425,8 +458,7 @@ public class GamePanel extends JPanel {
         chase.clear();
         mash.clear();
         hideHelp();
-        syncHeartbeat();
-        sound.stop(Sfx.DRONE);
+        syncHeartbeat(); // 정상 화면이라 배경음악도 끈다
         sound.play(Sfx.CLEAR);
         repaint();
     }
