@@ -32,8 +32,14 @@ Pro 플랜으로 만든 곡은 만든 사람이 곡을 소유하고 상업적 �
 
 | 게임 파일 | 곡 제목 | 쓰는 곳 | 쓴 구간 |
 |---|---|---|---|
+| `sound/lobby.wav` | The Music Box's Secret | 접속·로비·대기실 | 0:37.3 ~ 1:21.8 반복 |
+| `sound/climb1.wav` | Collapsed Stage | 등반 구간 1 (무너진 무대 밑) | 0:36.9 ~ 1:05.2 반복 |
+| `sound/climb2.wav` | Dusty Storage Room | 등반 구간 2 (지하 창고) | 1:26.9 ~ 2:08.9 반복 |
+| `sound/climb3.wav` | Ventilation Ducts | 등반 구간 3 (환풍구·배관) | 1:44.1 ~ 2:20.0 반복 |
 | `sound/climb4.wav` | Fragile Glimmer | 등반 구간 4 (정상 직전) | 0:22.9 ~ 1:00.6 반복 |
+| `sound/chase.wav` | Something Chases You | 박사의 인형 추격·스페이스 연타 | 0:49.6 ~ 1:37.4 반복 (조금 더 크게 -18 LUFS) |
+| `sound/gameover.wav` | The Lullaby Ends | 떨어져서 게임오버 (한 번) | 0:14.3 ~ 0:17.3 |
 
 ## 효과음
 
-지금 효과음(망치·항아리·심장 박동·"마미~" 등)은 모두 코드로 합성한다(`client/ui/SoundSynth`).
+`gameover.wav` 말고 지금 효과음(망치·항아리·심장 박동·"마미~" 등)은 모두 코드로 합성한다(`client/ui/SoundSynth`).
