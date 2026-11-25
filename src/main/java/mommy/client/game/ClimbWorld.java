@@ -9,6 +9,7 @@ import java.util.List;
 import org.dyn4j.collision.CategoryFilter;
 import org.dyn4j.dynamics.Body;
 import org.dyn4j.dynamics.BodyFixture;
+import org.dyn4j.dynamics.contact.ContactConstraint;
 import org.dyn4j.dynamics.joint.DistanceJoint;
 import org.dyn4j.geometry.Geometry;
 import org.dyn4j.geometry.MassType;
@@ -60,7 +61,8 @@ final class ClimbWorld {
     static final double POT_DENSITY = 24;
     /** 항아리 바닥판 밀도 (약 7 kg → 몸통 합계 약 26 kg). 무겁게 해서 무게 중심을 낮춘다(오뚝이처럼 바로 섬) */
     static final double POT_BASE_DENSITY = 60;
-    static final double POT_FRICTION = 0.8;
+    /** 몸통 마찰. 0.8 → 1.0 (11주차 직접 해 보니 비탈에서 잘 미끄러짐) */
+    static final double POT_FRICTION = 1.0;
     /** 몸통이 굴러가며 도는 것을 줄이는 회전 감쇠 */
     static final double POT_ANGULAR_DAMPING = 1.0;
     /**
@@ -69,17 +71,33 @@ final class ClimbWorld {
      */
     static final double UPRIGHT_STIFFNESS = 130, UPRIGHT_DAMPING = 40, UPRIGHT_MAX_TORQUE = 160;
 
-    /** 망치 머리 밀도. 반지름 0.18 m 원이면 약 1.5 kg (몸통의 1/17 정도로 가볍게) */
-    static final double HEAD_DENSITY = 15;
+    /**
+     * 망치 머리 밀도. 반지름 0.18 m 원이면 30 → 약 3 kg.
+     * 처음엔 15(1.5 kg)였는데 직접 해 보니 망치가 "가볍고 휙휙" 움직여서 두 배로 무겁게 했다.
+     */
+    static final double HEAD_DENSITY = 30;
     /** 망치 머리 마찰. 크게 해야 턱에 걸었을 때 미끄러지지 않는다 */
     static final double HEAD_FRICTION = 1.2;
 
     static final double TERRAIN_FRICTION = 0.9;
 
-    /** 위치 오차 1 m 당 원하는 망치 상대 속도 (1/s). 클수록 망치가 마우스를 빨리 따라감 */
-    static final double AIM_GAIN = 14;
-    /** 망치 머리가 몸통에 대해 낼 수 있는 최고 속도 (m/s). 튕겨 오르는 세기의 상한 */
-    static final double MAX_HAMMER_SPEED = 8.5;
+    /** 위치 오차 1 m 당 원하는 망치 상대 속도 (1/s). 클수록 망치가 마우스를 빨리 따라감. 14 → 10 (묵직하게) */
+    static final double AIM_GAIN = 10;
+    /** 망치 머리가 몸통에 대해 낼 수 있는 최고 속도 (m/s). 튕겨 오르는 세기의 상한. 8.5 → 7 */
+    static final double MAX_HAMMER_SPEED = 7.0;
+
+    /*
+     * 망치 붙잡기(grip): 마찰만으로는 망치를 턱 위에 "살짝 얹고" 당길 때 누르는 힘(수직항력)이 작아서
+     * 망치가 면을 따라 쭉 미끄러졌다. 그래서 망치 머리가 바위 윗면·비탈에 닿아 있으면
+     * 면을 따라 미끄러지는 속도를 되돌리는 힘을 더 건다(면에서 떼는 방향은 건드리지 않아 들어 올리기는 자유).
+     * 벽·천장(법선이 옆·아래)은 원래 마찰만 쓴다.
+     */
+    /** 미끄러지는 속도를 한 틱에 얼마나 되돌릴지 (0~1) */
+    static final double GRIP_STRENGTH = 0.6;
+    /** 붙잡는 힘의 상한 (N). 팔 힘(MAX_HAMMER_FORCE)보다 작아서 세게 끌면 결국 미끄러진다 */
+    static final double GRIP_MAX_FORCE = 350;
+    /** 면의 법선이 이만큼 위를 향해야(윗면·비탈) 붙잡는다. 0.4 ≈ 66° 보다 완만한 면 */
+    static final double GRIP_MIN_NORMAL_Y = 0.4;
     /** 팔 힘의 상한 (N). 전체 무게(약 27.5 kg × 9.8 ≈ 270 N)의 2배 남짓 → 짚고 몸을 들어 올릴 수 있다 */
     static final double MAX_HAMMER_FORCE = 560;
     // ==========================================================================
@@ -165,6 +183,7 @@ final class ClimbWorld {
 
         head.applyForce(force);              // 머리에 +F
         pot.applyForce(force.getNegative()); // 몸통에 -F (무게 중심에 걸어서 회전은 안 생김)
+        applyGrip();                         // 망치가 윗면에 얹혀 있으면 미끄러지지 않게 붙잡기
 
         // 몸통을 바로 세우려는 회전력 (오뚝이)
         double tilt = Math.IEEEremainder(pot.getTransform().getRotationAngle(), 2 * Math.PI);
@@ -172,6 +191,34 @@ final class ClimbWorld {
         pot.applyTorque(Math.max(-UPRIGHT_MAX_TORQUE, Math.min(UPRIGHT_MAX_TORQUE, torque)));
 
         world.step(1);
+    }
+
+    /**
+     * 망치 붙잡기. 지난 스텝의 접촉 중 "지형이 머리를 아래에서 받치는" 것(법선이 위쪽)을 찾아,
+     * 머리 속도에서 면을 따라가는 성분 v_t 만 골라 F = -m·v_t/dt·GRIP_STRENGTH 를 건다(크기는 GRIP_MAX_FORCE 까지).
+     *
+     *        ↑ n (법선, 지형 → 머리)
+     *   ←F   ●→ v_t        면을 따라 미끄러지려는 속도를 되돌림
+     *   ▔▔▔▔▔▔▔▔▔ 바위 윗면  (n 방향으로 떼는 건 막지 않음)
+     */
+    private void applyGrip() {
+        Vector2 v = head.getLinearVelocity();
+        for (ContactConstraint<Body> cc : world.getContacts(head)) {
+            if (!cc.isEnabled() || cc.isSensor()) continue;
+            Vector2 n = cc.getNormal().copy();      // dyn4j 법선은 body1 → body2 방향
+            if (cc.getBody1() == head) n.negate();  // 항상 "지형 → 머리" 방향으로 맞춘다
+            if (n.y < GRIP_MIN_NORMAL_Y) continue;  // 벽·천장은 원래 마찰만
+            Vector2 slide = v.difference(n.product(v.dot(n)));
+            Vector2 grip = slide.multiply(-head.getMass().getMass() / DT * GRIP_STRENGTH);
+            if (grip.getMagnitude() > GRIP_MAX_FORCE) grip.setMagnitude(GRIP_MAX_FORCE);
+            head.applyForce(grip);
+            return; // 접촉이 여러 개여도 한 번만
+        }
+    }
+
+    /** 망치 머리가 지금 지형에 닿아 있는지 (UI·테스트용) */
+    boolean isHammerTouching() {
+        return world.isInContact(head, terrain);
     }
 
     /**

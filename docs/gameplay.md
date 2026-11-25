@@ -124,13 +124,25 @@ Getting Over It 의 "망치로 짚어 오르기" 조작 아이디어만 빌렸�
 |---|---|---|
 | `GRAVITY` | 9.8 m/s² | 클수록 무겁고 빨리 떨어짐 |
 | `POT_DENSITY` / `POT_BASE_DENSITY` | 24 / 60 | 몸통 약 26 kg, 바닥판이 무거워 오뚝이처럼 섬 |
-| `POT_FRICTION` / `HEAD_FRICTION` / `TERRAIN_FRICTION` | 0.8 / 1.2 / 0.9 | 머리 마찰이 낮으면 턱에서 미끄러져 못 당긴다 |
-| `HEAD_DENSITY` | 15 | 머리 약 1.5 kg. 무거우면 허공에서 휘두를 때 몸이 많이 흔들림 |
-| `AIM_GAIN` | 14 /s | 망치가 마우스를 따라가는 빠르기 |
-| `MAX_HAMMER_SPEED` | 8.5 m/s | 망치 최고 상대 속도. 10 이면 좁은 바위에서 넘어가 떨어지는 일이 잦아짐(테스트로 확인) |
+| `POT_FRICTION` / `HEAD_FRICTION` / `TERRAIN_FRICTION` | 1.0 / 1.2 / 0.9 | 머리 마찰이 낮으면 턱에서 미끄러져 못 당긴다. 몸통은 0.8 → 1.0 (비탈에서 덜 미끄러지게) |
+| `HEAD_DENSITY` | 30 | 머리 약 3 kg (처음 15 = 1.5 kg 은 "가볍다"는 평). 무거우면 허공에서 휘두를 때 몸이 많이 흔들림 |
+| `AIM_GAIN` | 10 /s | 망치가 마우스를 따라가는 빠르기 (14 → 10, 묵직하게) |
+| `MAX_HAMMER_SPEED` | 7.0 m/s | 망치 최고 상대 속도 (8.5 → 7). 10 이면 좁은 바위에서 넘어가 떨어지는 일이 잦아짐(테스트로 확인) |
+| `GRIP_STRENGTH` / `GRIP_MAX_FORCE` / `GRIP_MIN_NORMAL_Y` | 0.6 / 350 N / 0.4 | 망치 붙잡기: 망치가 윗면·비탈에 얹혀 있으면 면을 따라 미끄러지는 속도를 되돌린다. 떼는 방향은 자유. 벽·천장은 마찰만 |
 | `MAX_HAMMER_FORCE` | 560 N | 팔 힘. 무게(270 N)보다 커야 몸을 들 수 있음. 키우면 더 높이 튕김 |
 | `UPRIGHT_STIFFNESS` / `DAMPING` / `MAX_TORQUE` | 130 / 40 / 160 | 바로 서려는 힘. 0 이면 밀 때 데굴데굴 구른다 |
 | `POT_ANGULAR_DAMPING` | 1.0 | 회전 감쇠 |
+
+### 11주차 손맛 조정 (직접 해 보고 "망치가 가볍고 잘 미끄러진다")
+
+머리를 무겁게, 마우스 따라가기를 느리게 하고, 망치 붙잡기를 넣었다. `GripTest` 로 잰 값:
+
+| 동작 | 처음 값 | 바꾼 값 |
+|---|---|---|
+| 앞쪽 땅을 짚고 몸 쪽으로 끌기: 망치 머리 미끄러짐 / 몸통 이동 | 0.46 m / 1.64 m | 0.29 m / 1.83 m |
+| 턱에 살짝 걸고 끌어내리기: 몸통이 올라간 높이 | 1.40 m | 1.87 m |
+
+봇이 순간이동 없이 정상까지 오르는 테스트(`FullClimbTest`, `RouteClimbTest`)도 그대로 통과한다.
 | `VIEW_HEIGHT_M` / `FOLLOW_RATE` / `LOOK_UP_M` | 15 m / 5 /s / 1.5 m | 카메라 |
 | `PizzeriaMap.STAIR_RISES`, `CHIMNEY_RISES` | 1.0~1.5 m | 맵 난이도. 1.5 m 넘으면 `PizzeriaMapTest` 가 막는다 |
 
