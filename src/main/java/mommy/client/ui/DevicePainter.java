@@ -304,8 +304,8 @@ final class DevicePainter {
                 if (MapData.TRIGGER_PLATE.equals(t.kind())) paintPlate(g2, t.area().getWidth(), k, col, on);
                 else paintButton(g2, s, k, col, on);
                 // 표시등 자리 (받침 좌표 → 월드: 받침 자리로 옮기고 rot 만큼 돌림)
-                double lx = MapData.TRIGGER_PLATE.equals(t.kind()) ? -t.area().getWidth() / 2 - 0.02 : 0.25 * s;
-                double ly = MapData.TRIGGER_PLATE.equals(t.kind()) ? 0.02 : 0.05 * s;
+                double lx = MapData.TRIGGER_PLATE.equals(t.kind()) ? -t.area().getWidth() / 2 - 0.02 : 0.28 * s;
+                double ly = MapData.TRIGGER_PLATE.equals(t.kind()) ? 0.02 : 0.035 * s;
                 double cr = Math.cos(tg.rot()), sr = Math.sin(tg.rot());
                 lamps.add(new Lamp(tg.baseX() + lx * cr - ly * sr, tg.baseY() + lx * sr + ly * cr, col, sym, on, t.deviceId(), false));
             } finally {
@@ -583,36 +583,45 @@ final class DevicePainter {
     // 버튼·발판 (받침 자리를 원점, 붙은 면에서 바깥쪽 = +y 인 좌표)
     // ------------------------------------------------------------------
 
-    /** 망치로 내려치는 큰 버섯 버튼. k = 눌림 0~1 */
+    /**
+     * 망치로 내려치는 큰 버섯 버튼. k = 눌림 0~1.
+     * 버튼 영역은 바닥에 얇게 깔린 띠(조작팀 연습 맵: 높이 0.25 m)라서, 망치 머리(반지름 0.1 m)가 바닥에 닿아 있을 때
+     * 눌린 버튼 위에 얹힌 것처럼 보이도록 낮게 그린다 (안 눌림 약 0.2 m, 눌림 약 0.12 m).
+     */
     private static void paintButton(Graphics2D g, double s, double k, Color col, boolean on) {
         // 받침판 + 볼트
-        RoundRectangle2D base = new RoundRectangle2D.Double(-0.32 * s, -0.02, 0.64 * s, 0.12 * s, 0.05, 0.05);
-        g.setPaint(new GradientPaint(0, 0, new Color(0x2a2e34), 0, (float) (0.1 * s), new Color(0x555c66)));
+        RoundRectangle2D base = new RoundRectangle2D.Double(-0.34 * s, -0.02, 0.68 * s, 0.09 * s, 0.05, 0.05);
+        g.setPaint(new GradientPaint(0, 0, new Color(0x2a2e34), 0, (float) (0.07 * s), new Color(0x555c66)));
         g.fill(base);
         g.setColor(OUTLINE);
         g.setStroke(new BasicStroke(0.018f));
         g.draw(base);
-        MaterialTextures.rivet(g, -0.25 * s, 0.05 * s);
-        // 목 (장치 색 줄무늬 띠)
-        hazardBar(g, -0.18 * s, 0.1 * s, 0.36 * s, 0.07 * s, col);
-        g.setColor(OUTLINE);
-        g.draw(new Rectangle2D.Double(-0.18 * s, 0.1 * s, 0.36 * s, 0.07 * s));
-        // 버섯 머리 (눌리면 목 속으로 쑥 들어감)
-        double top = 0.17 * s - 0.09 * s * k;
-        double rx = 0.2 * s, ry = 0.15 * s;
+        MaterialTextures.rivet(g, -0.28 * s, 0.035 * s);
+        // 버섯 머리 (눌리면 목 속으로 쑥 들어감: 목 위쪽만 보이게 잘라 그림)
+        double neckTop = 0.12 * s;
+        double bottom = neckTop - 0.02 * s - 0.08 * s * k;
+        double rx = 0.22 * s, ry = 0.11 * s;
         Path2D dome = new Path2D.Double();
-        dome.moveTo(-rx, top);
-        dome.curveTo(-rx, top + ry * 1.3, rx, top + ry * 1.3, rx, top);
+        dome.moveTo(-rx, bottom);
+        dome.curveTo(-rx, bottom + ry * 1.35, rx, bottom + ry * 1.35, rx, bottom);
         dome.closePath();
+        Graphics2D gd = (Graphics2D) g.create();
+        gd.clip(new Rectangle2D.Double(-rx * 1.2, neckTop - 0.005, rx * 2.4, ry * 3));
         Color face = on ? col : UiStyle.mix(new Color(0x1a1a1e), col, 0.55);
-        g.setPaint(new GradientPaint(0, (float) (top + ry), face.brighter(), 0, (float) top, face.darker()));
-        g.fill(dome);
-        g.setColor(new Color(255, 255, 255, on ? 150 : 70));
-        g.fill(new Ellipse2D.Double(-rx * 0.55, top + ry * 0.45, rx * 0.5, ry * 0.32));
+        gd.setPaint(new GradientPaint(0, (float) (bottom + ry), face.brighter(), 0, (float) bottom, face.darker()));
+        gd.fill(dome);
+        gd.setColor(new Color(255, 255, 255, on ? 150 : 70));
+        gd.fill(new Ellipse2D.Double(-rx * 0.55, bottom + ry * 0.45, rx * 0.5, ry * 0.32));
+        gd.setColor(OUTLINE);
+        gd.setStroke(new BasicStroke(0.02f));
+        gd.draw(dome);
+        gd.dispose();
+        // 목 (장치 색 줄무늬 띠) - 머리 앞에 그려서 들어간 부분을 가림
+        hazardBar(g, -0.2 * s, 0.07 * s, 0.4 * s, neckTop - 0.07 * s, col);
         g.setColor(OUTLINE);
-        g.setStroke(new BasicStroke(0.02f));
-        g.draw(dome);
-        lamp(g, 0.25 * s, 0.05 * s, 0.035, col, on);
+        g.setStroke(new BasicStroke(0.016f));
+        g.draw(new Rectangle2D.Double(-0.2 * s, 0.07 * s, 0.4 * s, neckTop - 0.07 * s));
+        lamp(g, 0.28 * s, 0.035 * s, 0.032, col, on);
     }
 
     /** 바닥에 박힌 발판. w = 영역 너비, k = 눌림 0~1 */

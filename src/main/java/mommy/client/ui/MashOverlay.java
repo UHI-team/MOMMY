@@ -9,7 +9,6 @@ import java.awt.Graphics2D;
 import java.awt.LinearGradientPaint;
 import java.awt.RadialGradientPaint;
 import java.awt.geom.Point2D;
-import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 
 /**
@@ -48,6 +47,8 @@ final class MashOverlay {
     private long lastPressAt = -1;
     private long lastCountAt = -1;
     private CreepyDollArt.Kind kind = CreepyDollArt.Kind.RABBIT;
+    /** 화면 가장자리 붉은 박동 (가장자리 띠만 캐시해서 빠르게) */
+    private final EdgeGlow edge = new EdgeGlow(new Color(170, 0, 14));
 
     void show(String targetName, boolean isMe, int required, int durationMs, CreepyDollArt.Kind kind, long now) {
         shown = true;
@@ -144,11 +145,7 @@ final class MashOverlay {
             int dim = (int) Math.round(120 * Math.min(1, age / 200.0) + (endAt >= 0 && !success ? 110 * endK : 0));
             g.setColor(new Color(4, 2, 6, Math.min(240, dim)));
             g.fillRect(0, 0, w, h);
-            int edgeA = (int) Math.round(110 + 110 * beat);
-            g.setPaint(new RadialGradientPaint(new Point2D.Double(w / 2.0, h / 2.0), (float) (Math.max(w, h) * 0.7),
-                    new float[]{0f, 0.6f, 1f},
-                    new Color[]{new Color(130, 0, 0, 0), new Color(130, 0, 0, edgeA / 4), new Color(170, 0, 14, edgeA)}));
-            g.fill(new Rectangle2D.Double(0, 0, w, h));
+            edge.paint(g, w, h, (float) ((110 + 110 * beat) / 255.0));
 
             // 2) 인형
             paintDoll(g, w, h, now, age, intro, endK);

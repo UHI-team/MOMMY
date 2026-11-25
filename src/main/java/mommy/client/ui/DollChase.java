@@ -80,9 +80,12 @@ final class DollChase {
     }
 
     private final Map<Integer, Doll> dolls = new LinkedHashMap<>();
+    /** 화면 가장자리 붉은 맥동 (가장자리 띠만 캐시해서 빠르게) */
+    private final EdgeGlow edge = new EdgeGlow(new Color(160, 0, 12));
     private long lastStep = -1;
     private long glintAt = -1;
-    private boolean glintLeft;
+    /** 박사 안경이 번쩍일 화면 자리 (처음 그릴 때 두 캐릭터에서 가장 먼 어두운 구석으로 정함) */
+    private Point2D.Double glintPos;
 
     /**
      * 위치 갱신 (처음 보는 id 면 새로 나타남).
@@ -100,7 +103,7 @@ final class DollChase {
             d.phase = id * 1.7;
             dolls.put(id, d);
             glintAt = now;
-            glintLeft = (id & 1) == 0;
+            glintPos = null;
         } else {
             double dts = Math.max(0.05, Math.min(0.5, (now - d.lastUpdate) / 1000.0));
             double nvx = (x - d.tx) / dts, nvy = (y - d.ty) / dts;
@@ -149,6 +152,7 @@ final class DollChase {
     void clear() {
         dolls.clear();
         glintAt = -1;
+        glintPos = null;
         lastStep = -1;
     }
 
@@ -238,12 +242,30 @@ final class DollChase {
     }
 
     /**
-     * 어둠을 덮은 뒤: 눈·실루엣·표·화면 밖 경고·붉은 맥동·박사 안경.
+     * 어둠에 뚫을 희미한 빛: 인형 몸 자리에 약하게 구멍을 내서, 어둠 속에서도 실루엣이 어렴풋이 보이게 한다
+     * (몸을 어둠 위에 한 번 더 그리는 것보다 훨씬 싸다).
+     */
+    List<DarknessPainter.Light> lights(CameraView cam, int w, int h, long now) {
+        List<DarknessPainter.Light> out = new ArrayList<>();
+        if (cam == null) return out;
+        double ppm = cam.pixelsPerMeter();
+        for (Doll d : dolls.values()) {
+            Point2D.Double p = cam.toScreen(d.x, d.y, w, h);
+            double r = d.kind.heightM * 0.75 * ppm * scaleOf(d, now);
+            if (p.x < -r || p.x > w + r || p.y < -r || p.y > h + r) continue;
+            out.add(new DarknessPainter.Light(p.x, p.y, r, (d.targetIsMe ? 0.3f : 0.22f) * bodyAlpha(d, now)));
+        }
+        return out;
+    }
+
+    /**
+     * 어둠을 덮은 뒤: 눈·표·화면 밖 경고·붉은 맥동·박사 안경.
      *
      * @param me    내 상태 (거리 계산용, null 가능)
      * @param avoid 화면 밖 경고가 피해야 할 상자들 (알림 토스트 등)
      */
-    void paintOverDark(Graphics2D g, CameraView cam, int w, int h, long now, PlayerState me, List<Rectangle2D> avoid) {
+    void paintOverDark(Graphics2D g, CameraView cam, int w, int h, long now, PlayerState me, PlayerState opp,
+                       List<Rectangle2D> avoid) {
         if (cam == null) return;
         double ppm = cam.pixelsPerMeter();
         double beat = beat(now);
@@ -256,15 +278,9 @@ final class DollChase {
             double close = Math.max(0, Math.min(1, 1 - dist / GameConfig.DOLL_GIVE_UP_M));
             danger = Math.max(danger, (d.targetIsMe ? 0.6 : 0.32) * (0.35 + 0.65 * close));
         }
-        if (danger > 0) {
-            int edgeA = (int) Math.round(danger * (90 + 140 * beat));
-            g.setPaint(new RadialGradientPaint(new Point2D.Double(w / 2.0, h / 2.0), (float) (Math.max(w, h) * 0.72),
-                    new float[]{0f, 0.62f, 1f},
-                    new Color[]{new Color(120, 0, 0, 0), new Color(120, 0, 0, edgeA / 4), new Color(160, 0, 12, Math.min(255, edgeA))}));
-            g.fill(new Rectangle2D.Double(0, 0, w, h));
-        }
+        if (danger > 0) edge.paint(g, w, h, (float) (danger * (90 + 140 * beat) / 255.0));
 
-        // 2) 인형마다: 희미한 실루엣 + 빛나는 눈, 화면 안이면 표, 밖이면 가장자리 경고
+        // 2) 인형마다: 빛나는 눈, 화면 안이면 표, 밖이면 가장자리 경고 (몸 실루엣은 lights() 의 희미한 빛으로 보임)
         for (Doll d : dolls.values()) {
             double size = d.kind.heightM * ppm * scaleOf(d, now);
             Point2D.Double p = cam.toScreen(d.x, d.y, w, h);
@@ -273,12 +289,6 @@ final class DollChase {
             if (p.x > -size && p.x < w + size && p.y > -size && p.y < h + size) {
                 Graphics2D g2 = (Graphics2D) g.create();
                 g2.rotate(d.angle, p.x, p.y);
-                float sil = bodyAlpha(d, now) * (d.targetIsMe ? 0.2f : 0.14f);
-                if (sil > 0.01f) {
-                    g2.setComposite(AlphaComposite.SrcOver.derive(sil));
-                    CreepyDollArt.draw(g2, d.kind, p.x, p.y, size, 0.35, 0, pose);
-                    g2.setComposite(AlphaComposite.SrcOver);
-                }
                 CreepyDollArt.drawEyes(g2, d.kind, p.x, p.y, size, eyeAlpha(d, now), pose);
                 g2.dispose();
             }
@@ -302,11 +312,34 @@ final class DollChase {
             else if (t < 760) a = 1;
             else a = Math.max(0, 1 - (t - 760) / (double) (GLINT_MS - 760));
             if (a > 0.01) {
-                double gx = glintLeft ? w * 0.15 : w * 0.85, gy = HudPainter.TOP_BAR_H + h * 0.16;
-                DoctorArt.glasses(g, gx, gy, Math.max(4, ppm * 0.06), a * 0.85);
+                if (glintPos == null) glintPos = darkCorner(cam, w, h, me, opp);
+                DoctorArt.glasses(g, glintPos.x, glintPos.y, Math.max(4, ppm * 0.06), a * 0.85);
             }
             if (t > GLINT_MS) glintAt = -1;
         }
+    }
+
+    /** 화면 가장자리 후보 중 나·상대(얼굴 높이)에서 가장 먼 곳 (박사 안경이 캐릭터 눈처럼 보이지 않게) */
+    private static Point2D.Double darkCorner(CameraView cam, int w, int h, PlayerState me, PlayerState opp) {
+        double top = HudPainter.TOP_BAR_H, bottom = h - HudPainter.BOTTOM_BAR_H;
+        double[][] cand = {{0.12, 0.14}, {0.88, 0.14}, {0.3, 0.1}, {0.7, 0.1}, {0.1, 0.62}, {0.88, 0.62}};
+        List<Point2D.Double> faces = new ArrayList<>();
+        faces.add(new Point2D.Double(w / 2.0, h / 2.0));
+        for (PlayerState s : new PlayerState[]{me, opp}) {
+            if (s != null) faces.add(cam.toScreen(s.x(), s.y() + 0.3, w, h));
+        }
+        Point2D.Double best = null;
+        double bestScore = -1;
+        for (double[] c : cand) {
+            Point2D.Double p = new Point2D.Double(w * c[0], top + (bottom - top) * c[1]);
+            double score = Double.MAX_VALUE;
+            for (Point2D.Double f : faces) score = Math.min(score, p.distance(f));
+            if (score > bestScore) {
+                bestScore = score;
+                best = p;
+            }
+        }
+        return best;
     }
 
     /** 화면 안 인형 밑의 표: "나를 쫓는다!" (빨강) / "이성수 쫓는 중" (상대 색) */

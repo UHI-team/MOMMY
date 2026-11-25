@@ -230,8 +230,8 @@ class ChaseMashDeviceTest {
             f.panel.showMash("이성수", false, 44, GameConfig.MASH_DURATION_MS); // 인형 위치가 안 와도 구간에 맞는 인형(슬라이스)
             f.panel.updateMash(30, 44);
             save(f.draw(T0 + 3000), "game_mash_other");
-            f.panel.endMash(false);
-            save(f.draw(T0 + 5600), "game_mash_fail");
+            f.panel.endMash(false); // 끝난 시각 = T0 + 3000
+            save(f.draw(T0 + 3000 + 700), "game_mash_fail");
             f.panel.stop();
         });
     }
@@ -352,9 +352,8 @@ class ChaseMashDeviceTest {
     void devicesCloseUp() {
         MapData map = PreviewData.map();
         // (장면 이름, 카메라 가운데 x, y, 장치 id)
-        Object[][] views = {{"gate1 + 바닥 버튼", 11.0, 2.6, "gate1"}, {"lift1 + 발판", 11.0, 17.0, "lift1"},
-                {"gate2 + 벽 버튼", 8.0, 24.6, "gate2"}, {"bridge1 + 발판", 11.0, 36.8, "bridge1"}};
-        double ppm = 34;
+        Object[][] views = {{"gate1 + 바닥 버튼", 11.0, 2.6, "gate1", 40.0}, {"lift1 + 발판", 11.0, 17.0, "lift1", 34.0},
+                {"gate2 + 벽 버튼", 8.1, 24.8, "gate2", 28.0}, {"bridge1 + 발판", 11.0, 36.8, "bridge1", 40.0}};
         int cw = 420, ch = 300;
         BufferedImage img = new BufferedImage(cw * 3, ch * views.length, BufferedImage.TYPE_INT_RGB);
         Graphics2D g = img.createGraphics();
@@ -363,7 +362,7 @@ class ChaseMashDeviceTest {
             String id = (String) views[r][3];
             DevicePainter dp = new DevicePainter();
             FakeView view = new FakeView(map);
-            CameraView cam = new CameraView((Double) views[r][1], (Double) views[r][2], ppm);
+            CameraView cam = new CameraView((Double) views[r][1], (Double) views[r][2], (Double) views[r][4]);
             for (int c = 0; c < 3; c++) {
                 long t = 10_000;
                 view.on.put(id, false);
@@ -389,6 +388,97 @@ class ChaseMashDeviceTest {
         }
         g.dispose();
         save(img, "devices_closeup");
+    }
+
+    /**
+     * 조작팀 샌드박스 연습 맵(DevicePracticeMap, main ca795a4)과 같은 배치로 그려 본다 (숫자를 그대로 옮김).
+     * 문 0.4×6 m, 구덩이 위 다리 3×0.2 m, 승강판 2×0.2 m(3 → 5 m), 버튼·발판 영역은 바닥에 걸친 0.25 m 띠.
+     * 아빠는 망치로 버튼을, 엄마는 다리 발판 위에 서 있다 → 꺼짐 / 움직이는 중 / 켜짐 세 장.
+     */
+    @Test
+    void devicesOnControlTeamPracticeLayout() {
+        double floor = 3, stand = -GameConfig.BODY_BOTTOM + 1 / GameConfig.SCRATCH_PX_PER_M;
+        List<java.awt.Shape> t = List.of(box(0, 0, 13, floor), box(16, 0, 32, floor), box(13, 0, 16, 0.5),
+                box(0, 0, 0.5, 18), box(31.5, 0, 32, 18), box(22, floor - 0.01, 31.5, 7.0),
+                box(22.6, 8.8, 23.6, 9.1), box(20.8, 10.5, 21.8, 10.8), box(16.5, 12.2, 20.0, 12.6));
+        List<MapData.Device> devs = List.of(
+                new MapData.Device("gate1", MapData.DEVICE_GATE, box(8.0, floor, 8.4, 9.0), null),
+                new MapData.Device("bridge1", MapData.DEVICE_BRIDGE, null, box(13.0, 2.8, 16.0, floor)),
+                new MapData.Device("lift1", MapData.DEVICE_LIFT, box(19.6, floor, 21.6, floor + 0.2), box(19.6, 5.0, 21.6, 5.2)));
+        List<MapData.Trigger> trig = List.of(
+                new MapData.Trigger("gate1", MapData.TRIGGER_BUTTON, new Rectangle2D.Double(4.6, 2.95, 0.6, 0.25)),
+                new MapData.Trigger("bridge1", MapData.TRIGGER_PLATE, new Rectangle2D.Double(10.6, 2.95, 1.0, 0.25)),
+                new MapData.Trigger("lift1", MapData.TRIGGER_PLATE, new Rectangle2D.Double(17.0, 2.95, 0.8, 0.25)));
+        List<String> kinds = new java.util.ArrayList<>();
+        for (int i = 0; i < t.size(); i++) kinds.add(MapData.KIND_CONCRETE);
+        MapData map = new MapData(32, 18, t, kinds, List.of(), devs, trig, List.of(),
+                List.of(new MapData.Checkpoint(1, "높은 턱", 24.0, 7.0 + stand)), 2.0, 3.0, floor + stand);
+        // 아빠: 버튼(4.9, 3.07)을 망치로 누름 / 엄마: 다리 발판 위
+        double dadX = 6.3, dadY = floor + stand;
+        PlayerState dad = new PlayerState(dadX, dadY, 0, Math.atan2(3.08 - dadY, 4.9 - dadX), Math.hypot(4.9 - dadX, 3.08 - dadY), 0, 0);
+        PlayerState mom = new PlayerState(11.1, floor + stand, 0, 0.4, 1.6, 0, 0);
+        assertTrue(DevicePainter.presses(trig.get(0), dad), "아빠 망치 머리가 버튼 영역에 닿음");
+        assertTrue(DevicePainter.presses(trig.get(1), mom), "엄마 몸이 발판 영역에 닿음");
+        assertFalse(DevicePainter.presses(trig.get(2), mom));
+
+        double ppm = 38;
+        int pw = 1216, ph = 470;
+        CameraView cam = new CameraView(16, 6.6, ppm);
+        BufferedImage img = new BufferedImage(pw, ph * 3, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        UiStyle.smooth(g);
+        DevicePainter dp = new DevicePainter();
+        FakeView view = new FakeView(map);
+        String[] titles = {"꺼짐 (아무도 안 누름)", "누르고 0.2초 (움직이는 중)", "켜짐"};
+        for (int c = 0; c < 3; c++) {
+            long now = 50_000L * (c + 1);
+            boolean pressing = c > 0;
+            for (String id : new String[]{"gate1", "bridge1", "lift1"}) view.on.put(id, false);
+            view.pressed.clear();
+            drawLayout(g, dp, map, view, cam, 0, c * ph, pw, ph, now, null, null);
+            if (pressing) {
+                for (String id : new String[]{"gate1", "bridge1", "lift1"}) view.on.put(id, true);
+                view.pressed.add("bridge1"); // 나 = 엄마
+                drawLayout(g, dp, map, view, cam, 0, c * ph, pw, ph, now += 1, null, null); // 여기서 움직이기 시작
+                now += c == 1 ? 200 : DevicePainter.ANIM_MS + 100;
+            }
+            drawLayout(g, dp, map, view, cam, 0, c * ph, pw, ph, now, pressing ? mom : new PlayerState(11.1 - 2.2, floor + stand, 0, 0.4, 1.6, 0, 0),
+                    pressing ? dad : new PlayerState(dadX, dadY, 0, 2.2, 1.5, 0, 0));
+            g.setFont(UiFonts.bold(15));
+            g.setColor(Color.WHITE);
+            g.drawString("조작팀 연습 맵 배치 · " + titles[c], 10, c * ph + 22);
+        }
+        g.dispose();
+        save(img, "devices_practice_layout");
+    }
+
+    /** 지형 + 장치 + (있으면) 엄마·아빠 */
+    private static void drawLayout(Graphics2D g0, DevicePainter dp, MapData map, ClimbView view, CameraView cam,
+                                   int x, int y, int w, int h, long now, PlayerState mom, PlayerState dad) {
+        Graphics2D g = (Graphics2D) g0.create();
+        g.translate(x, y);
+        g.clipRect(0, 0, w, h);
+        g.setColor(new Color(0x24202a));
+        g.fillRect(0, 0, w, h);
+        TerrainPainter.paintTerrain(g, map, cam, w, h);
+        AffineTransform screen = g.getTransform();
+        g.transform(cam.worldToScreen(w, h));
+        dp.paint(g, map, view, mom, dad, TerrainPainter.viewRect(cam, w, h, 1.0), now);
+        if (dad != null) CharacterPainter.paint(g, dad, Role.DAD, 1f);
+        if (mom != null) CharacterPainter.paint(g, mom, Role.MOM, 1f);
+        g.setTransform(screen);
+        dp.paintLamps(g, cam, w, h, now);
+        g.dispose();
+    }
+
+    private static java.awt.Shape box(double x0, double y0, double x1, double y1) {
+        java.awt.geom.Path2D.Double p = new java.awt.geom.Path2D.Double();
+        p.moveTo(x0, y0);
+        p.lineTo(x1, y0);
+        p.lineTo(x1, y1);
+        p.lineTo(x0, y1);
+        p.closePath();
+        return p;
     }
 
     /** 한 칸에 지형 + 장치 그리기 (어둠 없이) */

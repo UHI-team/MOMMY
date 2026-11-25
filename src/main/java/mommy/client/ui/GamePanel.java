@@ -708,6 +708,7 @@ public class GamePanel extends JPanel {
             // 4) 어둠
             List<DarknessPainter.Light> lights = new ArrayList<>(TerrainPainter.lanternLights(map, cam, w, h, reached, now));
             lights.addAll(DecorPainter.lights(map, cam, w, h, now));
+            lights.addAll(chase.lights(cam, w, h, now)); // 인형 실루엣이 어렴풋이 보이게
             if (me != null) lights.add(new DarknessPainter.Light(mp.x, mp.y, myR, 1f));
             Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.1, w, h) : null;
             if (op != null) lights.add(DarknessPainter.Light.meters(op.x, op.y, OPP_LIGHT_RADIUS_M, ppm, 0.55f));
@@ -717,7 +718,7 @@ public class GamePanel extends JPanel {
 
             // 5) 어둠 위: 장치 표시등·연결선 빛, 인형 눈·표·화면 밖 경고·붉은 맥동·박사 안경
             devices.paintLamps(g, cam, w, h, now);
-            chase.paintOverDark(g, cam, w, h, now, me, toastBoxes);
+            chase.paintOverDark(g, cam, w, h, now, me, opp, toastBoxes);
 
             // 6) 글자들 (변환 없이 화면 좌표로)
             TerrainPainter.paintCheckpointLabels(g, map, cam, w, h, reached);
