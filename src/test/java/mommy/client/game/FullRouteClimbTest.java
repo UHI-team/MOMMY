@@ -34,6 +34,17 @@ import mommy.common.Role;
  *   <li>어려운 곳에서 떨어져 onFellOut(세이브 포인트)이 오면 그 걸음을 바로 멈추고(서버 FALL_GAMEOVER → pause)
  *       respawnAt(세이브 포인트)으로 되돌린다(서버 RESPAWN). 게임오버 화면 3 초는 게임 시간에 넣지 않는다.</li>
  * </ul>
+ *
+ * <p>떨어짐 세기 (팀장 기준, 12주차): 새 맵은 "어려운 곳에서 실수하면 뚝 떨어지는" 맵이라 일부러 만든 위험한 곳에서
+ * 떨어지는 것은 기준에 넣지 않고, 맵이 엉뚱한 곳에서 사람을 떨어뜨리지 않는지를 본다.
+ * <ul>
+ *   <li>떨어짐 = 몸이 땅을 디딘 곳(게임의 게임오버 판정과 같은 bodyOnGround)보다 1 m 넘게 낮은 곳을 다시 디딤, 또는 게임오버.
+ *       떨어지기 시작한 곳 = 마지막으로 디딘 곳.</li>
+ *   <li>뜻밖의 추락 = 시작한 곳이 어떤 HardZone 안도 아니고, 그때 하던 길 걸음도 어려운 곳 걸음(RouteStep.hard,
+ *       예: 50 기름 비탈)이 아닌 것. 손마다 6 번 이하.</li>
+ *   <li>게임오버는 따로: 느린·보통 손 2 번 이하, 빠른·서툰 손 5 번 이하.</li>
+ *   <li>HardZone 밖에서 3 m 넘게 떨어진 것은 위치를 결과 글에 적는다(맵팀에 넘김).</li>
+ * </ul>
  * (조작 로직 출처: griffpatch "Getting Over It v1.4", https://scratch.mit.edu/projects/389464290, CC BY-SA 2.0)
  *
  * 결과: build/climb/full_climb.txt, 궤적 그림 build/climb/full_climb.png 와 어려운 구간 확대 그림 build/climb/zoom_*.png
@@ -45,13 +56,72 @@ class FullRouteClimbTest {
     /** 한 번 오르는 데 줄 게임 시간 (원본 프레임, 40 분) */
     static final int BUDGET_FRAMES = 30 * 60 * 40;
 
+    /** 이만큼(m) 넘게 낮은 곳을 다시 디디면 떨어짐 하나 */
+    static final double FALL_M = 1.0;
+    /** HardZone 밖에서 이만큼(m) 넘게 떨어지면 결과 글에 위치를 적는다 (맵팀에 넘길 것) */
+    static final double BIG_FALL_M = 3.0;
+    /** 뜻밖의 추락 기준 (손마다) */
+    static final int MAX_UNEXPECTED_FALLS = 6;
+
+    /** 손마다 게임오버 기준: 느린·보통 손 2 번, 빠른·서툰 손 5 번 이하 */
+    static int maxGameOvers(ClimbBot.Style s) {
+        return s == ClimbBot.SLOW || s == ClimbBot.NORMAL ? 2 : 5;
+    }
+
+    /**
+     * 떨어짐 하나 (m). from = 떨어지기 시작한 곳(마지막으로 디딘 몸 기준점), to = 다시 디딘 곳(게임오버면 되돌리기 직전 자리).
+     * step = 마지막으로 디뎠을 때 하던 길 걸음, inZone = from 이 HardZone 안, hardStep = 그 걸음이 어려운 곳 걸음(RouteStep.hard)
+     */
+    record Fall(double fromX, double fromY, double toX, double toY, int step, boolean inZone, boolean hardStep,
+                boolean gameOver) {
+        double drop() {
+            return fromY - toY;
+        }
+
+        /** 뜻밖의 추락: HardZone 밖에서, 어려운 곳 걸음도 아닌 때 떨어짐 */
+        boolean unexpected() {
+            return !inZone && !hardStep;
+        }
+
+        /** HardZone 밖에서 크게(3 m 넘게) 떨어짐 — 맵팀에 넘길 것 */
+        boolean bigOutsideZone() {
+            return !inZone && drop() > BIG_FALL_M;
+        }
+
+        String describe() {
+            return String.format(Locale.ROOT, "(%.2f, %.2f) → (%.2f, %.2f) %.1f m, 걸음 %d %s, %s%s", fromX, fromY, toX, toY,
+                    drop(), step, route.get(step).name(), inZone ? "HardZone 안" : hardStep ? "HardZone 밖·어려운 걸음" : "뜻밖",
+                    gameOver ? ", 게임오버" : "");
+        }
+    }
+
     /** 한 번 오른 결과 */
-    record Run(ClimbBot.Style style, boolean summit, int frames, int falls, double maxDrop, int backs, int originalFalls,
-               int stepsRun, int backOffs, int gameOvers, List<Integer> gameOverSavePoints,
-               int[] checkpointFrame, List<Integer> checkpoints, List<double[]> trail, List<double[]> fallMarks,
+    record Run(ClimbBot.Style style, boolean summit, int frames, List<Fall> falls, int backs, int originalFalls,
+               int stepsRun, int backOffs, List<Integer> gameOverSavePoints,
+               int[] checkpointFrame, List<Integer> checkpoints, List<double[]> trail,
                int overlapFrames, int stuck, String hardest, int twitches) {
         double minutes() {
             return frames / 30.0 / 60;
+        }
+
+        int gameOvers() {
+            return gameOverSavePoints.size();
+        }
+
+        int unexpectedFalls() {
+            return (int) falls.stream().filter(Fall::unexpected).count();
+        }
+
+        int zoneFalls() {
+            return (int) falls.stream().filter(Fall::inZone).count();
+        }
+
+        double maxDrop() {
+            return falls.stream().mapToDouble(Fall::drop).max().orElse(0);
+        }
+
+        List<Fall> bigFallsOutsideZones() {
+            return falls.stream().filter(Fall::bigOutsideZone).toList();
         }
     }
 
@@ -75,6 +145,41 @@ class FullRouteClimbTest {
         final List<Integer> fellOut = new ArrayList<>();
         /** 알림을 받았지만 아직 되돌리지 않은 게임오버 (서버라면 이 동안 게임이 멈춰 있다) */
         Integer pendingGameOver;
+        /** 지금 하는 길 걸음 번호 (climbLoop 가 넣는다) */
+        int step;
+        /** 마지막으로 디딘 곳 (m) 과 그때 하던 걸음. NaN = 아직 없음 (시작·순간이동·되돌리기 직후) */
+        private double groundX = Double.NaN, groundY = Double.NaN;
+        private int groundStep;
+        final List<Fall> falls = new ArrayList<>();
+
+        /**
+         * 원본 프레임마다: 몸이 땅을 디디고 있으면(bodyOnGround — 게임의 게임오버 판정과 같은 기준) 앞서 디딘 곳보다
+         * 1 m 넘게 낮은지 보고 떨어짐으로 적은 뒤, 디딘 곳을 지금 자리로 바꾼다. 게임오버 알림 뒤(게임이 멈춘 동안)는 안 본다.
+         */
+        void track(ScratchClimber c) {
+            if (pendingGameOver != null || !c.bodyOnGround()) return;
+            double x = c.playerX() / ClimbBot.PX, y = c.playerY() / ClimbBot.PX;
+            if (!Double.isNaN(groundY) && groundY - y > FALL_M) falls.add(fallTo(x, y, false));
+            groundX = x;
+            groundY = y;
+            groundStep = step;
+        }
+
+        /** 게임오버로 되돌리기 직전: 마지막으로 디딘 곳에서 시작한 떨어짐으로 적고 기억을 지운다 */
+        void gameOver(ScratchClimber c) {
+            if (!Double.isNaN(groundY)) falls.add(fallTo(c.playerX() / ClimbBot.PX, c.playerY() / ClimbBot.PX, true));
+            forget();
+        }
+
+        /** 디딘 곳 기억을 지운다 (순간이동·되돌리기 뒤) */
+        void forget() {
+            groundX = groundY = Double.NaN;
+        }
+
+        private Fall fallTo(double x, double y, boolean gameOver) {
+            return new Fall(groundX, groundY, x, y, groundStep, inHardZone(groundX, groundY), route.get(groundStep).hard(),
+                    gameOver);
+        }
 
         @Override
         public void onCheckpointReached(int index) {
@@ -111,6 +216,7 @@ class FullRouteClimbTest {
             public void frame(double mx, double my) {
                 game.setStageMouse(mx, my);
                 game.stepFrames(1);
+                ev.track(game.climber());
             }
 
             @Override
@@ -128,21 +234,27 @@ class FullRouteClimbTest {
         bot.settle(40);
         Loop loop = climbLoop(game, bot, ev, GameConfig.SUMMIT_INDEX, BUDGET_FRAMES);
         ScratchClimber c = game.climber();
-        return new Run(style, game.isAtSummit(), c.frameNo(), loop.falls, loop.maxDrop, loop.backs, c.fallCount(),
-                loop.steps, loop.backOffs, loop.gameOvers.size(), List.copyOf(loop.gameOvers), loop.cpFrame,
-                List.copyOf(ev.checkpoints), bot.trail(), loop.fallMarks, bot.bodyOverlapFrames,
+        return new Run(style, game.isAtSummit(), c.frameNo(), List.copyOf(ev.falls), loop.backs, c.fallCount(),
+                loop.steps, loop.backOffs, List.copyOf(loop.gameOvers), loop.cpFrame,
+                List.copyOf(ev.checkpoints), bot.trail(), bot.bodyOverlapFrames,
                 bot.stuckBody + bot.stuckHammer, loop.hardest(), bot.twitches);
+    }
+
+    /** (x, y) m 가 어떤 HardZone 안인가 (게임의 판정과 같은 몸 기준점 상자) */
+    static boolean inHardZone(double x, double y) {
+        for (MapData.HardZone z : map.hardZones()) {
+            if (z.area().contains(x, y)) return true;
+        }
+        return false;
     }
 
     /** 등반 반복의 기록 */
     static final class Loop {
-        int falls, backs, steps;
+        int backs, steps;
         /** 같은 자리에서 걸음을 못 해 앞 걸음 자리로 물러난 횟수 */
         int backOffs;
-        double maxDrop;
         final int[] cpFrame = new int[GameConfig.SUMMIT_INDEX + 1];
         final int[] tries = new int[route.size()];
-        final List<double[]> fallMarks = new ArrayList<>();
         /** 게임오버 때마다 되돌아간 세이브 포인트 */
         final List<Integer> gameOvers = new ArrayList<>();
 
@@ -155,7 +267,7 @@ class FullRouteClimbTest {
 
     /**
      * 체크포인트 untilCp 에 닿거나 프레임이 budget 을 넘을 때까지: 지금 선 곳에 맞는 걸음(locate)을 하나씩 간다.
-     * 떨어지면 다음 locate 가 떨어진 곳의 걸음을 고르므로 거기서부터 다시 오른다.
+     * 떨어지면 다음 locate 가 떨어진 곳의 걸음을 고르므로 거기서부터 다시 오른다. 떨어짐은 ev 가 프레임마다 센다.
      * 걸음마다 그 걸음의 장치만 켜 두고(상대가 눌러 줌), 게임오버 알림이 오면 서버처럼 그 세이브 포인트로 되돌린다.
      * 걸음을 못 했는데 자리가 0.3 m 도 안 바뀌었으면(같은 자세로 같은 실패를 되풀이할 자리) 사람처럼 앞 걸음 자리 쪽으로
      * 1 m 안쪽만큼 물러나 다시 한다 ({@link #backOff}).
@@ -173,21 +285,17 @@ class FullRouteClimbTest {
             lastK = k;
             l.tries[k]++;
             l.steps++;
+            ev.step = k;
             double x0 = c.playerX(), y0 = c.playerY();
             ClimbBot.Outcome o = bot.runStepFrom(x0, y0, step, 1200);
             if (o != ClimbBot.Outcome.OK && ev.pendingGameOver == null && !game.isAtSummit()
                     && Math.hypot(c.playerX() - x0, c.playerY() - y0) < 12 && backOff(bot, c, route.get(k - 1), step)) {
                 l.backOffs++;
             }
-            if (c.playerY() < y0 - 40) {
-                // 걸음을 시작한 높이보다 1 m 넘게 내려왔다 = 떨어짐
-                l.falls++;
-                l.maxDrop = Math.max(l.maxDrop, (y0 - c.playerY()) / ClimbBot.PX);
-                l.fallMarks.add(new double[] {c.playerX() / ClimbBot.PX, c.playerY() / ClimbBot.PX});
-            }
             if (ev.pendingGameOver != null) {
                 // 서버: FALL_GAMEOVER → (3 초) → RESPAWN. 혼자 오르는 봇이라 "둘 다 도착한 가장 높은 곳" = 그 구간 세이브 포인트
                 l.gameOvers.add(ev.pendingGameOver);
+                ev.gameOver(c);
                 game.respawnAt(ev.pendingGameOver);
                 ev.pendingGameOver = null;
                 bot.settle(40);
@@ -218,19 +326,29 @@ class FullRouteClimbTest {
     private static void writeReport() throws IOException {
         StringBuilder sb = new StringBuilder("# 전체 등반 (PotClimbGame, 바닥 스폰 → 정상, 순간이동 없음, 장치는 상대가 눌러 줌,"
                 + " 게임오버면 세이브 포인트로 — 게임오버 화면 3 초는 시간에 안 넣음)\n");
+        sb.append(String.format(Locale.ROOT, "# 손 | 정상 | 시간(분) | 뜻밖의 추락 (기준 %d 이하) | 게임오버 (기준) |"
+                + " 떨어짐 전체 (HardZone 안) | HardZone 밖 %.0f m 넘는 추락%n", MAX_UNEXPECTED_FALLS, BIG_FALL_M));
+        for (Run r : runs) {
+            sb.append(String.format(Locale.ROOT, "%s | %s | %.1f | %d | %d (%d 이하) | %d (%d) | %d%n", r.style().name(),
+                    r.summit() ? "도착" : "못 감", r.minutes(), r.unexpectedFalls(), r.gameOvers(), maxGameOvers(r.style()),
+                    r.falls().size(), r.zoneFalls(), r.bigFallsOutsideZones().size()));
+        }
+        sb.append('\n');
         for (Run r : runs) {
             sb.append(String.format(Locale.ROOT,
                     "%s: 정상 %s, 게임 시간 %.1f 분 (%d 프레임), 떨어짐 %d 번 (가장 크게 %.1f m, 원본 'Fall' 16 m 넘게 %d 번),"
-                            + " 게임오버 %d 번 (되돌아간 세이브 포인트 %s), 앞 걸음으로 되돌아감 %d 번, 물러나 다시 %d 번,"
-                            + " 걸음 실행 %d 번, 가장 많이 다시 한 걸음 %s, 1프레임 겹침 %d, 끼임 %d, 손 실수 %d 번%n",
-                    r.style().name(), r.summit() ? "도착" : "못 감", r.minutes(), r.frames(), r.falls(), r.maxDrop(),
-                    r.originalFalls(), r.gameOvers(), r.gameOverSavePoints(), r.backs(), r.backOffs(), r.stepsRun(),
-                    r.hardest(), r.overlapFrames(), r.stuck(), r.twitches()));
+                            + " 뜻밖의 추락 %d 번, 게임오버 %d 번 (되돌아간 세이브 포인트 %s), 앞 걸음으로 되돌아감 %d 번,"
+                            + " 물러나 다시 %d 번, 걸음 실행 %d 번, 가장 많이 다시 한 걸음 %s, 1프레임 겹침 %d, 끼임 %d,"
+                            + " 손 실수 %d 번%n",
+                    r.style().name(), r.summit() ? "도착" : "못 감", r.minutes(), r.frames(), r.falls().size(),
+                    r.maxDrop(), r.originalFalls(), r.unexpectedFalls(), r.gameOvers(), r.gameOverSavePoints(), r.backs(),
+                    r.backOffs(), r.stepsRun(), r.hardest(), r.overlapFrames(), r.stuck(), r.twitches()));
             sb.append("    구간 끝난 시각(분):");
             for (int i = 1; i <= GameConfig.SUMMIT_INDEX; i++) {
                 sb.append(String.format(Locale.ROOT, " %d=%.1f", i, r.checkpointFrame()[i] / 1800.0));
             }
             sb.append("  콜백 ").append(r.checkpoints()).append('\n');
+            for (Fall f : r.falls()) sb.append("    떨어짐 ").append(f.describe()).append('\n');
         }
         Path dir = Path.of("build", "climb");
         Files.createDirectories(dir);
@@ -242,9 +360,13 @@ class FullRouteClimbTest {
         Run normal = runs.get(1), slow = runs.get(0);
         ClimbPlot all = new ClimbPlot(map, 0, 0, map.width(), map.height(), 14).devices().route(route)
                 .trail(normal.trail(), 0);
-        for (double[] f : normal.fallMarks()) all.mark(f[0], f[1], new Color(255, 60, 60), 0.6);
+        // 떨어져 다시 디딘 곳: 빨강 = 뜻밖의 추락, 주황 = 어려운 곳에서 떨어짐
+        for (Fall f : normal.falls()) {
+            all.mark(f.toX(), f.toY(), f.unexpected() ? new Color(255, 60, 60) : new Color(255, 170, 40), 0.6);
+        }
         all.caption(String.format(Locale.ROOT, "전체 등반 (%s) %.1f 분", normal.style().name(), normal.minutes()), 0)
-           .caption("떨어짐 " + normal.falls() + " 번, 게임오버 " + normal.gameOvers() + " 번", 1).save("full_climb");
+           .caption("떨어짐 " + normal.falls().size() + " 번 (뜻밖 " + normal.unexpectedFalls() + "), 게임오버 "
+                   + normal.gameOvers() + " 번", 1).save("full_climb");
         // 어려운 곳(HardZone) 4 곳 확대 (느린 손 궤적, 망치 자리도). 영역 둘레 1 m, 아래로는 세이브 포인트 바닥까지 보이게
         int n = 0;
         for (MapData.HardZone z : map.hardZones()) {
@@ -289,10 +411,18 @@ class FullRouteClimbTest {
         }
     }
 
+    /**
+     * 맵이 엉뚱한 곳에서 사람을 떨어뜨리지 않는가: 뜻밖의 추락(HardZone 밖, 어려운 곳 걸음도 아님)은 손마다 6 번 이하,
+     * 게임오버는 느린·보통 손 2 번, 빠른·서툰 손 5 번 이하. 끼임은 없어야 한다. (어려운 곳에서 떨어지는 것은 맵 설계 의도)
+     */
     @Test
-    void fallsAreRareAndShort() {
+    void unexpectedFallsAndGameOversAreFew() {
         for (Run r : runs) {
-            assertTrue(r.falls() <= 6, r.style().name() + ": 떨어짐 " + r.falls() + " 번");
+            String falls = r.falls().stream().filter(Fall::unexpected).map(Fall::describe).toList().toString();
+            assertTrue(r.unexpectedFalls() <= MAX_UNEXPECTED_FALLS,
+                    r.style().name() + ": 뜻밖의 추락 " + r.unexpectedFalls() + " 번 " + falls);
+            assertTrue(r.gameOvers() <= maxGameOvers(r.style()),
+                    r.style().name() + ": 게임오버 " + r.gameOvers() + " 번 (기준 " + maxGameOvers(r.style()) + " 번 이하)");
             assertEquals(0, r.stuck(), r.style().name() + ": 두 프레임 넘게 끼임");
         }
     }
