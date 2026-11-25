@@ -7,7 +7,10 @@ import java.awt.Cursor;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GraphicsEnvironment;
+import java.awt.Point;
 import java.awt.RadialGradientPaint;
+import java.awt.Toolkit;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
@@ -17,6 +20,7 @@ import java.awt.geom.AffineTransform;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Path2D;
 import java.awt.geom.Point2D;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -44,18 +48,21 @@ import mommy.common.Role;
  * 등반 화면 (화면초안 ②). 게임플레이팀의 ClimbGame 이 계산한 값을 읽어서 그리기만 한다.
  *
  * 그리기 순서 (render, 뒤 → 앞)
- *   1) 배경 (밤하늘 그라데이션 + 먼지)                         화면 좌표
- *   2) 지형 → 체크포인트 → 상대 캐릭터 → 내 캐릭터             월드 좌표 (worldToScreen 변환)
+ *   1) 배경: 높이에 따라 바뀌는 시차 배경 (지하 → 창고 → 환풍구 → 새벽 하늘) + 먼지   화면 좌표
+ *   2) 장식(피자 상자·배관·간판 …) → 지형(재질별) → 체크포인트 → 상대 → 나       월드 좌표
  *      (지형만은 속도 때문에 모양을 화면 좌표로 바꿔서 칠한다)
+ *      캐릭터는 각자의 CharacterAnimator 를 이번 프레임 시간(dt)만큼 진행한 뒤 그린다
  *   3) 내 등불의 따뜻한 빛
- *   4) 어둠 (내 주변은 크게, 상대 주변은 작게, 등불 자리만 뚫림)  화면 좌표
+ *   4) 어둠 (내 주변은 크게, 상대 주변은 작게, 등불·장식 빛 자리만 뚫림. 반지름은 m 단위)  화면 좌표
  *   5) 이름표·체크포인트 이름·화면 밖 상대 화살표                화면 좌표 (글자는 변환 없이!)
  *   6) 인형 위협
  *   7) HUD (위 띠, 오른쪽 막대, 아래 안내)
  *   8) 알림·채팅 기록·손 내밀기 상자·CLEAR
+ *   9) 링 커서 (시스템 커서는 숨김)
  *
  * 입력
- *   - 마우스 이동/드래그 → game.setMouseScreenPosition (망치 조종)
+ *   - 마우스 이동/드래그 → game.setMouseScreenPosition (망치 조종). 새 조작은 "화면 가운데 기준 마우스 위치 = 망치 목표" 라
+ *     커서와 망치 머리가 딱 겹치지 않는다. 그래서 십자 대신 작은 링을 직접 그려 마우스 자리를 보여 준다
  *   - 패널 크기 변경 → game.setViewportSize
  *   - 키는 SwingClientUi 의 KeyEventDispatcher 가 handleKey 로 넘겨준다 (포커스가 어디 있든 동작)
  *
@@ -63,16 +70,23 @@ import mommy.common.Role;
  *         repaint 는 game.setRepaintHook(this::repaint) 로 게임 루프가 부르고, 게임이 멈춰 있을 때도
  *         연출(알림이 사라지는 것 등)이 움직이도록 33ms 타이머도 repaint 한다.
  *
- * 담당: 연출·UI팀 (발표: 허윤)
+ * 담당: 연출·UI팀(그래픽) (발표: 허윤)
  */
 public class GamePanel extends JPanel {
 
+    // 빛 반지름은 모두 m 단위 (화면 세로에 약 9 m 가 보인다 → 1 m ≈ 화면 높이/9 px)
     /** 내 주변 밝은 원 반지름 (m) */
-    static final double LIGHT_RADIUS_M = 4.4;
+    static final double LIGHT_RADIUS_M = 3.4;
     /** 상대 주변 희미한 원 반지름 (m) */
-    static final double OPP_LIGHT_RADIUS_M = 1.8;
+    static final double OPP_LIGHT_RADIUS_M = 1.5;
+    /** 켜진 체크포인트 등불 빛 반지름 (m) */
+    static final double LANTERN_LIGHT_M = 2.0;
+    /** 아직 안 켜진 등불(길잡이) 빛 반지름 (m) */
+    static final double LANTERN_DIM_M = 0.8;
     /** 빛이 없는 곳의 어둠 (0~1) */
     static final float DARKNESS = 0.94f;
+    /** 정상 근처 새벽에 어둠을 얼마나 걷어 낼지 (0~1) */
+    static final float DAWN_LIFT = 0.4f;
     /** 최고 높이가 이만큼 올라야 "올랐다"로 본다 (정체 시간 초기화) */
     private static final double RISE_EPS = 0.1;
 
@@ -90,6 +104,14 @@ public class GamePanel extends JPanel {
     private final FadingMessages notices = new FadingMessages(3, 4200);
     private final FadingMessages chatLog = new FadingMessages(6, 10_000);
     private final DarknessPainter darkness = new DarknessPainter();
+    /** 캐릭터마다 따로 가진 애니메이션 상태 (나, 상대) */
+    private final CharacterAnimator myAnim = new CharacterAnimator(1);
+    private final CharacterAnimator oppAnim = new CharacterAnimator(2);
+    private long lastRenderAt = -1;
+    // ---- 링 커서 ----
+    private boolean pointerInside;
+    private double pointerX;
+    private double pointerY;
     private ThreatEffect threat;
     private String helpFrom;
     private long helpShownAt;
@@ -115,9 +137,10 @@ public class GamePanel extends JPanel {
         setOpaque(true);
         setBackground(Color.BLACK);
         setFocusable(true);
-        setCursor(Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
+        setCursor(blankCursor());
 
         acceptButton.setAccent(UiStyle.GOLD);
+        acceptButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         acceptButton.setVisible(false);
         acceptButton.addActionListener(e -> acceptHelp());
         add(acceptButton);
@@ -137,12 +160,25 @@ public class GamePanel extends JPanel {
         MouseAdapter mouse = new MouseAdapter() {
             @Override
             public void mouseMoved(MouseEvent e) {
+                pointerMoved(e.getX(), e.getY());
                 if (game != null) game.setMouseScreenPosition(e.getX(), e.getY());
             }
 
             @Override
             public void mouseDragged(MouseEvent e) {
+                pointerMoved(e.getX(), e.getY());
                 if (game != null) game.setMouseScreenPosition(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                pointerMoved(e.getX(), e.getY());
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                pointerInside = false;
+                repaint();
             }
 
             @Override
@@ -170,6 +206,9 @@ public class GamePanel extends JPanel {
         if (newGame != game || needsReset) {
             resetStats(now);
             needsReset = false;
+            myAnim.reset();
+            oppAnim.reset();
+            lastRenderAt = -1;
         } else if (pausedAt >= 0) {
             lastRiseAt += now - pausedAt; // 컷신 보는 동안은 정체 시간에 넣지 않는다
         }
@@ -267,6 +306,24 @@ public class GamePanel extends JPanel {
     /** 테스트용 시계 */
     void setClock(LongSupplier clock) {
         this.clock = clock;
+    }
+
+    /** 마우스 자리 (링 커서). 마우스 리스너와 테스트가 부른다 */
+    void pointerMoved(double x, double y) {
+        pointerInside = true;
+        pointerX = x;
+        pointerY = y;
+    }
+
+    /** 시스템 커서 대신 쓸 투명 커서 (화면이 없는 테스트 환경에서는 기본 커서) */
+    private static Cursor blankCursor() {
+        if (GraphicsEnvironment.isHeadless()) return Cursor.getDefaultCursor();
+        try {
+            BufferedImage img = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+            return Toolkit.getDefaultToolkit().createCustomCursor(img, new Point(0, 0), "mommy-blank");
+        } catch (RuntimeException e) {
+            return Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR);
+        }
     }
 
     // ==================================================================
@@ -444,24 +501,33 @@ public class GamePanel extends JPanel {
         int reached = game != null ? game.getReachedCheckpoint() : 0;
         updateStall(me, now);
 
+        // 애니메이션 시간: 지난 그리기부터 흐른 시간 (60Hz 면 약 1/60초, 너무 길면 0.1초로 자름)
+        double dt = lastRenderAt < 0 ? 0 : Math.max(0, Math.min(0.1, (now - lastRenderAt) / 1000.0));
+        lastRenderAt = now;
+        if (me != null) myAnim.update(me, myRole, dt);
+        if (opp != null) oppAnim.update(opp, oppRole, dt);
+
         // 1) 배경
-        TerrainPainter.paintBackground(g, w, h, cam, map, now);
+        BackdropPainter.paint(g, w, h, cam, map, now);
 
         if (cam != null) {
-            // 2) 지형 (모양만 월드→화면으로 바꿔 화면 좌표로 칠함) → 나머지는 월드 좌표로 그리기
-            TerrainPainter.paintTerrain(g, map, cam, w, h);
+            // 2) 장식 → 지형 (모양만 월드→화면으로 바꿔 화면 좌표로 칠함) → 나머지는 월드 좌표로 그리기
             AffineTransform screen = g.getTransform();
             g.transform(cam.worldToScreen(w, h));
+            DecorPainter.paint(g, map, cam, w, h, now);
+            g.setTransform(screen);
+            TerrainPainter.paintTerrain(g, map, cam, w, h);
+            g.transform(cam.worldToScreen(w, h));
             TerrainPainter.paintCheckpoints(g, map, reached, now);
-            if (opp != null) CharacterPainter.paint(g, opp, oppRole, 0.88f);
-            if (me != null) CharacterPainter.paint(g, me, myRole, 1f);
+            if (opp != null) CharacterPainter.paint(g, oppAnim, 0.88f);
+            if (me != null) CharacterPainter.paint(g, myAnim, 1f);
             g.setTransform(screen);
 
-            // 3) 내 등불의 따뜻한 빛
+            // 3) 내 등불의 따뜻한 빛 (반지름은 m → px)
             double ppm = cam.pixelsPerMeter();
             float flicker = (float) (1 + 0.025 * Math.sin(now / 130.0) + 0.015 * Math.sin(now / 47.0));
-            double myR = Math.max(150, Math.min(Math.max(w, h) * 0.45, LIGHT_RADIUS_M * ppm)) * flicker;
-            Point2D.Double mp = me != null ? cam.toScreen(me.x(), me.y() + 0.3, w, h) : new Point2D.Double(w / 2.0, h / 2.0);
+            double myR = Math.max(120, LIGHT_RADIUS_M * ppm) * flicker; // 너무 작은 창에서도 최소 120px
+            Point2D.Double mp = me != null ? cam.toScreen(me.x(), me.y() + 0.1, w, h) : new Point2D.Double(w / 2.0, h / 2.0);
             if (me != null) {
                 g.setPaint(new RadialGradientPaint(mp, (float) myR, new float[]{0f, 1f},
                         new Color[]{new Color(255, 196, 130, 34), new Color(255, 196, 130, 0)}));
@@ -470,10 +536,11 @@ public class GamePanel extends JPanel {
 
             // 4) 어둠
             List<DarknessPainter.Light> lights = new ArrayList<>(TerrainPainter.lanternLights(map, cam, w, h, reached, now));
+            lights.addAll(DecorPainter.lights(map, cam, w, h, now));
             if (me != null) lights.add(new DarknessPainter.Light(mp.x, mp.y, myR, 1f));
-            Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.3, w, h) : null;
-            if (op != null) lights.add(new DarknessPainter.Light(op.x, op.y, Math.max(60, OPP_LIGHT_RADIUS_M * ppm), 0.55f));
-            float dark = DARKNESS;
+            Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.1, w, h) : null;
+            if (op != null) lights.add(DarknessPainter.Light.meters(op.x, op.y, OPP_LIGHT_RADIUS_M, ppm, 0.55f));
+            float dark = DARKNESS * (1 - DAWN_LIFT * (float) BackdropPainter.outsideAmount(cam, map));
             if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0)); // 동이 트듯 밝아짐
             darkness.paint(g, w, h, lights, dark);
 
@@ -521,6 +588,9 @@ public class GamePanel extends JPanel {
         paintChatLog(g, w, h, now);
         if (helpFrom != null) paintHelpBox(g, w, now);
         if (clearElapsedMs >= 0) paintClear(g, w, h, now);
+
+        // 9) 링 커서 (채팅 입력 중에는 글자 커서를 쓰므로 숨김)
+        if (pointerInside && cam != null && !isChatOpen()) HudPainter.paintAimRing(g, pointerX, pointerY, now);
     }
 
     private static double summitY(MapData map) {
