@@ -11,21 +11,26 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.Point2D;
 
 import javax.swing.JFrame;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
+import mommy.common.GameConfig;
+import mommy.common.PlayerState;
 import mommy.common.Role;
 
 /**
  * 서버·UI 없이 항아리 조작만 해 보는 단독 실행 창 (개발·튜닝용).
+ * (조작 로직 출처: griffpatch "Getting Over It v1.4", https://scratch.mit.edu/projects/389464290, CC BY-SA 2.0)
  *
  *   실행: mommy.client.game.GameSandbox  (인자로 DAD 를 주면 아빠 자리에서 시작)
  *   조작: 마우스로 망치 · F8 손맛 조정 창 · F9 다음 체크포인트로 · F10 시작 위치로 · R 처음부터 · Esc 끝내기
  *   켜면 손맛 조정 슬라이더 창(TuningWindow)이 옆에 같이 뜬다.
+ *   흰 동그라미 = 망치 목표(망치 쥔 점 + 마우스, 원본 Cursor 스프라이트 자리). 몸은 충돌 상자 그대로 그린다.
  *
- * 담당: 게임플레이팀
+ * 담당: 게임플레이팀(조작)
  */
 public class GameSandbox {
 
@@ -42,7 +47,14 @@ public class GameSandbox {
             @Override
             protected void paintComponent(Graphics g0) {
                 Graphics2D g = (Graphics2D) g0;
-                DebugRenderer.drawScene(g, game.getMap(), game.getLocalState(), game.getCamera(), getWidth(), getHeight());
+                PlayerState s = game.getLocalState();
+                Point2D.Double target = null;
+                if (s != null) {
+                    double[] m = game.currentStageMouse(); // 원본 무대 좌표(px) → m
+                    target = new Point2D.Double(s.x() + m[0] / GameConfig.SCRATCH_PX_PER_M,
+                            s.y() + GameConfig.HAMMER_PIVOT_DY + m[1] / GameConfig.SCRATCH_PX_PER_M);
+                }
+                DebugRenderer.drawScene(g, game.getMap(), s, game.getCamera(), getWidth(), getHeight(), target);
                 DebugRenderer.drawHud(g, game, (System.currentTimeMillis() - startMs[0]) / 1000);
             }
         };
@@ -84,6 +96,9 @@ public class GameSandbox {
         });
 
         game.setListener(index -> System.out.println("체크포인트 도착: " + index));
+        game.setSoundHook((name, strength) -> {
+            if (ClimbSounds.FALL.equals(name)) System.out.printf("떨어짐! (세기 %.2f)%n", strength);
+        });
         game.setRepaintHook(panel::repaint);
 
         JFrame frame = new JFrame("MOMMY - 항아리 조작 연습 (" + role.label() + ")");

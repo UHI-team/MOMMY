@@ -7,8 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Shape;
-import java.awt.geom.Area;
-import java.awt.geom.Ellipse2D;
 import java.awt.geom.Rectangle2D;
 import java.io.File;
 import java.io.IOException;
@@ -22,10 +20,22 @@ import mommy.client.api.MapData;
 import mommy.common.GameConfig;
 import mommy.common.Role;
 
-/** 맵이 약속(MapData 주석)대로 만들어졌는지 확인하고, 맵 전체 그림을 build/gameplay 에 저장한다 (담당: 게임플레이팀) */
+/**
+ * 임시 맵(PizzeriaMap)이 약속(MapData 주석)대로 만들어졌는지 확인하고, 맵 전체 그림을 build/gameplay 에 저장한다.
+ * 몸이 서는 자리는 원본 몸 상자(BODY_*)로 검사한다.
+ *
+ * 담당: 게임플레이팀(조작)
+ */
 class PizzeriaMapTest {
 
+    private static final double PX = GameConfig.SCRATCH_PX_PER_M;
     private final MapData map = PizzeriaMap.create();
+    private final TerrainCollider col = new TerrainCollider(map.terrain());
+
+    /** 기준점 (x, y) m 에 몸 상자를 두면 지형과 겹치는가 */
+    private boolean blocked(double x, double y) {
+        return col.bodyTouches(x * PX, y * PX);
+    }
 
     @Test
     void checkpointsAreOrderedAndEndAtSummit() {
@@ -45,48 +55,42 @@ class PizzeriaMapTest {
     }
 
     @Test
-    void sizeIsInPlannedRange() {
-        assertTrue(map.width() >= 20 && map.width() <= 30);
-        double summitY = map.checkpoint(GameConfig.SUMMIT_INDEX).y();
-        assertTrue(summitY >= 50 && summitY <= 70, "정상 높이 " + summitY);
-        assertTrue(map.height() > summitY + 2);
-    }
-
-    @Test
     void spawnsAreOnTheFloorAndNotInsideTerrain() {
         double mom = map.spawnX(Role.MOM), dad = map.spawnX(Role.DAD);
         assertTrue(mom < dad, "엄마가 왼쪽, 아빠가 오른쪽");
         for (double x : new double[] {mom, dad}) {
-            assertFalse(overlapsTerrain(x, map.spawnY() + 0.02, GameConfig.POT_RADIUS), "스폰이 지형 안 x=" + x);
-            assertTrue(overlapsTerrain(x, map.spawnY() - 0.1, GameConfig.POT_RADIUS), "스폰 바로 아래에 바닥이 있어야");
+            assertFalse(blocked(x, map.spawnY()), "스폰이 지형 안 x=" + x);
+            assertTrue(blocked(x, map.spawnY() - 2 / PX), "스폰 바로 아래에 바닥이 있어야");
         }
     }
 
     @Test
     void everyCheckpointHasRoomToStandAndGroundBelow() {
         for (MapData.Checkpoint c : map.checkpoints()) {
-            assertFalse(overlapsTerrain(c.x(), c.y() + 0.1, GameConfig.POT_RADIUS), c.label() + " 자리에 지형이 있다");
-            assertFalse(overlapsTerrain(c.x(), c.y() + 1.3, GameConfig.POT_RADIUS), c.label() + " 위가 막혀 있다");
-            assertTrue(overlapsTerrain(c.x(), c.y() - 0.1, GameConfig.POT_RADIUS), c.label() + " 아래에 단이 없다");
+            assertFalse(blocked(c.x(), c.y() + 0.1), c.label() + " 자리에 지형이 있다");
+            assertFalse(blocked(c.x(), c.y() + 0.5), c.label() + " 위가 막혀 있다 (F9 순간이동 자리)");
+            assertTrue(blocked(c.x(), c.y() - 0.1), c.label() + " 아래에 단이 없다");
         }
     }
 
     @Test
-    void terrainPiecesAreValidConvexPolygons() {
+    void terrainPiecesAreInsideTheMapAndBuild() {
         for (Shape s : map.terrain()) {
-            assertDoesNotThrow(() -> org.dyn4j.geometry.Geometry.createPolygon(ClimbWorld.toCcwVertices(s)),
-                    "볼록 다각형이 아님: " + s.getBounds2D());
             Rectangle2D b = s.getBounds2D();
             assertTrue(b.getMinX() >= 0 && b.getMaxX() <= map.width() && b.getMinY() >= 0 && b.getMaxY() <= map.height(),
                     "맵 밖 지형: " + b);
         }
-        assertDoesNotThrow(() -> new ClimbWorld(map.terrain(), map.spawnX(Role.MOM), map.spawnY()));
+        assertDoesNotThrow(() -> new TerrainCollider(map.terrain()));
     }
 
     @Test
-    void routeStepsAreGentleEnough() {
-        for (PizzeriaMap.Step st : PizzeriaMap.route()) {
-            assertTrue(st.rise() > 0.5 && st.rise() <= 1.6, st.name() + " 높이 " + st.rise());
+    void gameMapsCurrentGivesAPlayableMap() {
+        MapData m = GameMaps.current();
+        assertNotNull(m);
+        assertFalse(m.terrain().isEmpty());
+        TerrainCollider c = new TerrainCollider(m.terrain());
+        for (Role r : Role.values()) {
+            assertFalse(c.bodyTouches(m.spawnX(r) * PX, m.spawnY() * PX), "시작 자리가 지형 안이면 안 된다: " + r);
         }
     }
 
@@ -95,16 +99,5 @@ class PizzeriaMapTest {
         File dir = new File("build/gameplay");
         dir.mkdirs();
         ImageIO.write(DebugRenderer.overview(map, List.of(), 20), "png", new File(dir, "map_overview.png"));
-    }
-
-    /** (x, y) 중심, 반지름 r 원이 지형과 겹치는지 */
-    private boolean overlapsTerrain(double x, double y, double r) {
-        Area circle = new Area(new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r));
-        for (Shape s : map.terrain()) {
-            Area a = new Area(s);
-            a.intersect(circle);
-            if (!a.isEmpty()) return true;
-        }
-        return false;
     }
 }

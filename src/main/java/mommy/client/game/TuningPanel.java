@@ -24,17 +24,19 @@ import javax.swing.JSlider;
 
 /**
  * 손맛 조정 화면(Swing): 값 하나당 JSlider 한 줄. 슬라이더를 움직이면 바로 Tuning 에 넣고,
- * 게임 루프가 다음 틱(1/60 초 뒤)부터 그 값으로 물리 계산을 한다. 게임을 끄지 않고 바로 느껴 볼 수 있다.
+ * 게임 루프가 다음 원본 프레임(1/30 초 뒤)부터 그 값으로 계산한다. 게임을 끄지 않고 바로 느껴 볼 수 있다.
+ * 기본값은 모두 원본 griffpatch "Getting Over It v1.4" (https://scratch.mit.edu/projects/389464290, CC BY-SA 2.0)
+ * 블록에 적힌 숫자다. 이름 옆 괄호는 그 숫자가 있는 원본 블록.
  *
- *   ┌ 망치 ────────────────────────────────────────┐
- *   │ 망치 무게        [────●──────]  3.1 kg  (기본 3.1 kg) │
- *   │   무거우면 묵직하고 ...                              │
- *   └──────────────────────────────────────────────┘
- *   빠른 설정: [예전 느낌] [기본] [단단하게]      [저장] [값 복사]   저장함: .../tuning.properties
+ *   ┌ 망치 ──────────────────────────────────────────────────────┐
+ *   │ 망치 따라가기 (tick)   [────●──────]  0.40  (원본 0.40)          │
+ *   │   매 프레임 망치가 마우스 목표까지 남은 거리의 몇 %를 ...         │
+ *   └────────────────────────────────────────────────────────────┘
+ *   빠른 설정: [원본 그대로]                [저장] [값 복사]   저장함: .../tuning.properties
  *
  * 창(TuningWindow)과 분리해 두어서 화면 없이도 테스트에서 그려 볼 수 있다.
  *
- * 담당: 게임플레이팀
+ * 담당: 게임플레이팀(조작)
  */
 public class TuningPanel extends JPanel {
 
@@ -57,7 +59,9 @@ public class TuningPanel extends JPanel {
         groups.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
 
         JLabel intro = new JLabel("<html>슬라이더를 움직이면 바로 적용됩니다. 게임 창을 클릭하고 직접 올라 보세요.<br>"
-                + "<font color='#c0392b'>빨간 값</font>은 기본값과 다른 값입니다.</html>");
+                + "기본값은 원본(griffpatch Getting Over It v1.4) 숫자 그대로입니다. "
+                + "<font color='#c0392b'>빨간 값</font>은 원본과 다른 값입니다.<br>"
+                + "단위: px = 원본 화면 1 픽셀(1/40 m), 프레임 = 1/30 초</html>");
         intro.setBorder(BorderFactory.createEmptyBorder(0, 2, 6, 2));
         intro.setAlignmentX(LEFT_ALIGNMENT);
         groups.add(intro);
@@ -77,7 +81,7 @@ public class TuningPanel extends JPanel {
         }
         // 빠른 설정: 묶어 둔 값으로 한 번에 바꿔서 손맛을 비교해 본다
         JPanel presets = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
-        presets.setBorder(BorderFactory.createTitledBorder("빠른 설정 (눌러서 바로 비교해 보기)"));
+        presets.setBorder(BorderFactory.createTitledBorder("빠른 설정"));
         presets.setAlignmentX(LEFT_ALIGNMENT);
         for (Tuning.Preset preset : Tuning.Preset.values()) {
             JButton b = new JButton(preset.label);
@@ -142,7 +146,7 @@ public class TuningPanel extends JPanel {
         value.setFont(value.getFont().deriveFont(Font.BOLD));
         value.setPreferredSize(new Dimension(Math.max(80, value.getPreferredSize().width + 8),
                 value.getPreferredSize().height));
-        JLabel def = new JLabel("(기본 " + p.format(p.defaultValue) + ")");
+        JLabel def = new JLabel("(원본 " + p.format(p.defaultValue) + ")");
         def.setForeground(HELP);
         JLabel help = new JLabel(p.help);
         help.setForeground(HELP);
@@ -154,7 +158,8 @@ public class TuningPanel extends JPanel {
         c.anchor = GridBagConstraints.WEST;
         c.gridx = 0;
         c.ipadx = 0;
-        name.setPreferredSize(new Dimension(130, name.getPreferredSize().height));
+        name.setPreferredSize(new Dimension(Math.max(150, name.getPreferredSize().width + 6),
+                name.getPreferredSize().height));
         box.add(name, c);
         c.gridx = 1;
         c.weightx = 1;
