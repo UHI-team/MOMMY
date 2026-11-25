@@ -116,6 +116,75 @@ class MapFallTest {
     }
 
     @Test
+    void everyLandingSpotIsOnTheRouteOrRecoverable() {
+        // 게임오버가 아닌 낙하가 멈춘 곳은 ① 세이브 바닥이나 길 위 받침(같은 바닥을 걸어서 길의 서는 자리에 닿음)이거나
+        // ② 혼자 돌아오는 길을 따로 확인한 곳(구덩이, 갱도 바닥 — MapRecoveryTest) 이어야 한다. 그 밖의 곳은 갇힐 수 있는 곳이다
+        List<Shape> sh = BasementCliffMap.solids(map, List.of());
+        List<String> bad = new ArrayList<>();
+        int checked = 0;
+        for (Drop d : drops) {
+            double line = map.savePointY(d.step().section() - 1) - GameConfig.FALL_OUT_MARGIN_M;
+            if (d.step().hard() && d.minY() < line) continue;     // 게임오버 → 세이브 포인트로 되돌아감
+            if (!d.settled()) continue;                            // 망치로 매달려 흔들리는 중 (손을 놓으면 다시 떨어짐)
+            double g = BasementCliffMap.surfaceBelow(sh, d.endX(), d.endY());
+            if (Double.isNaN(g) || d.endY() - g > BasementCliffMap.STAND + 0.1) continue; // 서 있지 않음
+            checked++;
+            if (onSaveFloor(g) || inRecoveryArea(d.endX(), d.endY()) || walksToRoute(sh, d.endX(), g)) continue;
+            bad.add(String.format(Locale.ROOT, "%d %s → (%.2f, %.2f)", d.step().index(), d.step().name(), d.endX(),
+                    d.endY()));
+        }
+        assertTrue(checked >= 80, "서서 멈춘 낙하를 충분히 봤다: " + checked);
+        assertTrue(bad.isEmpty(), "길로 돌아올 수 있는지 모르는 곳에 멈춤: " + bad);
+    }
+
+    /** 세이브 포인트 바닥(시작 바닥, 체크포인트 1~3 바닥, 정상) 높이인가 */
+    static boolean onSaveFloor(double ground) {
+        for (int sp = 0; sp <= GameConfig.SUMMIT_INDEX; sp++) {
+            if (Math.abs(ground - (map.savePointY(sp) - BasementCliffMap.STAND)) < 0.05) return true;
+        }
+        return false;
+    }
+
+    /** 혼자 돌아오는 길을 MapRecoveryTest 가 확인한 곳: 구덩이(바닥·안쪽 계단), 구간 ① 셔터 너머 갱도 바닥 */
+    static boolean inRecoveryArea(double x, double y) {
+        boolean pit = x > 13.4 && x < 20.4 && y < BasementCliffMap.FLOOR_TOP;
+        boolean shaftBottom = x > BasementCliffMap.RS_L && y > 9.5 && y < 10.2;
+        return pit || shaftBottom;
+    }
+
+    /**
+     * (x, 지면 g) 에서 같은 바닥을 따라 걸어 길의 서는 자리에 닿는가. 걸음: 턱 0.8 m 이하는 걸어서, 2.0 m 이하 턱은
+     * 망치를 걸어 올라선다(위가 비어 있으면). 내려서기 0.6 m 이하, 머리 위 1.6 m 이상.
+     */
+    static boolean walksToRoute(List<Shape> sh, double x0, double g0) {
+        for (int dir : new int[] {-1, 1}) {
+            double g = g0;
+            for (double t = 0; t <= 25; t += 0.05) {
+                double x = x0 + dir * t;
+                if (x <= BasementCliffMap.IN_L || x >= BasementCliffMap.IN_R) break;
+                if (t > 0) {
+                    if (BasementCliffMap.inside(sh, x, g + 0.85)) {
+                        // 턱: 윗면이 2.0 m 안이고 그 위가 비어 있으면 망치를 걸어 올라선다
+                        double top = g + 0.85;
+                        while (top < g + 2.05 && BasementCliffMap.inside(sh, x, top)) top += 0.02;
+                        if (top >= g + 2.05 || BasementCliffMap.inside(sh, x, top + MapRecoveryTest.MIN_HEADROOM)) break;
+                        g = BasementCliffMap.surfaceBelow(sh, x, top + 0.02);
+                        continue;
+                    }
+                    double ng = BasementCliffMap.surfaceBelow(sh, x, g + 0.85);
+                    if (Double.isNaN(ng) || g - ng > 0.6) break;
+                    g = ng;
+                    if (BasementCliffMap.inside(sh, x, g + MapRecoveryTest.MIN_HEADROOM)) break;
+                }
+                for (RouteStep s : route) {
+                    if (Math.abs(s.groundY() - g) < 0.3 && Math.abs(s.x() - x) < 0.6) return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    @Test
     void everySectionHasHardSpotsAndOrdinarySpots() {
         for (int sec = 1; sec <= 4; sec++) {
             final int k = sec;

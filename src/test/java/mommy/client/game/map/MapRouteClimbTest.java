@@ -146,7 +146,12 @@ class MapRouteClimbTest {
             double y0 = c.y();
             int fo = g.fellOut.size();
             bot.runStepFrom(c.x() * PX, c.y() * PX, s, MAX_FRAMES);
-            if (c.y() < y0 - 1) falls++;
+            if (c.y() < y0 - 1) {
+                falls++;
+                if (System.getenv("LAB_FALLS") != null) {
+                    System.out.printf("[fall-debug] %s 걸음 %d %s → (%.2f, %.2f)%n", style, k, s.name(), c.x(), c.y());
+                }
+            }
             if (g.fellOut.size() > fo) {
                 // 게임오버: 서버처럼 그 세이브 포인트로 (혼자 오르는 봇이라 "둘 다 도착한 가장 높은 곳" = 그 구간 세이브)
                 gameOvers++;

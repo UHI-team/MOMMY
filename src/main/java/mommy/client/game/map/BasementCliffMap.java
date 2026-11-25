@@ -175,15 +175,18 @@ public final class BasementCliffMap {
                 .p(15.0, 0.6, 0.3).p(20.3, 0.6, 0.3)                // 구덩이 바닥
                 .p(20.3, 8.8, 0.25)                                 // 무대 둔덕 왼쪽 벽 (8.2 m)
                 .sharp(IN_R, 8.8).sharp(IN_R, 0).sharp(IN_L, 0));
-        // 시작 바닥 위 잔해 둔덕 (높이 0.55, 밑동 직각)
-        b.add(MapData.KIND_ROCK, new Outline().arc(9.3, FLOOR_TOP, 1.0, 0.45, 0, 180, 10));
+        // 시작 바닥 위 잔해 둔덕 (높이 0.45, 밑동 직각)과 무대 잔해 상자 (높이 0.75, 걸어서 오름 — 트러스 A 에 거는 발판)
+        b.add(MapData.KIND_ROCK, new Outline().arc(8.0, FLOOR_TOP, 0.9, 0.45, 0, 180, 10));
+        b.add(MapData.KIND_WOOD, new Outline().sharp(10.4, FLOOR_TOP).p(10.4, 4.75, 0.12).p(11.6, 4.75, 0.12)
+                .sharp(11.6, FLOOR_TOP));
 
-        // [어려움] 구덩이 위 부러진 조명 트러스 토막 A~D (폭 1.0~1.1 m, 두께 0.4, 사이 0.8~1.0 m).
-        // A 는 시작 바닥 끝 위라 왼쪽으로 떨어지면 바닥, 오른쪽(구덩이)으로 떨어지면 게임오버
-        b.add(MapData.KIND_METAL, Outline.box(12.6, 5.2, 13.6, 5.6, 0.08));
-        b.add(MapData.KIND_METAL, Outline.box(14.4, 6.0, 15.4, 6.4, 0.08));
-        b.add(MapData.KIND_METAL, Outline.box(16.3, 6.8, 17.3, 7.2, 0.08));
-        b.add(MapData.KIND_METAL, Outline.box(18.4, 7.6, 19.5, 8.0, 0.08));
+        // [어려움] 구덩이 위 부러진 조명 트러스 토막 A~D (폭 1.0~1.4 m, 두께 0.4, 사이 0.8~1.1 m).
+        // A 는 시작 바닥 끝 위(구덩이 가장자리 x 13.5 보다 왼쪽)라 첫 망치 걸기(잔해 상자 위에서)에서 미끄러지면 바닥에 떨어진다.
+        // A 아랫면은 바닥에서 1.8 m 위: 구덩이에서 가장자리로 기어 나오는 몸(1.24 m)이 A 밑을 0.56 m 여유로 지나간다
+        b.add(MapData.KIND_METAL, Outline.box(12.2, 5.8, 13.2, 6.2, 0.08));
+        b.add(MapData.KIND_METAL, Outline.box(14.0, 6.6, 15.0, 7.0, 0.08));
+        b.add(MapData.KIND_METAL, Outline.box(15.9, 7.2, 16.9, 7.6, 0.08));
+        b.add(MapData.KIND_METAL, Outline.box(18.0, 7.8, 19.4, 8.2, 0.08));
 
         // 무대 단: R1 (둔덕 위 상자), R2 (떠 있는 무대판)
         b.add(MapData.KIND_WOOD, new Outline().sharp(26.4, 8.8).p(26.4, 10.6, 0.12).p(28.2, 10.6, 0.12)
@@ -214,23 +217,23 @@ public final class BasementCliffMap {
         b.button(GATE1, 32.1, 32.8, 14.2);
 
         // 어려운 곳: 트러스 토막 위와 둔덕 왼쪽 끝 (세이브 0 = 시작 바닥 4.93 보다 위). 떨어지면 구덩이 바닥 → 게임오버
-        b.zone(0, 12.4, 5.6, 21.6, 10.4);
+        b.zone(0, 12.0, 5.6, 21.6, 10.4);
 
         // ---- 장식: 찢어진 커튼, 풍선, 무대 조명, 사슬, 경고판, 금 ----
         b.decor("curtain", 4.0, 14.0, 3.0, 9.0, 0);
         b.decor("curtain", 10.5, 16.5, 2.4, 6.0, 0);
         b.decor("poster", 8.6, 8.0, 1.0, 1.4, 0.05);
         b.decorOn("chair", 3.2, FLOOR_TOP, 0.6, 0.85, 0.3);
-        b.decorOn("pizza_box", 11.4, FLOOR_TOP, 0.55, 0.1, 0.1);
+        b.decorOn("pizza_box", 10.9, 4.75, 0.55, 0.1, 0.1);
         b.decorOn("pizza_box", 2.6, FLOOR_TOP, 0.55, 0.1, -0.2);
         b.decor("balloon", 6.2, 11.0, 0.7, 1.6, 0.1);
         b.decor("balloon", 12.0, 13.5, 0.6, 1.4, -0.15);
         b.decor("lamp", 14.0, 20.0, 0.9, 0.7, -0.6);
-        b.decor("chain", 13.1, 15.2, 0.12, 19.2, 0);     // 트러스 토막을 매단 사슬 (위층 바닥에서)
-        b.decor("chain", 14.9, 15.6, 0.12, 18.4, 0);
-        b.decor("chain", 16.8, 16.0, 0.12, 17.6, 0);
-        b.decor("chain", 18.95, 16.4, 0.12, 16.8, 0);
-        b.decor("hazard", 11.4, 5.4, 0.6, 0.6, 0);         // 구덩이 앞 경고판
+        b.decor("chain", 12.7, 15.5, 0.12, 18.6, 0);     // 트러스 토막을 매단 사슬 (위층 바닥에서)
+        b.decor("chain", 14.5, 15.9, 0.12, 17.8, 0);
+        b.decor("chain", 16.4, 16.2, 0.12, 17.2, 0);
+        b.decor("chain", 18.7, 16.5, 0.12, 16.6, 0);
+        b.decor("hazard", 9.6, 5.3, 0.6, 0.6, 0);          // 구덩이 앞 경고판
         b.decor("crack", 17.6, 1.4, 2.4, 0.4, 0);
         b.decor("cobweb", 3.0, 23.6, 1.6, 1.6, 0);
         b.decor("sign", 24.0, 12.6, 1.4, 0.8, 0.1);
@@ -338,10 +341,10 @@ public final class BasementCliffMap {
         b.add(MapData.KIND_METAL, new Outline()
                 .p(4.4, 60.1, 0.06).p(5.2, 60.1, 0.1)
                 .bump(5.2, 60.1, 8.0, 61.7, 6.6, 0.16, 0.14, 4)       // 리벳 하나 (비탈 가운데 유일한 발 디딜 곳)
-                .p(8.0, 61.7, 0.15).p(8.8, 61.7, 0.08).p(8.8, 61.25, 0.08)
+                .p(8.0, 61.7, 0.15).p(9.4, 61.7, 0.08).p(9.4, 61.25, 0.08)
                 .p(8.04, 61.25, 0.1).p(5.40, 59.7, 0.1).p(4.4, 59.7, 0.06));
         // 철골 통로 T3 (오른쪽 끝 x 31~32.6 은 RS 위)와 그 위를 가로지르는 관 (혹 0.5 m)
-        b.add(MapData.KIND_METAL, Outline.box(11.4, 61.1, 32.6, 61.7, 0.1));
+        b.add(MapData.KIND_METAL, Outline.box(12.0, 61.1, 32.6, 61.7, 0.1));
         b.add(MapData.KIND_METAL, Outline.cap(22.0, 61.35, 0.65, 61.4, 12));
         // RS 사다리 (U1 → U2 벽 받침 → U3 → G3)
         b.add(MapData.KIND_METAL, Outline.box(33.2, 62.8, 34.8, 63.3, 0.08));
@@ -349,13 +352,13 @@ public final class BasementCliffMap {
         b.add(MapData.KIND_METAL, Outline.box(33.2, 66.0, 34.8, 66.5, 0.08));
 
         // 다리3: 꺼짐 = 없음 (2.6 m 틈, 아래는 낭떠러지), 켜짐 = 비탈 꼭대기 Wt 와 통로 T3 를 잇는 철판
-        b.device(BRIDGE3, MapData.DEVICE_BRIDGE, null, Outline.box(8.8, 61.3, 11.4, 61.7, 0).toPath());
+        b.device(BRIDGE3, MapData.DEVICE_BRIDGE, null, Outline.box(9.4, 61.3, 12.0, 61.7, 0).toPath());
         // 앞쪽 발판: 철골 M3 위 (다리에서 6 m 아래), 뒤쪽 발판: 통로 T3 위 (다리 끝에서 3 m)
         b.plate(BRIDGE3, 14.6, 16.4, 55.2);
-        b.plate(BRIDGE3, 14.4, 16.2, 61.7);
+        b.plate(BRIDGE3, 14.8, 16.6, 61.7);
 
         // 어려운 곳: M3 왼쪽 끝 ~ H1 ~ H2 ~ 비탈 ~ 다리 (낭떠러지 LS 위)
-        b.zone(2, IN_L, 55.6, 11.8, 63.0);
+        b.zone(2, IN_L, 55.6, 12.4, 63.0);
 
         // ---- 장식: 배관, 환풍구 창살, 환풍기, 경고판, 비상등, 기름 자국 ----
         b.decor("pipe", 30.0, 57.0, 0.6, 16.0, 0);
@@ -366,7 +369,7 @@ public final class BasementCliffMap {
         b.decor("fan", 27.0, 65.0, 1.6, 1.6, 0);
         b.decor("fan", 17.0, 65.5, 1.6, 1.6, 0);
         b.decor("hazard", 8.0, 56.0, 0.6, 0.6, 0);          // 낭떠러지 앞 경고판
-        b.decor("hazard", 12.6, 62.6, 0.6, 0.6, 0);         // 다리 앞
+        b.decor("hazard", 13.2, 62.6, 0.6, 0.6, 0);         // 다리 앞
         b.decor("crack", 6.6, 60.85, 2.0, 0.35, Math.atan2(1.6, 2.8)); // 기름 번진 비탈
         b.decor("cable", 5.6, 63.6, 4.4, 0.6, 0);
         b.decor("lamp", 10.0, 66.5, 0.5, 0.4, 0);
@@ -523,11 +526,11 @@ public final class BasementCliffMap {
         // ---- ① 무너진 무대 밑 ----
         r.section(1);
         r.start("시작 바닥에서 출발", 5.5, FLOOR_TOP);
-        r.walk("잔해 둔덕 넘어 트러스 밑까지", 11.9, FLOOR_TOP);
-        r.hook("트러스 토막 A", 13.4, 5.6, 12.85, 5.6);
-        r.hook("트러스 토막 B", 15.2, 6.4, 14.65, 6.4);
-        r.hook("트러스 토막 C", 17.1, 7.2, 16.55, 7.2);
-        r.hook("트러스 토막 D", 19.3, 8.0, 18.65, 8.0);
+        r.walk("잔해 둔덕 넘어 무대 잔해 상자 위로", 11.4, 4.75);
+        r.hook("트러스 토막 A", 13.0, 6.2, 12.45, 6.2);
+        r.hook("트러스 토막 B", 14.8, 7.0, 14.25, 7.0);
+        r.hook("트러스 토막 C", 16.7, 7.6, 16.15, 7.6);
+        r.hook("트러스 토막 D", 19.2, 8.2, 18.25, 8.2);
         r.hook("무대 둔덕 오르기", 21.2, 8.8, 20.55, 8.8);
         r.walk("무대 단 R1 앞까지", 26.0, 8.8);
         r.hook("무대 단 R1", 26.75, 10.6, 26.65, 10.6);
@@ -578,8 +581,8 @@ public final class BasementCliffMap {
         r.hook("좁은 받침 H1", 4.9, 56.8, 5.95, 56.8);
         r.hook("벽 받침 H2", 3.6, 58.3, 3.55, 58.3);
         r.hook("작은 디딤판 L", 4.85, 60.1, 4.65, 60.1);
-        r.climb("기름 비탈 오르기 (30도)", 8.1, 61.7);
-        r.device(BRIDGE3).walk("접이식 다리 건너기", 12.2, 61.7);
+        r.climb("기름 비탈 오르기 (30도)", 8.4, 61.7);
+        r.device(BRIDGE3).walk("접이식 다리 건너기", 12.6, 61.7);
         r.walk("철골 통로 따라 관 앞까지", 20.6, 61.7);
         r.walk("가로지른 관 넘기", 23.6, 61.7);
         r.walk("철골 통로 오른쪽 끝까지", 32.1, 61.7);
@@ -653,7 +656,7 @@ public final class BasementCliffMap {
                 new CoopPlan(3, BRIDGE3, MapData.DEVICE_BRIDGE, "접이식 다리", stepsOf(route, BRIDGE3), List.of(
                         "뒷사람: 철골 M3 가운데(x 15.5)의 발판에 올라서 있는다 → 비탈 꼭대기와 통로 T3 사이에 다리가 펼쳐진다",
                         "앞사람: 낭떠러지 위 받침·기름 비탈(어려운 곳)을 올라 다리를 건넌다 (건너는 중에 발판에서 내리면 낭떠러지로)",
-                        "앞사람: 통로 T3 의 발판(x 15.3)에 올라서 있는다",
+                        "앞사람: 통로 T3 의 발판(x 15.7)에 올라서 있는다",
                         "뒷사람: 같은 어려운 길을 올라 다리를 건넌다")),
                 new CoopPlan(4, GATE4, MapData.DEVICE_GATE, "뒷골목 철문", stepsOf(route, GATE4), List.of(
                         "앞사람: 바위 띠 T4 의 철문 앞까지 간다",
