@@ -41,13 +41,35 @@ public final class GameConfig {
     public static final boolean CHECKPOINT_STORY_ENABLED = true;
 
     // ---------------- 캐릭터 크기 (그리기·물리 공통) ----------------
-    /** 항아리 반지름 (m) */
-    public static final double POT_RADIUS = 0.5;
-    /** 망치 머리 반지름 (m) */
-    public static final double HAMMER_HEAD_RADIUS = 0.18;
-    /** 망치 최소/최대 길이: 항아리 중심 ~ 망치 머리 (m) */
-    public static final double HAMMER_MIN_LEN = 0.6;
-    public static final double HAMMER_MAX_LEN = 2.4;
+    // 12주차부터 조작·중력은 griffpatch 의 Scratch "Getting Over It v1.4"
+    // (https://scratch.mit.edu/projects/389464290) 블록 코드를 옮겨 왔다(docs/gameplay.md 참고).
+    // 원본은 화면 픽셀(px) 단위라서 "원본 1 px = 1/40 m" 로 바꿔 쓴다. 크기 비율은 원본과 같다.
+
+    /** 원본 Scratch 1 px 이 몇 분의 1 m 인지 (원본 px ÷ 40 = m) */
+    public static final double SCRATCH_PX_PER_M = 40;
+
+    /**
+     * 몸 충돌 상자 (PlayerState 의 x, y 를 기준으로 한 상대 위치, m).
+     * 원본 "player hitbox" 16.75 x 49.6 px 직사각형: 기준점에서 왼쪽 10.43, 오른쪽 6.32, 위 12.56, 아래 37.06 px.
+     * 기준점은 상자 위쪽에 있고(사람 가슴쯤), 아래로 항아리가 이어진다.
+     */
+    public static final double BODY_LEFT = -10.43 / SCRATCH_PX_PER_M;
+    public static final double BODY_RIGHT = 6.32 / SCRATCH_PX_PER_M;
+    public static final double BODY_TOP = 12.56 / SCRATCH_PX_PER_M;
+    public static final double BODY_BOTTOM = -37.06 / SCRATCH_PX_PER_M;
+
+    /** 망치를 쥔 점(어깨) = 기준점에서 위로 20 px. 마우스 → 망치 계산과 카메라 중심이 이 점 기준 */
+    public static final double HAMMER_PIVOT_DY = 20 / SCRATCH_PX_PER_M;
+
+    /** 망치 머리 반 너비 (m). 원본 "hammer hitbox" 8 x 8 px 둥근 사각형 */
+    public static final double HAMMER_HEAD_RADIUS = 4 / SCRATCH_PX_PER_M;
+
+    /** 망치 최소/최대 길이: 몸 기준점 ~ 망치 머리 (m). 원본 MIN LEN 26 px, MAX LEN 102 px */
+    public static final double HAMMER_MIN_LEN = 26 / SCRATCH_PX_PER_M;
+    public static final double HAMMER_MAX_LEN = 102 / SCRATCH_PX_PER_M;
+
+    /** 항아리를 그릴 때 쓰는 반지름 (m). 몸 상자 아래쪽을 채우는 크기 (그리기용, 충돌은 BODY_* 상자) */
+    public static final double POT_RADIUS = (BODY_RIGHT - BODY_LEFT) / 2 + 0.06;
 
     // ---------------- 끌어올려주기 (P2, 서버 판정) ----------------
     /** 도와주는 사람과 도움받는 사람의 최대 거리 (m) */
