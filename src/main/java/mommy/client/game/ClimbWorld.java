@@ -73,19 +73,23 @@ final class ClimbWorld {
     static final double UPRIGHT_STIFFNESS = 130, UPRIGHT_DAMPING = 40, UPRIGHT_MAX_TORQUE = 160;
 
     /**
-     * 망치 머리 밀도. 반지름 0.18 m 원이면 30 → 약 3 kg.
-     * 처음엔 15(1.5 kg)였는데 직접 해 보니 망치가 "가볍고 휙휙" 움직여서 두 배로 무겁게 했다.
+     * 망치 머리 밀도. 반지름 0.18 m 원 넓이(0.102 m²) × 24.6 → 약 2.5 kg.
+     * 처음 15(1.5 kg)는 직접 해 보니 "가볍고 휙휙" 움직여서 30(3 kg)으로 올렸다가,
+     * 마우스 직결을 넣으면서 2.5 kg 으로 맞췄다(직결이 무게감·반응을 대신 맡음).
      */
-    static final double HEAD_DENSITY = 30;
+    static final double HEAD_DENSITY = 24.6;
     /** 망치 머리 마찰. 크게 해야 턱에 걸었을 때 미끄러지지 않는다 */
     static final double HEAD_FRICTION = 1.2;
 
     static final double TERRAIN_FRICTION = 0.9;
 
-    /** 위치 오차 1 m 당 원하는 망치 상대 속도 (1/s). 클수록 망치가 마우스를 빨리 따라감. 14 → 10 (묵직하게) */
+    /**
+     * 위치 오차 1 m 당 원하는 망치 상대 속도 (1/s). 마우스 직결이 움직임을 맡으므로 이건 "남은 오차 메우기"만 한다.
+     * 20 으로 올리면 더 단단하지만 봇 굴뚝 오르기가 깨져서(48개 중 32개 성공) 10 으로 둔다.
+     */
     static final double AIM_GAIN = 10;
-    /** 망치 머리가 몸통에 대해 낼 수 있는 최고 속도 (m/s). 튕겨 오르는 세기의 상한. 8.5 → 7 */
-    static final double MAX_HAMMER_SPEED = 7.0;
+    /** 망치 머리가 몸통에 대해 낼 수 있는 최고 속도 (m/s). 튕겨 오르는 세기의 상한. 8.5 → 7 → 10 (직결과 함께) */
+    static final double MAX_HAMMER_SPEED = 10.0;
 
     /*
      * 망치 붙잡기(grip): 마찰만으로는 망치를 턱 위에 "살짝 얹고" 당길 때 누르는 힘(수직항력)이 작아서
@@ -95,12 +99,21 @@ final class ClimbWorld {
      */
     /** 미끄러지는 속도를 한 틱에 얼마나 되돌릴지 (0~1) */
     static final double GRIP_STRENGTH = 0.6;
-    /** 붙잡는 힘의 상한 (N). 팔 힘(MAX_HAMMER_FORCE)보다 작아서 세게 끌면 결국 미끄러진다 */
+    /** 붙잡는 힘의 상한 (N). 팔 힘(MAX_HAMMER_FORCE)과 같아서 웬만큼 끌어서는 안 미끄러진다 */
     static final double GRIP_MAX_FORCE = 350;
     /** 면의 법선이 이만큼 위를 향해야(윗면·비탈) 붙잡는다. 0.4 ≈ 66° 보다 완만한 면 */
     static final double GRIP_MIN_NORMAL_Y = 0.4;
-    /** 팔 힘의 상한 (N). 전체 무게(약 27.5 kg × 9.8 ≈ 270 N)의 2배 남짓 → 짚고 몸을 들어 올릴 수 있다 */
-    static final double MAX_HAMMER_FORCE = 560;
+
+    /*
+     * 마우스 직결(앞먹임, feed-forward): 마우스를 움직이는 "속도" 그대로 망치를 움직인다.
+     * 원하는 상대 속도 v* = (화면에서 마우스가 움직이는 속도, m/s) × FEED_FORWARD + K·(목표 - 머리)
+     * 마우스 속도는 PotClimbGame 이 화면 좌표 변화로 구해서 넘긴다(몸·카메라가 움직여도 마우스를 안 움직이면 0).
+     * 1 이면 마우스를 1 m 움직일 때 망치(막혀 있으면 몸)가 1 m 움직인다 → 항아리 게임처럼 "손에 쥔 막대" 느낌.
+     * 0 이면 예전처럼 "목표까지 남은 거리"만 보고 따라간다(느리게 쫓아가는 스프링 느낌).
+     */
+    static final double FEED_FORWARD = 1.0;
+    /** 팔 힘의 상한 (N). 전체 무게(약 28.5 kg × 9.8 ≈ 280 N)보다 훨씬 커야 짚고 몸을 들고, 마우스 직결로 빠르게 움직일 수 있다. 560 → 1500 */
+    static final double MAX_HAMMER_FORCE = 1500;
     // ==========================================================================
 
     // 충돌 그룹: 지형은 몸통·머리와 부딪히고, 몸통과 머리는 서로 부딪히지 않는다
@@ -184,6 +197,14 @@ final class ClimbWorld {
      * 위 그림의 망치 힘을 계산해 두 몸에 걸고 dyn4j 를 1/60 초 진행한다.
      */
     void step(double aimX, double aimY) {
+        step(aimX, aimY, 0, 0);
+    }
+
+    /**
+     * 물리 한 스텝 (마우스 직결 포함).
+     * mouseVx, mouseVy: 화면에서 마우스가 움직이는 속도를 월드 단위(m/s, y 위쪽 +)로 바꾼 값.
+     */
+    void step(double aimX, double aimY, double mouseVx, double mouseVy) {
         if (tuning.version() != appliedVersion) applyTuning(); // 슬라이더로 값이 바뀌었으면 반영
 
         double gain = tuning.get(Tuning.Param.AIM_GAIN);
@@ -196,7 +217,10 @@ final class ClimbWorld {
         Vector2 h = head.getWorldCenter();
 
         // 원하는 상대 속도 v* = K·(T - H), 크기는 V_MAX 까지
-        Vector2 want = new Vector2(target.x - h.x, target.y - h.y).multiply(gain);
+        // 원하는 상대 속도 v* = 직결 × 마우스 속도 + K·(T - H), 크기는 V_MAX 까지
+        double ff = tuning.get(Tuning.Param.FEED_FORWARD);
+        Vector2 want = new Vector2(target.x - h.x, target.y - h.y).multiply(gain)
+                .add(mouseVx * ff, mouseVy * ff);
         if (want.getMagnitude() > maxSpeed) want.setMagnitude(maxSpeed);
 
         // 지금 상대 속도 v = 머리 속도 - 몸통 속도
@@ -300,6 +324,14 @@ final class ClimbWorld {
         }
         double clamped = Math.max(GameConfig.HAMMER_MIN_LEN, Math.min(GameConfig.HAMMER_MAX_LEN, len));
         return new Vector2(cx + dx / len * clamped, cy + dy / len * clamped);
+    }
+
+    /** 테스트용: 망치 머리를 (x, y) 에 바로 놓고 멈춘다 (예: 턱 위에 걸어 둔 채 매달린 상태 만들기) */
+    void placeHammer(double x, double y) {
+        head.getTransform().setTranslation(x, y);
+        head.setLinearVelocity(0, 0);
+        head.clearAccumulatedForce();
+        head.getPreviousTransform().set(head.getTransform());
     }
 
     /** 순간이동: 몸통을 (x, y) 에 똑바로 세우고 멈춘다. 망치는 머리 위로 들어 둔다 */

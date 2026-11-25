@@ -32,7 +32,7 @@ class TuningTest {
         assertEquals(ClimbWorld.HEAD_DENSITY * Tuning.HEAD_AREA, w.headMass(), 1e-6);
         assertEquals(Tuning.defaultPotMass(), w.potMass(), 1e-6);
         assertEquals(26.0, w.potMass(), 0.1);
-        assertEquals(3.05, w.headMass(), 0.01);
+        assertEquals(2.5, w.headMass(), 0.01);
     }
 
     @Test

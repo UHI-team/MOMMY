@@ -63,11 +63,16 @@ public class PotClimbGame implements ClimbGame {
     private double[] pendingTeleport;
     private final ArrayDeque<Integer> pendingKeys = new ArrayDeque<>();
 
+    // ---- 마우스 직결 (lock 안, 루프 스레드에서만) ----
+    private ScreenPoint prevMouse;
+    private double mouseVx, mouseVy;
+
     // ---- 입력 (EDT 가 쓰고 루프가 읽음) ----
     private volatile ScreenPoint mouse;
     private volatile Viewport viewport = new Viewport(1280, 720);
     /** 테스트용: 마우스 대신 쓸 월드 목표. null 이면 마우스 사용 */
     private volatile Point2D.Double aimOverride;
+    private volatile double[] aimOverrideVel = {0, 0};
 
     // ---- 밖으로 내놓는 값 (불변 객체, 아무 스레드에서 읽기) ----
     private volatile MapData map;
@@ -117,6 +122,8 @@ public class PotClimbGame implements ClimbGame {
             pendingTeleport = null;
             pendingKeys.clear();
             mouse = null;
+            prevMouse = null;
+            mouseVx = mouseVy = 0;
             map = m;
             camera = follower.current(v.height());
             publishLocked();
@@ -189,7 +196,11 @@ public class PotClimbGame implements ClimbGame {
                     waited = true;
                 }
                 if (loopThread != me) return;
-                if (waited) next = System.nanoTime(); // 멈췄다 다시 시작하면 시간을 새로 센다
+                if (waited) {
+                    next = System.nanoTime(); // 멈췄다 다시 시작하면 시간을 새로 센다
+                    prevMouse = null;         // 컷신 동안 움직인 마우스를 한꺼번에 속도로 치지 않게
+                    mouseVx = mouseVy = 0;
+                }
                 events = safeTickLocked();
             }
             afterTick(events);
@@ -228,9 +239,15 @@ public class PotClimbGame implements ClimbGame {
         }
     }
 
-    /** 테스트용: 마우스 대신 망치가 가리킬 월드 좌표. null 이면 다시 마우스를 쓴다 */
+    /** 테스트용: 마우스 대신 망치가 가리킬 월드 좌표. null 이면 다시 마우스를 쓴다 (마우스 속도는 0 으로 봄) */
     void setAimWorld(Point2D.Double aim) {
+        setAimWorld(aim, 0, 0);
+    }
+
+    /** 테스트용: 망치 목표와 함께 "마우스를 움직이는 속도"(m/s)도 준다 (마우스 직결까지 흉내) */
+    void setAimWorld(Point2D.Double aim, double mouseVx, double mouseVy) {
         aimOverride = aim;
+        aimOverrideVel = new double[] {mouseVx, mouseVy};
     }
 
     // ==================================================================
@@ -252,7 +269,8 @@ public class PotClimbGame implements ClimbGame {
         if (!atSummit) {
             // ② 망치 목표, ③ 물리
             Point2D.Double aim = currentAim();
-            world.step(aim.x, aim.y);
+            updateMouseVelocityLocked();
+            world.step(aim.x, aim.y, mouseVx, mouseVy);
             // ④ 체크포인트
             checkCheckpointsLocked(events);
             fellOutCheckLocked();
@@ -279,6 +297,42 @@ public class PotClimbGame implements ClimbGame {
             System.err.println("[game] 콜백 처리 중 오류: " + e);
             e.printStackTrace();
         }
+    }
+
+    /**
+     * 마우스 직결용: 이번 틱에 마우스가 화면에서 움직인 속도를 월드 단위(m/s)로 구한다.
+     * 화면 좌표만 보므로 몸이나 카메라가 움직여도 마우스를 안 움직이면 0 이다
+     * (월드 목표의 변화로 구하면 몸이 움직인 것을 마우스를 움직인 것으로 착각해 스스로 커지는 되먹임이 생긴다).
+     * 마우스가 창 밖에서 들어오는 등 한 번에 크게 튀면 그 틱은 0 으로 본다(갑자기 튕겨 나가지 않게).
+     */
+    private void updateMouseVelocityLocked() {
+        ScreenPoint m = mouse;
+        CameraView cam = camera;
+        if (aimOverride != null) { // 테스트가 직접 준 값
+            double[] v = aimOverrideVel;
+            mouseVx = v[0];
+            mouseVy = v[1];
+            return;
+        }
+        if (m == null || cam == null) {
+            prevMouse = m;
+            mouseVx = mouseVy = 0;
+            return;
+        }
+        double rawX = 0, rawY = 0;
+        if (prevMouse != null) {
+            double dx = m.x() - prevMouse.x(), dy = m.y() - prevMouse.y();
+            boolean jump = Math.hypot(dx, dy) > viewport.height() * 0.25;
+            if (!jump) {
+                double ppm = cam.pixelsPerMeter();
+                rawX = dx / ppm / ClimbWorld.DT;
+                rawY = -dy / ppm / ClimbWorld.DT; // 화면은 y 아래가 +, 월드는 위가 +
+            }
+        }
+        // 마우스 이벤트가 틱마다 고르게 오지 않으니 반씩 섞어 부드럽게
+        mouseVx = 0.5 * mouseVx + 0.5 * rawX;
+        mouseVy = 0.5 * mouseVy + 0.5 * rawY;
+        prevMouse = m;
     }
 
     /** 마우스 화면 좌표 → 월드 좌표. 마우스를 아직 안 움직였으면 몸 옆에 망치를 둔다 */
@@ -329,6 +383,8 @@ public class PotClimbGame implements ClimbGame {
     private void teleportLocked(double x, double y) {
         if (world == null || atSummit) return; // 정상에서는 상대를 기다리며 고정
         world.teleport(x, y);
+        prevMouse = null; // 순간이동은 마우스를 움직인 게 아니므로 직결 속도를 0 으로
+        mouseVx = mouseVy = 0;
     }
 
     private void handleKeyLocked(int keyCode) {

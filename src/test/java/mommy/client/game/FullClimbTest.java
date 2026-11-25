@@ -45,21 +45,37 @@ class FullClimbTest {
         List<PlayerState> trail = new ArrayList<>();
         StringBuilder log = new StringBuilder();
 
-        for (PizzeriaMap.Step st : PizzeriaMap.route()) {
-            if (game.isAtSummit()) break;
-            boolean done = false;
-            for (int attempt = 0; attempt < 3 && !done && !game.isAtSummit(); attempt++) {
-                approach(game, st, trail);
-                double gap = (st.faceX() - game.getLocalState().x()) * st.dir();
-                play(game, ClimbBot.ledgeClimb(st.dir(), st.rise(), gap), ClimbBot.LEDGE_CLIMB_SECONDS, trail);
-                PlayerState s = game.getLocalState();
-                done = game.isAtSummit() || Math.abs(s.y() - (st.toTop() + GameConfig.POT_RADIUS)) < 0.2;
-                log.append(String.format("%s 시도%d: 거리 %.2f 에서 → (%.2f, %.2f) %s%n", st.name(), attempt + 1,
-                        gap, s.x(), s.y(), done ? "성공" : "다시"));
+        // 사람처럼 오른다: 턱 하나를 오르고, 실패해서 아래 단으로 떨어지면 "지금 서 있는 단"부터 다시 오른다.
+        // (11주차에 망치를 단단하게 바꾼 뒤, 굴뚝에서 한 단 떨어지면 같은 턱만 3번 시도하다 멈추던 것을 고쳤다)
+        List<PizzeriaMap.Step> route = PizzeriaMap.route();
+        int i = 0;
+        int tries = 0, falls = 0;
+        int maxTries = route.size() * 3;
+        while (i < route.size() && !game.isAtSummit() && tries < maxTries) {
+            PizzeriaMap.Step st = route.get(i);
+            approach(game, st, trail);
+            double gap = (st.faceX() - game.getLocalState().x()) * st.dir();
+            play(game, ClimbBot.ledgeClimb(st.dir(), st.rise(), gap), ClimbBot.LEDGE_CLIMB_SECONDS, trail);
+            tries++;
+            PlayerState s = game.getLocalState();
+            boolean done = game.isAtSummit() || Math.abs(s.y() - (st.toTop() + GameConfig.POT_RADIUS)) < 0.2;
+            log.append(String.format("%s: 거리 %.2f 에서 → (%.2f, %.2f) %s%n", st.name(), gap, s.x(), s.y(),
+                    done ? "성공" : "다시"));
+            if (done) {
+                i++;
+                continue;
             }
-            if (!done && !game.isAtSummit()) break;
+            // 실패: 자세를 가다듬고 지금 높이에 맞는 단을 찾는다 (떨어졌으면 그 아래 단부터)
+            play(game, new double[][] {{0, ClimbBot.READY_X * st.dir(), ClimbBot.READY_Y}}, 1.0, trail);
+            int now = stepStandingOn(route, game.getLocalState());
+            if (now >= 0 && now < i) {
+                falls++;
+                log.append(String.format("  → %s 단으로 떨어짐, 거기서 다시%n", route.get(now).name()));
+            }
+            if (now >= 0) i = now;
         }
         System.out.print(log);
+        System.out.printf("%s 턱 오르기 시도 %d번, 떨어짐 %d번%n", role, tries, falls);
 
         File dir = new File("build/gameplay");
         dir.mkdirs();
@@ -72,6 +88,21 @@ class FullClimbTest {
     }
 
     /** 턱 앞면에서 0.45~1.7 m 가 될 때까지 걷는다 (ClimbBot 턱 오르기가 되는 거리) */
+    /** 지금 몸이 서 있는 단(그 단에서 다음 턱을 오르는 경로 단계)의 번호. 못 찾으면 -1 */
+    private static int stepStandingOn(List<PizzeriaMap.Step> route, PlayerState s) {
+        int best = -1;
+        double bestErr = 0.25;
+        for (int k = 0; k < route.size(); k++) {
+            PizzeriaMap.Step st = route.get(k);
+            double err = Math.abs(s.y() - (st.fromTop() + GameConfig.POT_RADIUS));
+            if (err < bestErr) {
+                bestErr = err;
+                best = k;
+            }
+        }
+        return best;
+    }
+
     private void approach(PotClimbGame game, PizzeriaMap.Step st, List<PlayerState> trail) {
         for (int i = 0; i < 12; i++) {
             double gap = (st.faceX() - game.getLocalState().x()) * st.dir();

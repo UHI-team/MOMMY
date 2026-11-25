@@ -42,17 +42,19 @@ public final class Tuning {
         // ---- 망치 ----
         HEAD_MASS("망치", "망치 무게", "kg", 0.5, 8, 0.1, ClimbWorld.HEAD_DENSITY * HEAD_AREA,
                 "무거우면 묵직하고 휘두를 때 몸이 더 흔들린다"),
-        AIM_GAIN("망치", "망치 따라오는 빠르기", "/s", 2, 25, 0.5, ClimbWorld.AIM_GAIN,
-                "작으면 마우스를 느릿하게 따라온다(묵직), 크면 바로 붙는다(가벼움)"),
-        MAX_HAMMER_SPEED("망치", "망치 최고 속도", "m/s", 2, 15, 0.5, ClimbWorld.MAX_HAMMER_SPEED,
+        FEED_FORWARD("망치", "마우스 직결", "", 0, 1, 0.05, ClimbWorld.FEED_FORWARD,
+                "1 이면 마우스를 움직인 만큼 망치(막히면 몸)가 그대로 움직인다(항아리 게임 느낌). 0 이면 느리게 쫓아감"),
+        AIM_GAIN("망치", "망치 따라오는 빠르기", "/s", 2, 80, 1, ClimbWorld.AIM_GAIN,
+                "남은 거리를 메우는 빠르기. 크면 망치가 마우스 점에 딱 붙는다(직결과 함께 쓰면 단단한 막대 느낌)"),
+        MAX_HAMMER_SPEED("망치", "망치 최고 속도", "m/s", 2, 30, 0.5, ClimbWorld.MAX_HAMMER_SPEED,
                 "휘둘러 튕겨 오르는 세기의 상한"),
-        MAX_HAMMER_FORCE("망치", "팔 힘", "N", 200, 1500, 10, ClimbWorld.MAX_HAMMER_FORCE,
+        MAX_HAMMER_FORCE("망치", "팔 힘", "N", 200, 5000, 50, ClimbWorld.MAX_HAMMER_FORCE,
                 "몸 전체 무게(약 270N)보다 커야 짚고 몸을 들어 올릴 수 있다"),
         HEAD_FRICTION("망치", "망치 마찰", "", 0, 3, 0.05, ClimbWorld.HEAD_FRICTION,
                 "망치가 바위에 걸리는 정도"),
         GRIP_STRENGTH("망치", "붙잡기 세기", "", 0, 1, 0.05, ClimbWorld.GRIP_STRENGTH,
                 "망치가 바위 윗면에 얹혔을 때 미끄러짐을 되돌리는 정도. 0 이면 마찰만"),
-        GRIP_MAX_FORCE("망치", "붙잡기 최대 힘", "N", 0, 1500, 10, ClimbWorld.GRIP_MAX_FORCE,
+        GRIP_MAX_FORCE("망치", "붙잡기 최대 힘", "N", 0, 5000, 50, ClimbWorld.GRIP_MAX_FORCE,
                 "이보다 세게 끌면 결국 미끄러진다. 팔 힘보다 크면 거의 안 미끄러짐"),
         // ---- 몸통 ----
         POT_MASS("몸통", "몸통 무게", "kg", 8, 60, 0.5, defaultPotMass(),
@@ -174,6 +176,52 @@ public final class Tuning {
     public synchronized void resetToDefaults() {
         for (Param p : Param.values()) values[p.ordinal()] = p.defaultValue;
         version++;
+    }
+
+    /**
+     * 빠른 설정. 손맛을 바로 비교해 볼 수 있게 묶어 둔 값들 (나머지는 기본값).
+     *
+     *   예전 느낌 : 11주차 처음 버전. 망치가 마우스를 천천히 쫓아가는 물렁한 스프링 (직결 끔)
+     *   기본      : 마우스 직결 + 남은 오차는 부드럽게. 봇이 맵 전체를 오를 수 있는 값
+     *   단단하게  : 마우스 직결 + 강하게 붙는 망치. 항아리 게임처럼 손에 쥔 막대 느낌, 대신 세게 휘두르면 크게 튕김
+     */
+    public enum Preset {
+        OLD("예전 느낌"),
+        DEFAULT("기본"),
+        STIFF("단단하게 (항아리 게임)");
+
+        public final String label;
+
+        Preset(String label) {
+            this.label = label;
+        }
+    }
+
+    public synchronized void applyPreset(Preset preset) {
+        resetToDefaults();
+        switch (preset) {
+            case OLD -> {
+                put(Param.FEED_FORWARD, 0);
+                put(Param.HEAD_MASS, 15 * HEAD_AREA);
+                put(Param.AIM_GAIN, 14);
+                put(Param.MAX_HAMMER_SPEED, 8.5);
+                put(Param.MAX_HAMMER_FORCE, 560);
+                put(Param.GRIP_STRENGTH, 0);
+                put(Param.GRIP_MAX_FORCE, 0);
+                put(Param.POT_FRICTION, 0.8);
+            }
+            case STIFF -> {
+                put(Param.FEED_FORWARD, 1);
+                put(Param.AIM_GAIN, 20);
+                put(Param.MAX_HAMMER_SPEED, 15);
+                put(Param.MAX_HAMMER_FORCE, 2500);
+                put(Param.GRIP_STRENGTH, 1);
+                put(Param.GRIP_MAX_FORCE, 2500);
+            }
+            case DEFAULT -> {
+                // resetToDefaults() 로 끝
+            }
+        }
     }
 
     /** "키=값" 줄들 (저장 파일 내용, [값 복사] 내용) */

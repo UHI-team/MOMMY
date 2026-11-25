@@ -30,7 +30,7 @@ import javax.swing.JSlider;
  *   │ 망치 무게        [────●──────]  3.1 kg  (기본 3.1 kg) │
  *   │   무거우면 묵직하고 ...                              │
  *   └──────────────────────────────────────────────┘
- *   [기본값으로] [저장] [값 복사]   저장함: .../tuning.properties
+ *   빠른 설정: [예전 느낌] [기본] [단단하게]      [저장] [값 복사]   저장함: .../tuning.properties
  *
  * 창(TuningWindow)과 분리해 두어서 화면 없이도 테스트에서 그려 볼 수 있다.
  *
@@ -75,15 +75,24 @@ public class TuningPanel extends JPanel {
             });
             addRow(box, p, box.getComponentCount() / 4);
         }
+        // 빠른 설정: 묶어 둔 값으로 한 번에 바꿔서 손맛을 비교해 본다
+        JPanel presets = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        presets.setBorder(BorderFactory.createTitledBorder("빠른 설정 (눌러서 바로 비교해 보기)"));
+        presets.setAlignmentX(LEFT_ALIGNMENT);
+        for (Tuning.Preset preset : Tuning.Preset.values()) {
+            JButton b = new JButton(preset.label);
+            b.addActionListener(e -> {
+                tuning.applyPreset(preset);
+                refresh();
+                status.setText("'" + preset.label + "' 으로 바꿨습니다 (저장해야 다음에도 유지)");
+            });
+            presets.add(b);
+        }
+        groups.add(presets, 1);
+
         for (JPanel box : boxes.values()) groups.add(box);
         add(groups, BorderLayout.CENTER);
 
-        JButton reset = new JButton("기본값으로");
-        reset.addActionListener(e -> {
-            tuning.resetToDefaults();
-            refresh();
-            status.setText("기본값으로 돌렸습니다 (저장해야 다음에도 유지)");
-        });
         JButton save = new JButton("저장");
         save.addActionListener(e -> {
             try {
@@ -101,7 +110,6 @@ public class TuningPanel extends JPanel {
         });
 
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
-        buttons.add(reset);
         buttons.add(save);
         buttons.add(copy);
         status.setForeground(HELP);
