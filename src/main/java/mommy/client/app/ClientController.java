@@ -448,6 +448,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     private void endGameLocally() {
         inGame = false;
         climbing = false;
+        mashActive = false;
         currentScene = null;
         net.stopStateStream();
         net.clearOpponent();
