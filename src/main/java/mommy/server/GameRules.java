@@ -4,7 +4,7 @@ import mommy.common.GameConfig;
 import mommy.common.PlayerState;
 
 /**
- * 서버 판정 규칙 모음 (docs/protocol.md 4장). 숫자는 모두 GameConfig 에서 가져온다.
+ * 서버 판정 규칙 모음 (docs/protocol.md 4장·6장). 숫자는 모두 GameConfig 에서 가져온다.
  *
  * 여기 있는 메서드는 소켓도 락도 모르는 "계산만 하는" 함수라서
  * 서버를 띄우지 않고도 단위 테스트로 확인할 수 있다(GameRulesTest).
@@ -19,10 +19,8 @@ public final class GameRules {
     /** 실수 비교 여유. 5.3 - 4.3 = 0.9999999999999996 처럼 1.0 이 살짝 모자라게 나오는 것을 막는다. */
     private static final double EPSILON = 1e-6;
 
-    /** 인형은 더 낮은 사람의 현재 위치에서 오른쪽으로 이만큼 (m) */
-    public static final double DOLL_OFFSET_X = 1.5;
-    /** 인형은 더 낮은 사람의 현재 위치에서 위로 이만큼 (m) */
-    public static final double DOLL_OFFSET_Y = 1.0;
+    /** 협동 장치 id 최대 길이 (클라이언트 맵의 장치 이름, 예: gate2) */
+    public static final int DEVICE_ID_MAX = 32;
 
     // ------------------------------------------------------------------
     // 로그인
@@ -75,22 +73,65 @@ public final class GameRules {
     }
 
     // ------------------------------------------------------------------
-    // 인형 위협
+    // 박사의 인형 (12주차)
     // ------------------------------------------------------------------
 
     /**
      * 인형을 내보낼 때인지.
      *   - 마지막으로 누군가 1m 이상 올라간 때(idleSinceMs)부터 idleMs 이상 지났고
-     *   - 지난 인형이 나온 뒤 THREAT_COOLDOWN_SECONDS(20초)도 지났으면 true.
+     *   - 지난 인형이 사라진 뒤 THREAT_COOLDOWN_SECONDS(20초)도 지났으면 true.
      *
-     * @param lastThreatMs 지난 인형이 나온 시각. 한 번도 안 나왔으면 음수
+     * @param lastDollGoneMs 지난 인형이 사라진 시각(밀어냄·도망침·다시 시작). 한 번도 없었으면 음수
      */
-    public static boolean threatDue(long nowMs, long idleSinceMs, long lastThreatMs, long idleMs) {
+    public static boolean dollDue(long nowMs, long idleSinceMs, long lastDollGoneMs, long idleMs) {
         if (nowMs - idleSinceMs < idleMs) {
             return false;
         }
         long cooldownMs = GameConfig.THREAT_COOLDOWN_SECONDS * 1000L;
-        return lastThreatMs < 0 || nowMs - lastThreatMs >= cooldownMs;
+        return lastDollGoneMs < 0 || nowMs - lastDollGoneMs >= cooldownMs;
+    }
+
+    /**
+     * 구간 = 도착한 체크포인트 수 (0~3). 체크포인트 번호를 0~STORY_CHECKPOINTS 로 자른 값이다.
+     * 인형 종류·빠르기·필요 연타 수가 구간으로 정해진다(올라갈수록 어렵다).
+     * 게임오버 뒤 돌아갈 세이브 포인트도 이걸로 자른다(정상 4 는 세이브 포인트가 아니므로).
+     */
+    public static int section(int checkpoint) {
+        return Math.max(0, Math.min(checkpoint, GameConfig.STORY_CHECKPOINTS));
+    }
+
+    /** 구간의 인형 종류: 0 RABBIT, 1 PORCELAIN, 2 SLICE, 3 ROLYPOLY */
+    public static String dollKind(int section) {
+        String[] kinds = GameConfig.DOLL_KINDS;
+        return kinds[Math.max(0, Math.min(section, kinds.length - 1))];
+    }
+
+    /** 인형 빠르기 (m/s) = 0.9 + 0.25 × 구간 */
+    public static double dollSpeed(int section) {
+        return GameConfig.DOLL_SPEED_BASE + GameConfig.DOLL_SPEED_PER_SECTION * section;
+    }
+
+    /** 밀어내는 데 필요한 연타 수 (두 사람 합) = 24 + 10 × 구간 */
+    public static int mashRequired(int section) {
+        return GameConfig.MASH_BASE + GameConfig.MASH_PER_SECTION * section;
+    }
+
+    // ------------------------------------------------------------------
+    // 협동 장치 (12주차)
+    // ------------------------------------------------------------------
+
+    /**
+     * 협동 장치 id 검사 (SWITCH|장치id|1/0).
+     * @return 문제가 없으면 null, 있으면 ERROR 에 넣을 이유
+     */
+    public static String deviceIdProblem(String deviceId) {
+        if (deviceId == null || deviceId.isBlank()) {
+            return "장치 id 가 비어 있습니다";
+        }
+        if (deviceId.length() > DEVICE_ID_MAX) {
+            return "장치 id 는 " + DEVICE_ID_MAX + "자까지입니다";
+        }
+        return null;
     }
 
     // ------------------------------------------------------------------

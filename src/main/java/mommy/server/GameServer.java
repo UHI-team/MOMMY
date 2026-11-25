@@ -16,16 +16,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+import mommy.common.GameConfig;
 import mommy.common.Protocol;
 import mommy.common.RoomSummary;
 
 /**
- * 게임 서버 본체. 서버 소켓, 접속한 사람 목록, 방 목록, 1초 타이머를 가진다.
+ * 게임 서버 본체. 서버 소켓, 접속한 사람 목록, 방 목록, 방 타이머(0.1초)를 가진다.
  *
  * 스레드 구조 (자세한 그림은 docs/server.md)
  *   - AcceptServer 스레드 1개 : accept() 반복, 접속마다 UserService 스레드를 만든다.
  *   - UserService 스레드 (사람마다 1개) : readUTF() 반복, 명령 처리.
- *   - RoomTimer 스레드 1개 : 1초마다 모든 방의 tick() (인형 위협, STATE 로그 요약).
+ *   - RoomTimer 스레드 1개 : 0.1초마다 모든 방의 tick() (박사의 인형 움직임·연타 시간·게임오버 화면 시간,
+ *                           정체 판정, STATE 로그 요약).
  *
  * 동시성: 사람·방 목록은 이 객체의 락(synchronized 메서드)으로 보호한다.
  *   락 순서는 "서버 → 방 → 사용자 송신" 하나뿐이다. 서버 락 안에서 방 메서드를 부를 수는 있지만
@@ -35,13 +37,16 @@ import mommy.common.RoomSummary;
  */
 public class GameServer {
 
-    /** 방 타이머 주기 (ms) */
-    private static final long TICK_MS = 1000;
+    /**
+     * 방 타이머 주기 (ms) = 1000 / DOLL_UPDATE_HZ = 100ms.
+     * 인형 위치(DOLL)를 초당 10번 보내야 해서 12주차에 1초에서 0.1초로 줄였다.
+     */
+    private static final long TICK_MS = 1000 / GameConfig.DOLL_UPDATE_HZ;
 
     private final int requestedPort;
     private final int threatIdleSeconds;
     private final ServerLog log;
-    /** 1초 타이머를 돌릴지. 테스트에서 Room.tick 을 직접 부를 때만 false */
+    /** 방 타이머를 돌릴지. 테스트에서 Room.tick 을 직접 부를 때만 false */
     private final boolean runTimer;
 
     private volatile ServerSocket serverSocket; // 창(EDT)에서도 getPort() 로 읽음
@@ -61,14 +66,14 @@ public class GameServer {
 
     /**
      * @param port              포트. 0 이면 운영체제가 빈 포트를 골라 준다(테스트용, getPort() 로 확인)
-     * @param threatIdleSeconds 인형 위협 정체 시간(초). 보통 GameConfig.THREAT_IDLE_SECONDS
+     * @param threatIdleSeconds 인형 정체 시간(초). 보통 GameConfig.THREAT_IDLE_SECONDS
      * @param log               로그
      */
     public GameServer(int port, int threatIdleSeconds, ServerLog log) {
         this(port, threatIdleSeconds, log, true);
     }
 
-    /** 테스트용: runTimer 가 false 면 1초 타이머를 돌리지 않는다(테스트가 Room.tick 을 직접 부름) */
+    /** 테스트용: runTimer 가 false 면 방 타이머를 돌리지 않는다(테스트가 Room.tick 을 직접 부름) */
     GameServer(int port, int threatIdleSeconds, ServerLog log, boolean runTimer) {
         this.requestedPort = port;
         this.threatIdleSeconds = threatIdleSeconds;
@@ -234,7 +239,7 @@ public class GameServer {
     // 타이머
     // ==================================================================
 
-    /** 1초마다: 모든 방의 tick (인형 위협, STATE 로그 요약) */
+    /** 0.1초마다: 모든 방의 tick (박사의 인형·연타·게임오버 화면 시간, STATE 로그 요약) */
     private void tickRooms() {
         long now = Room.now();
         for (Room r : roomsCopy()) { // 서버 락은 복사할 때만 잡고, 방 락은 하나씩

@@ -22,7 +22,7 @@ import mommy.common.SceneId;
  *   3. 연결이 끊기면 LEAVE 와 똑같이 방에서 빼고 닉네임을 풀어 준다.
  *
  * 보내기(send)는 synchronized 로 한 번에 하나씩만 한다. 내 스레드뿐 아니라 상대 스레드(STATE 중계),
- * 타이머 스레드(THREAT)도 나에게 보내기 때문에, 동시에 writeUTF 하면 두 메시지의 바이트가 섞일 수 있다.
+ * 타이머 스레드(DOLL 위치, RESPAWN)도 나에게 보내기 때문에, 동시에 writeUTF 하면 두 메시지의 바이트가 섞일 수 있다.
  *
  * 담당: 서버팀
  */
@@ -124,7 +124,8 @@ public class UserService extends Thread {
             sendError(Protocol.ERR_BAD_REQUEST, "빈 메시지");
             return;
         }
-        if (!m.is(Protocol.STATE)) { // STATE 는 초당 30번이라 방에서 몇 초마다 개수만 요약
+        // STATE 는 초당 30번이라 방에서 몇 초마다 개수만 요약, MASH 는 연타라 방에서 결과 때 횟수만 찍는다
+        if (!m.is(Protocol.STATE) && !m.is(Protocol.MASH)) {
             server.log(label() + " → " + line);
         }
         try {
@@ -159,6 +160,9 @@ public class UserService extends Thread {
             case Protocol.HELP_REQ -> onHelpRequest();
             case Protocol.HELP_ACCEPT -> onHelpAccept();
             case Protocol.CHAT -> onChat(m);
+            case Protocol.SWITCH -> onSwitch(m);
+            case Protocol.MASH -> onMash();
+            case Protocol.FALL_OUT -> onFallOut(m);
             default -> sendError(Protocol.ERR_BAD_REQUEST, "모르는 명령: " + cmd);
         }
     }
@@ -320,6 +324,37 @@ public class UserService extends Thread {
         Room r = myRoomOrError();
         if (r == null) return;
         r.chat(this, m.argOr(0, ""));
+    }
+
+    // ---------------- 12주차: 협동 장치·연타·떨어짐 ----------------
+    // 셋 다 게임 루프가 보내는 메시지라 방을 나간 직후에 늦게 도착할 수 있다.
+    // 그래서 STATE 처럼 방 밖에서 온 것은 오류 없이 조용히 버린다.
+
+    /** SWITCH|장치id|1/0 (내 망치·몸이 장치의 버튼·발판을 누르기 시작/그만) */
+    private void onSwitch(Message m) {
+        Room r = room;
+        if (r == null) return;
+        String deviceId = m.arg(0).trim();
+        String problem = GameRules.deviceIdProblem(deviceId);
+        if (problem != null) {
+            sendError(Protocol.ERR_BAD_REQUEST, problem);
+            return;
+        }
+        r.switchDevice(this, deviceId, m.boolArg(1));
+    }
+
+    /** MASH (스페이스 한 번) */
+    private void onMash() {
+        Room r = room;
+        if (r == null) return;
+        r.mash(this);
+    }
+
+    /** FALL_OUT|세이브포인트 (어려운 구간에서 세이브 포인트 아래로 떨어짐) */
+    private void onFallOut(Message m) {
+        Room r = room;
+        if (r == null) return;
+        r.fallOut(this, m.intArg(0));
     }
 
     /** 방에 있으면 그 방, 없으면 ERROR|NOT_IN_ROOM 을 보내고 null */

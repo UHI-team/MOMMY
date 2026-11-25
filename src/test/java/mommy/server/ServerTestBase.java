@@ -31,12 +31,12 @@ abstract class ServerTestBase {
     /** twoInRoom() 이 만든 방 번호 */
     protected int roomId;
 
-    /** 인형 위협 정체 시간(초). 위협 테스트만 짧게 바꾼다. */
+    /** 박사의 인형 정체 시간(초). 실제 타이머로 인형을 보는 테스트만 짧게 바꾼다. */
     protected int threatSeconds() {
         return GameConfig.THREAT_IDLE_SECONDS;
     }
 
-    /** 서버의 1초 타이머를 돌릴지. Room.tick 을 직접 부르는 테스트만 false */
+    /** 서버의 방 타이머(0.1초)를 돌릴지. Room.tick 을 직접 부르는 테스트만 false */
     protected boolean runTimer() {
         return true;
     }
@@ -122,6 +122,36 @@ abstract class ServerTestBase {
         from.send(Protocol.state(new PlayerState(x, y, 0, Math.PI / 2, 1.0, 0, 0)));
         to.waitFor(Protocol.STATE, m -> m.intArg(0) == from.id
                 && Math.abs(m.doubleArg(1) - x) < 1e-3 && Math.abs(m.doubleArg(2) - y) < 1e-3);
+    }
+
+    /** twoInRoom() 이 만든 방 (Room.tick 을 직접 부르는 테스트용) */
+    protected Room room() {
+        return server.findRoom(roomId);
+    }
+
+    /** 둘 다 scene 을 다 봤다고 보내고, 두 사람 모두 CLIMB_START 를 받을 때까지 */
+    protected void finishSceneAndClimb(SceneId scene, TestClient a, TestClient b)
+            throws IOException, InterruptedException {
+        bothDone(scene, a, b);
+        a.waitFor(Protocol.CLIMB_START);
+        b.waitFor(Protocol.CLIMB_START);
+    }
+
+    /** 각 클라이언트가 "바로 다음에" 이 메시지를 받는지 (사이에 다른 메시지 없이) */
+    protected static void expectNext(String raw, TestClient... clients) throws InterruptedException {
+        for (TestClient c : clients) {
+            assertEquals(raw, c.next().raw(), c + " 가 받은 다음 메시지");
+        }
+    }
+
+    /**
+     * 적은 순서대로 sync() 해서 아무 메시지도 오지 않았는지 확인한다.
+     * 방금 무언가를 보낸 사람을 먼저 적는다(그 사람의 명령이 처리된 뒤에 상대를 확인하려고).
+     */
+    protected static void expectNothing(TestClient... clients) throws IOException, InterruptedException {
+        for (TestClient c : clients) {
+            assertEquals(List.of(), c.sync(), c + " 에게 메시지가 오면 안 됨");
+        }
     }
 
     protected static void assertScene(Message m, SceneId expected) {

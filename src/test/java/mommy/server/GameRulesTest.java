@@ -1,5 +1,6 @@
 package mommy.server;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -47,12 +48,35 @@ class GameRulesTest {
     }
 
     @Test
-    void threatNeedsIdleTimeAndCooldown() {
+    void sectionDecidesDollKindSpeedAndMashCount() {
+        assertEquals(0, GameRules.section(0));
+        assertEquals(3, GameRules.section(3));
+        assertEquals(3, GameRules.section(GameConfig.SUMMIT_INDEX), "정상(4)은 3으로 자름");
+        assertEquals("RABBIT", GameRules.dollKind(0));
+        assertEquals("PORCELAIN", GameRules.dollKind(1));
+        assertEquals("SLICE", GameRules.dollKind(2));
+        assertEquals("ROLYPOLY", GameRules.dollKind(3));
+        assertEquals(0.9, GameRules.dollSpeed(0), 1e-9);
+        assertEquals(1.65, GameRules.dollSpeed(3), 1e-9);
+        assertEquals(24, GameRules.mashRequired(0));
+        assertEquals(54, GameRules.mashRequired(3));
+    }
+
+    @Test
+    void deviceId() {
+        assertNull(GameRules.deviceIdProblem("gate2"));
+        assertNotNull(GameRules.deviceIdProblem(""));
+        assertNotNull(GameRules.deviceIdProblem("  "));
+        assertNotNull(GameRules.deviceIdProblem("x".repeat(GameRules.DEVICE_ID_MAX + 1)));
+    }
+
+    @Test
+    void dollNeedsIdleTimeAndCooldownAfterLastDollGone() {
         long idle = 45_000;
         long cooldown = GameConfig.THREAT_COOLDOWN_SECONDS * 1000L;
-        assertFalse(GameRules.threatDue(44_999, 0, -1, idle), "아직 45초 안 됨");
-        assertTrue(GameRules.threatDue(45_000, 0, -1, idle), "45초, 처음");
-        assertFalse(GameRules.threatDue(50_000, 0, 45_000, idle), "쿨다운 중");
-        assertTrue(GameRules.threatDue(45_000 + cooldown, 0, 45_000, idle), "쿨다운 끝");
+        assertFalse(GameRules.dollDue(44_999, 0, -1, idle), "아직 45초 안 됨");
+        assertTrue(GameRules.dollDue(45_000, 0, -1, idle), "45초, 처음");
+        assertFalse(GameRules.dollDue(50_000, 0, 45_000, idle), "지난 인형이 사라진 뒤 쿨다운 중");
+        assertTrue(GameRules.dollDue(45_000 + cooldown, 0, 45_000, idle), "쿨다운 끝");
     }
 }
