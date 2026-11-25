@@ -30,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import mommy.client.api.NetEventListener;
+import mommy.common.GameConfig;
 import mommy.common.Message;
 import mommy.common.PlayerState;
 import mommy.common.Protocol;
@@ -345,8 +346,211 @@ class ServerConnectionTest {
     }
 
     // ==================================================================
+    // 12주차: 협동 장치·박사의 인형·연타·게임오버
+    // ==================================================================
+
+    @Test
+    void week12SendsGoOutAsExactLinesFromAnyThread() throws Exception {
+        FakeServer server = connectToFakeServer();
+
+        // SWITCH·FALL_OUT 은 게임 루프 스레드에서, MASH 는 EDT(스페이스 키)에서 불린다
+        Thread gameLoop = new Thread(() -> {
+            net.sendSwitch("gate2", true);
+            net.sendSwitch("lift1", false);
+        }, "test-game-loop");
+        gameLoop.start();
+        gameLoop.join(2000);
+        SwingUtilities.invokeAndWait(net::sendMash);
+        net.sendFallOut(2);
+        net.sendSwitch("", true);    // 장치id 가 비면 보내지 않는다
+        net.sendSwitch(null, false);
+        net.sendChat("끝");           // 이게 도착하면 앞의 것은 다 처리된 것
+
+        assertEquals("SWITCH|gate2|1", server.next());
+        assertEquals("SWITCH|lift1|0", server.next());
+        assertEquals("MASH", server.next());
+        assertEquals("FALL_OUT|2", server.next());
+        assertEquals("CHAT|끝", server.next(), "빈 장치id 로 SWITCH 가 나감");
+    }
+
+    @Test
+    void mashBurstOf40AllGoOutInOrderWhileStateStreams() throws Exception {
+        FakeServer server = connectToFakeServer();
+        // 실제 등반 중처럼 STATE 가 초당 30번 사이사이 끼어 나가는 상태에서 연타
+        net.startStateStream(() -> new PlayerState(1, 2, 0, 0, 1, 0, 0));
+        assertNotNull(server.nextState(1000));
+
+        net.sendSwitch("gate2", true);
+        long[] tookNanos = new long[1];
+        SwingUtilities.invokeAndWait(() -> { // 스페이스 연타는 EDT 에서 온다
+            long start = System.nanoTime();
+            for (int i = 0; i < 40; i++) {
+                net.sendMash();
+                if (i == 19) net.sendFallOut(1); // 가운데 다른 메시지를 끼워 순서가 지켜지는지 본다
+            }
+            tookNanos[0] = System.nanoTime() - start;
+        });
+        net.sendSwitch("gate2", false);
+
+        List<String> expected = new ArrayList<>();
+        expected.add("SWITCH|gate2|1");
+        for (int i = 0; i < 20; i++) expected.add("MASH");
+        expected.add("FALL_OUT|1");
+        for (int i = 0; i < 20; i++) expected.add("MASH");
+        expected.add("SWITCH|gate2|0");
+
+        List<String> got = new ArrayList<>();
+        for (int i = 0; i < expected.size(); i++) got.add(server.next()); // STATE 는 건너뛰고 센다
+        assertEquals(expected, got, "MASH 가 빠지거나 순서가 바뀜");
+        assertTrue(server.nonStateLines(300).isEmpty(), "MASH 가 더 나감");
+        // 큐에 넣기만 하므로 40번 불러도 EDT 를 거의 붙잡지 않는다 (넉넉히 0.5초)
+        assertTrue(tookNanos[0] < 500_000_000L, "sendMash 40번에 " + tookNanos[0] / 1_000_000 + "ms 걸림");
+    }
+
+    @Test
+    void pendingMashIsNeverMergedAndIsCappedWhenQueueBacksUp() {
+        // 송신 스레드가 네트워크 때문에 막힌 상황 흉내: 큐에 넣기만 한다
+        BlockingQueue<String> queue = new LinkedBlockingQueue<>();
+        queue.add(Protocol.switchState("gate2", true));
+        for (int i = 0; i < 40; i++) {
+            assertTrue(ServerConnection.putMash(queue));
+            // STATE 타이머도 계속 돈다. 밀린 STATE 를 지울 때 MASH 를 같이 지우면 안 된다
+            ServerConnection.putLatestState(queue, Protocol.state(new PlayerState(i, 0, 0, 0, 1, 0, 0)));
+        }
+        queue.add(Protocol.switchState("gate2", false));
+
+        List<String> left = new ArrayList<>(queue);
+        assertEquals(40, count(left, Protocol.mash()), "STATE 를 줄이다가 MASH 가 빠짐: " + left);
+        assertEquals(1, left.stream().filter(l -> l.startsWith("STATE|")).count());
+        assertEquals("SWITCH|gate2|1", left.get(0));
+        assertEquals("SWITCH|gate2|0", left.get(left.size() - 1));
+
+        // 한도(서버가 한 판에 셀 수 있는 70번)까지는 들어가고, 그 뒤로 더 누른 것은 버린다
+        assertEquals(70, ServerConnection.MASH_PENDING_LIMIT);
+        for (int i = 40; i < ServerConnection.MASH_PENDING_LIMIT; i++) assertTrue(ServerConnection.putMash(queue));
+        assertFalse(ServerConnection.putMash(queue), "한도를 넘었는데 MASH 가 들어감");
+        assertEquals(ServerConnection.MASH_PENDING_LIMIT, count(new ArrayList<>(queue), Protocol.mash()));
+        // MASH 가 아무리 밀려도 다른 메시지 자리는 남는다
+        assertTrue(queue.offer(Protocol.sceneDone(SceneId.PUSHED)));
+        // 송신 스레드가 MASH 하나를 보내면 다시 들어간다
+        queue.remove(Protocol.mash());
+        assertTrue(ServerConnection.putMash(queue));
+    }
+
+    @Test
+    void week12MessagesArriveOnEdtWithValuesAndBadOnesAreSkipped() throws Exception {
+        FakeServer server = connectToFakeServer();
+
+        server.send(Protocol.device("gate2", true));
+        server.send("DEVICE|gate2|2");                       // 1/0 이 아님 → 건너뜀
+        server.send("DEVICE||1");                            // 장치id 가 빔 → 건너뜀
+        server.send(Protocol.doll(3, "RABBIT", 12.5, 20.1, 2));
+        server.send("DOLL|3|RABBIT|NaN|20.100|2");           // 좌표가 NaN → 건너뜀
+        server.send("DOLL|3|RABBIT|12.500|Infinity|2");      // 좌표가 무한대 → 건너뜀
+        server.send("DOLL|3|TEDDY|12.500|20.100|2");         // 모르는 인형 종류 → 건너뜀
+        server.send("DOLL|3|RABBIT|12.500|20.100");          // 값이 모자람 → 건너뜀
+        server.send(Protocol.dollGone(3, Protocol.GONE_ESCAPED));
+        server.send("DOLL_GONE|3|EATEN");                    // 모르는 이유 → 건너뜀
+        server.send(Protocol.mashStart(3, 2, 44, 5000));
+        server.send("MASH_START|3|2|0|5000");                // 필요 0 → 건너뜀
+        server.send("MASH_START|3|2|44|-1");                 // 시간이 음수 → 건너뜀
+        server.send(Protocol.mashProgress(17, 44));
+        server.send("MASH_PROGRESS|17");                     // 값이 모자람 → 건너뜀
+        server.send("MASH_PROGRESS|-1|44");                  // 음수 → 건너뜀
+        server.send(Protocol.mashResult(false));
+        server.send("MASH_RESULT|yes");                      // 1/0 이 아님 → 건너뜀
+        server.send(Protocol.fallGameOver(1, 2));
+        server.send("FALL_GAMEOVER|1|-1");                   // 체크포인트 음수 → 건너뜀
+        server.send(Protocol.respawn(0));
+        server.send("RESPAWN|4");                            // 정상(4)으로 되돌아갈 일은 없음 → 건너뜀
+        server.send("RESPAWN|abc");                          // 숫자 아님 → 건너뜀
+        server.send(Protocol.dollGone(3, Protocol.GONE_PUSHED));
+        server.send(Protocol.mashResult(true));
+        server.send(Protocol.device("lift1", false));
+        server.send(Protocol.fallGameOver(2, 0));
+        server.send(Protocol.respawn(3));
+        server.send(Protocol.dollGone(4, Protocol.GONE_RESET));
+
+        String[] expected = {
+                "DEVICE gate2 true",
+                "DOLL 3 RABBIT 12.5 20.1 2",
+                "DOLL_GONE 3 ESCAPED",
+                "MASH_START 3 2 44 5000",
+                "MASH_PROGRESS 17/44",
+                "MASH_RESULT false",
+                "FALL_GAMEOVER 1 2",
+                "RESPAWN 0",
+                "DOLL_GONE 3 PUSHED",
+                "MASH_RESULT true",
+                "DEVICE lift1 false",
+                "FALL_GAMEOVER 2 0",
+                "RESPAWN 3",
+                "DOLL_GONE 4 RESET",
+        };
+        for (String e : expected) {
+            Event ev = recorder.next();
+            assertNotNull(ev, "이벤트가 오지 않음: " + e);
+            assertEquals(e, ev.text());
+            assertTrue(ev.onEdt(), "EDT 가 아닌 스레드에서 불림: " + e);
+        }
+        flushEdt();
+        assertNull(recorder.events.poll(), "건너뛰어야 할 메시지가 리스너로 감");
+        assertTrue(net.isConnected(), "이상한 메시지 때문에 연결이 끊기면 안 됨");
+    }
+
+    @Test
+    void everyDollUpdateReachesListenerInOrderOnEdt() throws Exception {
+        FakeServer server = connectToFakeServer();
+        // 실제로는 초당 10번이지만 몰아서 30개를 보내도 하나도 빠지지 않고 순서대로 와야 한다 (STATE 처럼 버리지 않음)
+        String[] kinds = GameConfig.DOLL_KINDS;
+        for (int i = 0; i < 30; i++) {
+            server.send(Protocol.doll(7, kinds[i % kinds.length], i * 0.1, 5.0 + i * 0.25, 1));
+        }
+        for (int i = 0; i < 30; i++) {
+            Event ev = recorder.next();
+            assertNotNull(ev, i + "번째 DOLL 이 오지 않음");
+            double x = Math.round(i * 0.1 * 1000) / 1000.0; // 소수 셋째 자리로 보내므로
+            assertEquals("DOLL 7 " + kinds[i % kinds.length] + " " + x + " " + (5.0 + i * 0.25) + " 1", ev.text());
+            assertTrue(ev.onEdt());
+        }
+        assertTrue(net.isConnected());
+    }
+
+    @Test
+    void serverCloseDuringMashStillCallsOnDisconnectedOnce() throws Exception {
+        FakeServer server = connectToFakeServer();
+        server.send(Protocol.mashStart(3, 1, 34, 5000));
+        Event start = recorder.next();
+        assertNotNull(start);
+        assertEquals("MASH_START 3 1 34 5000", start.text());
+        for (int i = 0; i < 5; i++) net.sendMash();
+        for (int i = 0; i < 5; i++) assertEquals("MASH", server.next());
+
+        server.closeClient();
+        assertTrue(recorder.disconnected.await(3, TimeUnit.SECONDS), "onDisconnected 가 불리지 않음");
+        assertFalse(net.isConnected());
+
+        // 끊긴 뒤 연타·장치·떨어짐은 예외 없이 무시
+        net.sendMash();
+        net.sendSwitch("gate2", false);
+        net.sendFallOut(1);
+
+        Thread.sleep(200);
+        flushEdt();
+        List<Event> all = recorder.drain();
+        assertEquals(1, all.size(), "끊김 알림은 한 번만: " + all);
+        assertTrue(all.get(0).text().startsWith("DISCONNECTED"));
+        assertTrue(all.get(0).onEdt());
+        assertNetThreadsGone();
+    }
+
+    // ==================================================================
     // 도우미
     // ==================================================================
+
+    private static long count(List<String> lines, String line) {
+        return lines.stream().filter(line::equals).count();
+    }
 
     /** EDT 에 쌓인 일이 다 끝날 때까지 기다린다 */
     private static void flushEdt() throws Exception {
@@ -486,6 +690,46 @@ class ServerConnectionTest {
         }
 
         @Override
+        public void onDeviceState(String deviceId, boolean on) {
+            add("DEVICE " + deviceId + " " + on);
+        }
+
+        @Override
+        public void onDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
+            add("DOLL " + dollId + " " + kind + " " + x + " " + y + " " + targetPlayerId);
+        }
+
+        @Override
+        public void onDollGone(int dollId, String reason) {
+            add("DOLL_GONE " + dollId + " " + reason);
+        }
+
+        @Override
+        public void onMashStart(int dollId, int targetPlayerId, int required, int durationMs) {
+            add("MASH_START " + dollId + " " + targetPlayerId + " " + required + " " + durationMs);
+        }
+
+        @Override
+        public void onMashProgress(int count, int required) {
+            add("MASH_PROGRESS " + count + "/" + required);
+        }
+
+        @Override
+        public void onMashResult(boolean success) {
+            add("MASH_RESULT " + success);
+        }
+
+        @Override
+        public void onFallGameOver(int playerId, int respawnCheckpoint) {
+            add("FALL_GAMEOVER " + playerId + " " + respawnCheckpoint);
+        }
+
+        @Override
+        public void onRespawn(int checkpointIndex) {
+            add("RESPAWN " + checkpointIndex);
+        }
+
+        @Override
         public void onDisconnected(String reason) {
             add("DISCONNECTED " + reason);
             disconnected.countDown();
@@ -548,6 +792,18 @@ class ServerConnectionTest {
                 if (line != null && line.startsWith("STATE|")) return line;
             }
             return null;
+        }
+
+        /** durationMs 동안 받은 STATE 가 아닌 메시지 */
+        List<String> nonStateLines(long durationMs) throws InterruptedException {
+            List<String> lines = new ArrayList<>();
+            long deadline = System.currentTimeMillis() + durationMs;
+            long left;
+            while ((left = deadline - System.currentTimeMillis()) > 0) {
+                String line = received.poll(left, TimeUnit.MILLISECONDS);
+                if (line != null && !line.startsWith("STATE|")) lines.add(line);
+            }
+            return lines;
         }
 
         /** durationMs 동안 받은 STATE 개수 */
