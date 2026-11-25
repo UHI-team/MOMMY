@@ -29,13 +29,16 @@ import mommy.client.game.map.BasementCliffMap.RouteStep;
 import mommy.common.GameConfig;
 
 /**
- * 새 맵 BasementCliffMap 검사 (창 없이).
+ * 맵 BasementCliffMap 검사 (창 없이).
  * <ul>
- *   <li>다각형: 단순(자기 교차 없음), 넓이 &gt; 0, 맵 안, dyn4j 볼록 분해 가능</li>
- *   <li>망치 끼임: 격자(2.5 cm)로 훑어 0.15~0.6 m 폭에 0.5 m 넘게 깊은 틈, 0.15 m 보다 좁은 깊은 금, 0.1 m 보다 얇은 가시가 없음</li>
+ *   <li>다각형: 단순(자기 교차 없음), 넓이 &gt; 0, 맵 안, dyn4j 볼록 분해 가능 (협동 장치 모양 포함)</li>
+ *   <li>망치 끼임: 격자(2.5 cm)로 훑어 0.15~0.6 m 폭에 0.5 m 넘게 깊은 틈, 0.15 m 보다 좁은 깊은 금, 0.1 m 보다 얇은 가시가 없음.
+ *       장치를 모두 끈 지형·모두 켠 지형 두 경우를 다 본다</li>
  *   <li>스폰·체크포인트: 몸 상자가 지형 밖, 바로 아래 땅, 체크포인트 번호 순서대로 높아짐, 턱이 넓음</li>
- *   <li>의도한 길(route): 서는 자리 유효, 망치 닿는 거리, 걷는 구간 턱 높이·머리 위 공간, 떨어지면 받쳐 주는 턱</li>
+ *   <li>의도한 길(route): 서는 자리 유효, 망치 닿는 거리(1.65 m 이하), 걷는 구간 턱 높이·머리 위 공간.
+ *       장치 걸음은 그 장치를 켠 지형으로 본다</li>
  * </ul>
+ * 협동 장치·어려운 곳·소프트락은 {@link MapCoopTest}, 실제 물리로 떨어뜨려 보기는 {@link MapFallTest}.
  * 미리보기 그림은 {@link #writePreviewImages()} 가 build/map/ 에 저장한다.
  *
  * 담당: 맵팀
@@ -44,18 +47,33 @@ class BasementCliffMapTest {
 
     /** 격자 칸 크기 (m) */
     private static final double RES = 0.025;
-    /** 망치 머리가 닿는 최대 거리 (몸 기준점 → 머리 중심). 원래 2.55 m 에서 0.1 m 여유 */
-    private static final double REACH = GameConfig.HAMMER_MAX_LEN - 0.1;
+    /** 길의 망치 걸 곳까지 최대 거리 (몸 기준점 → 머리 중심). 망치 최대 1.93 m 에서 0.28 m 여유 */
+    static final double REACH = 1.65;
 
     private static MapData map;
     private static List<RouteStep> route;
-    private static MapRaster raster;
+    /** 장치를 모두 끈 지형(꺼짐 모양 포함)과 모두 켠 지형의 격자 */
+    private static MapRaster raster, rasterOn;
 
     @BeforeAll
     static void build() {
         map = BasementCliffMap.create();
         route = BasementCliffMap.route();
-        raster = new MapRaster(map, RES);
+        raster = new MapRaster(withSolids(map, List.of()), RES);
+        List<String> all = new ArrayList<>();
+        for (MapData.Device d : map.devices()) all.add(d.id());
+        rasterOn = new MapRaster(withSolids(map, all), RES);
+    }
+
+    /** 장치 상태를 지형에 넣은 MapData (격자·미리보기용) */
+    static MapData withSolids(MapData m, List<String> on) {
+        return new MapData(m.width(), m.height(), BasementCliffMap.solids(m, on), null, m.decor(), m.checkpoints(),
+                m.momSpawnX(), m.dadSpawnX(), m.spawnY());
+    }
+
+    /** 이 걸음에서 부딪히는 모양 (걸음의 장치만 켜짐) */
+    static List<Shape> solidsFor(RouteStep s) {
+        return BasementCliffMap.solids(map, s.device() == null ? List.of() : List.of(s.device()));
     }
 
     // =====================================================================
@@ -106,8 +124,13 @@ class BasementCliffMapTest {
         // 조작팀이 어느 분해기를 쓰든 되도록 세 가지 모두 확인한다
         Decomposer[] decomposers = {new Bayazit(), new EarClipping(), new SweepLine()};
         int[] pieces = new int[decomposers.length];
-        for (int i = 0; i < map.terrain().size(); i++) {
-            Vector2[] pts = ccw(vertices(map.terrain().get(i)));
+        List<Shape> all = new ArrayList<>(map.terrain());
+        for (MapData.Device d : map.devices()) {
+            if (d.offShape() != null) all.add(d.offShape());
+            if (d.onShape() != null) all.add(d.onShape());
+        }
+        for (int i = 0; i < all.size(); i++) {
+            Vector2[] pts = ccw(vertices(all.get(i)));
             for (int d = 0; d < decomposers.length; d++) {
                 try {
                     List<Convex> out = decomposers[d].decompose(pts);
@@ -127,26 +150,31 @@ class BasementCliffMapTest {
 
     @Test
     void noNarrowDeepGapsWhereHammerHeadCanJam() {
-        float[] depth = raster.narrowDepth(0.15, 0.6);
-        float max = 0;
-        for (float d : depth) max = Math.max(max, d);
-        System.out.printf("[map] 0.15~0.6 m 폭 좁은 곳의 가장 깊은 깊이: %.2f m (기준 0.5 m)%n", max);
-        List<MapRaster.Blob> bad = raster.blobs(depth, 0.5);
-        assertTrue(bad.isEmpty(), "0.15~0.6 m 폭, 0.5 m 넘게 깊은 틈: " + bad);
+        for (MapRaster r : List.of(raster, rasterOn)) {
+            String state = r == raster ? "장치 꺼짐" : "장치 켜짐";
+            float[] depth = r.narrowDepth(0.15, 0.6);
+            float max = 0;
+            for (float d : depth) max = Math.max(max, d);
+            System.out.printf("[map] %s: 0.15~0.6 m 폭 좁은 곳의 가장 깊은 깊이 %.2f m (기준 0.5 m)%n", state, max);
+            List<MapRaster.Blob> bad = r.blobs(depth, 0.5);
+            assertTrue(bad.isEmpty(), state + ": 0.15~0.6 m 폭, 0.5 m 넘게 깊은 틈: " + bad);
+        }
     }
 
     @Test
     void noHairlineCracks() {
         // 0.15 m 원판도 못 들어가는 좁은 곳이 0.3 m 넘게 깊으면 (예: 딱 붙지 않은 조각 사이 금, 아주 좁은 V 홈) 실패
-        boolean[] free = raster.free();
-        boolean[] small = raster.open(free, 0.075, false);
-        float[] d2 = raster.distSq(small, false);
-        float[] depth = new float[free.length];
-        for (int k = 0; k < free.length; k++) {
-            if (free[k] && !small[k]) depth[k] = (float) (Math.sqrt(d2[k]) * raster.res);
+        for (MapRaster r : List.of(raster, rasterOn)) {
+            boolean[] free = r.free();
+            boolean[] small = r.open(free, 0.075, false);
+            float[] d2 = r.distSq(small, false);
+            float[] depth = new float[free.length];
+            for (int k = 0; k < free.length; k++) {
+                if (free[k] && !small[k]) depth[k] = (float) (Math.sqrt(d2[k]) * r.res);
+            }
+            List<MapRaster.Blob> bad = r.blobs(depth, 0.3);
+            assertTrue(bad.isEmpty(), (r == raster ? "장치 꺼짐" : "장치 켜짐") + ": 좁은 금: " + bad);
         }
-        List<MapRaster.Blob> bad = raster.blobs(depth, 0.3);
-        assertTrue(bad.isEmpty(), "좁은 금: " + bad);
     }
 
     @Test
@@ -172,9 +200,11 @@ class BasementCliffMapTest {
 
     @Test
     void noThinSpikes() {
-        float[] depth = raster.thinDepth(0.1);
-        List<MapRaster.Blob> bad = raster.blobs(depth, 0.1);
-        assertTrue(bad.isEmpty(), "0.1 m 보다 얇은 조각: " + bad);
+        for (MapRaster r : List.of(raster, rasterOn)) {
+            float[] depth = r.thinDepth(0.1);
+            List<MapRaster.Blob> bad = r.blobs(depth, 0.1);
+            assertTrue(bad.isEmpty(), (r == raster ? "장치 꺼짐" : "장치 켜짐") + ": 0.1 m 보다 얇은 조각: " + bad);
+        }
     }
 
     // =====================================================================
@@ -190,7 +220,7 @@ class BasementCliffMapTest {
             assertTrue(feet - g >= 0 && feet - g < 0.1, "스폰 바로 아래 땅 (발 " + feet + ", 땅 " + g + ")");
         }
         assertTrue(map.momSpawnX() < map.dadSpawnX(), "엄마 왼쪽, 아빠 오른쪽");
-        assertTrue(Math.abs(map.spawnY() - (BasementCliffMap.FLOOR_TOP + 0.93)) < 0.05);
+        assertTrue(Math.abs(map.spawnY() - (BasementCliffMap.FLOOR_TOP + BasementCliffMap.STAND)) < 0.05);
     }
 
     @Test
@@ -270,11 +300,12 @@ class BasementCliffMapTest {
     @Test
     void routeStandsAreValid() {
         for (RouteStep s : route) {
-            assertTrue(bodyFree(s.x(), s.y()), s.index() + " " + s.name() + ": 몸 상자가 지형과 겹친다");
+            List<Shape> sh = solidsFor(s);
+            assertTrue(bodyFree(sh, s.x(), s.y()), s.index() + " " + s.name() + ": 몸 상자가 지형과 겹친다");
             // 몸 상자 폭 아래 땅 중 가장 높은 곳이 발밑 (비탈이면 한쪽 모서리가 닿는다)
             double g = Double.NEGATIVE_INFINITY;
             for (double dx = GameConfig.BODY_LEFT; dx <= GameConfig.BODY_RIGHT + 1e-9; dx += 0.02) {
-                g = Math.max(g, BasementCliffMap.surfaceBelow(map.terrain(), s.x() + dx, s.y()));
+                g = Math.max(g, BasementCliffMap.surfaceBelow(sh, s.x() + dx, s.y()));
             }
             assertEquals(s.y() - BasementCliffMap.STAND, g, 0.02, s.index() + " " + s.name() + ": 발밑 땅");
         }
@@ -282,28 +313,34 @@ class BasementCliffMapTest {
 
     @Test
     void hooksAreWithinHammerReach() {
+        // 망치 최대 1.93 m (GameConfig.HAMMER_MAX_LEN). 걸 곳은 앞 자리 몸 기준점에서 1.65 m 안 (0.28 m 여유)
+        assertTrue(REACH <= GameConfig.HAMMER_MAX_LEN - 0.25, "여유 0.25 m 이상");
+        double longest = 0;
         for (int i = 1; i < route.size(); i++) {
             RouteStep prev = route.get(i - 1), s = route.get(i);
             String id = s.index() + " " + s.name();
             if (s.move() == Move.HOOK || s.move() == Move.GAP) {
                 assertTrue(s.hasHook(), id + ": 망치 걸 곳");
                 double d = Math.hypot(s.hookX() - prev.x(), s.hookY() - prev.y());
-                assertTrue(d <= REACH, String.format("%s: 망치가 안 닿는다 (%.2f m)", id, d));
+                longest = Math.max(longest, d);
+                assertTrue(d <= REACH, String.format("%s: 망치 걸 곳이 멀다 (%.2f m > %.2f m)", id, d, REACH));
                 assertTrue(d >= GameConfig.HAMMER_MIN_LEN, id + ": 너무 가깝다");
-                // 망치 머리 자리는 비어 있고, 바로 밑(0.25 m 안)이 땅
+                // 망치 머리 자리는 비어 있고, 바로 밑(0.25 m 안)이 땅 (장치 걸음은 장치를 켠 지형)
+                List<Shape> sh = solidsFor(s);
                 double hr = GameConfig.HAMMER_HEAD_RADIUS * 0.9;
                 for (double a = 0; a < 2 * Math.PI; a += Math.PI / 4) {
-                    assertFalse(BasementCliffMap.inside(map.terrain(), s.hookX() + hr * Math.cos(a),
+                    assertFalse(BasementCliffMap.inside(sh, s.hookX() + hr * Math.cos(a),
                             s.hookY() + hr * Math.sin(a)), id + ": 망치 머리 자리가 지형 안");
                 }
-                double g = BasementCliffMap.surfaceBelow(map.terrain(), s.hookX(), s.hookY());
+                double g = BasementCliffMap.surfaceBelow(sh, s.hookX(), s.hookY());
                 assertTrue(s.hookY() - g < 0.25, id + ": 망치 걸 곳 밑에 땅이 없다");
                 double rise = s.groundY() - prev.groundY();
-                assertTrue(rise <= 2.6, String.format("%s: 한 번에 %.2f m 는 너무 높다", id, rise));
+                assertTrue(rise <= 2.25, String.format("%s: 한 번에 %.2f m 는 너무 높다", id, rise));
             } else {
                 assertFalse(s.hasHook(), id);
             }
         }
+        System.out.printf("[map] 가장 먼 망치 걸 곳 %.2f m (망치 최대 %.2f m)%n", longest, GameConfig.HAMMER_MAX_LEN);
     }
 
     @Test
@@ -312,6 +349,7 @@ class BasementCliffMapTest {
             RouteStep prev = route.get(i - 1), s = route.get(i);
             if (s.move() != Move.WALK && s.move() != Move.CLIMB) continue;
             String id = s.index() + " " + s.name();
+            List<Shape> sh = solidsFor(s);
             double dir = Math.signum(s.x() - prev.x());
             double g = prev.groundY();
             int n = (int) Math.ceil(Math.abs(s.x() - prev.x()) / 0.05);
@@ -319,15 +357,15 @@ class BasementCliffMapTest {
             for (int k = 1; k <= n; k++) {
                 double x = prev.x() + dir * Math.min(k * 0.05, Math.abs(s.x() - prev.x()));
                 double start = g + 0.85;
-                assertFalse(BasementCliffMap.inside(map.terrain(), x, start),
+                assertFalse(BasementCliffMap.inside(sh, x, start),
                         String.format("%s: x=%.2f 에서 0.85 m 넘는 턱 (걷기로 못 넘음)", id, x));
-                double ng = BasementCliffMap.surfaceBelow(map.terrain(), x, start);
+                double ng = BasementCliffMap.surfaceBelow(sh, x, start);
                 assertTrue(g - ng <= 1.6, String.format("%s: x=%.2f 에서 %.2f m 낭떠러지", id, x, g - ng));
                 g = ng;
                 profile.add(new double[] {x, g});
                 // 머리 위 공간: 몸(1.24 m)이 지나가고 망치를 휘두를 2.2 m
                 for (double up = 0.05; up <= 2.2; up += 0.1) {
-                    assertFalse(BasementCliffMap.inside(map.terrain(), x, g + up),
+                    assertFalse(BasementCliffMap.inside(sh, x, g + up),
                             String.format("%s: x=%.2f 머리 위 %.1f m 에 지형 (공간 부족)", id, x, up));
                 }
             }
@@ -343,24 +381,6 @@ class BasementCliffMapTest {
         }
     }
 
-    @Test
-    void fallsAreCaughtWithinOneSection() {
-        // 길 위 어느 자리에서 좌우 2.5 m 안으로 곧장 떨어져도, 앞 체크포인트 높이 - 3 m 아래로는 안 떨어진다
-        double[] prevCp = {0, BasementCliffMap.FLOOR_TOP, BasementCliffMap.CP1_TOP, BasementCliffMap.CP2_TOP,
-                BasementCliffMap.CP3_TOP};
-        for (RouteStep s : route) {
-            double floor = prevCp[s.section()] - (s.section() == 1 ? 0.01 : 3.0);
-            for (double dx = -2.5; dx <= 2.5; dx += 0.25) {
-                double x = s.x() + dx;
-                if (x <= BasementCliffMap.IN_L || x >= BasementCliffMap.IN_R) continue;
-                if (BasementCliffMap.inside(map.terrain(), x, s.y())) continue;
-                double g = BasementCliffMap.surfaceBelow(map.terrain(), x, s.y());
-                assertTrue(g >= floor, String.format("%d %s: x=%.2f 에서 떨어지면 y=%.2f 까지 (기준 %.2f)",
-                        s.index(), s.name(), x, g, floor));
-            }
-        }
-    }
-
     // =====================================================================
     // 미리보기 그림
     // =====================================================================
@@ -372,24 +392,45 @@ class BasementCliffMapTest {
         MapPreview.save(MapPreview.render(map, route, 0, 0, map.width(), map.height(), 14, false, raster, problems),
                 dir.resolve("overview.png"));
         double[][] sections = {
-                {0, BasementCliffMap.CP1_TOP + 4},
-                {BasementCliffMap.CP1_TOP - 3, BasementCliffMap.CP2_TOP + 4},
-                {BasementCliffMap.CP2_TOP - 3, BasementCliffMap.CP3_TOP + 4},
+                {0, BasementCliffMap.CP1_TOP + 2},
+                {BasementCliffMap.CP1_TOP - 3, BasementCliffMap.CP2_TOP + 2},
+                {BasementCliffMap.CP2_TOP - 3, BasementCliffMap.CP3_TOP + 2},
                 {BasementCliffMap.CP3_TOP - 3, map.height()}};
         for (int s = 0; s < sections.length; s++) {
             MapPreview.save(MapPreview.render(map, route, 0, sections[s][0], map.width(), sections[s][1], 36, true,
                     raster, problems), dir.resolve("section" + (s + 1) + ".png"));
+        }
+        // 장치 확대 (꺼짐 = 주황 칠, 켜짐 = 초록 점선, 버튼 노랑, 발판 하늘색)
+        for (MapData.Device d : map.devices()) {
+            java.awt.geom.Rectangle2D box = (d.offShape() != null ? d.offShape() : d.onShape()).getBounds2D();
+            for (MapData.Trigger t : map.triggers()) {
+                if (t.deviceId().equals(d.id())) box = box.createUnion(t.area());
+            }
+            double x0 = Math.max(0, box.getMinX() - 3), x1 = Math.min(map.width(), box.getMaxX() + 3);
+            double y0 = Math.max(0, box.getMinY() - 2.5), y1 = Math.min(map.height(), box.getMaxY() + 4);
+            MapPreview.save(MapPreview.render(map, route, x0, y0, x1, y1, 48, true, raster, problems),
+                    dir.resolve("device_" + d.id() + ".png"));
+        }
+        // 어려운 곳 확대
+        for (int i = 0; i < map.hardZones().size(); i++) {
+            java.awt.geom.Rectangle2D a = map.hardZones().get(i).area();
+            double x0 = Math.max(0, a.getMinX() - 3), x1 = Math.min(map.width(), a.getMaxX() + 3);
+            double y0 = Math.max(0, a.getMinY() - 6), y1 = Math.min(map.height(), a.getMaxY() + 2);
+            MapPreview.save(MapPreview.render(map, route, x0, y0, x1, y1, 40, true, raster, problems),
+                    dir.resolve("hard_" + (i + 1) + ".png"));
         }
         assertTrue(dir.resolve("overview.png").toFile().length() > 0);
     }
 
     /** 미리보기에 빨갛게 칠할 문제 칸 (깊은 틈 + 얇은 가시) */
     private static float[] problemCells() {
-        float[] gap = raster.narrowDepth(0.15, 0.6);
-        float[] thin = raster.thinDepth(0.1);
-        float[] p = new float[gap.length];
-        for (int k = 0; k < p.length; k++) {
-            if (gap[k] > 0.5 || thin[k] > 0.1) p[k] = 1;
+        float[] p = new float[raster.solid.length];
+        for (MapRaster r : List.of(raster, rasterOn)) {
+            float[] gap = r.narrowDepth(0.15, 0.6);
+            float[] thin = r.thinDepth(0.1);
+            for (int k = 0; k < p.length; k++) {
+                if (gap[k] > 0.5 || thin[k] > 0.1) p[k] = 1;
+            }
         }
         return p;
     }
@@ -398,13 +439,18 @@ class BasementCliffMapTest {
     // 도구
     // =====================================================================
 
-    /** 몸 충돌 상자(가장자리에서 1 cm 안쪽)가 지형과 안 겹치는지 */
+    /** 몸 충돌 상자(가장자리에서 1 cm 안쪽)가 지형(장치는 꺼짐)과 안 겹치는지 */
     private static boolean bodyFree(double x, double y) {
+        return bodyFree(BasementCliffMap.solids(map, List.of()), x, y);
+    }
+
+    /** 몸 충돌 상자(가장자리에서 1 cm 안쪽)가 shapes 와 안 겹치는지 */
+    static boolean bodyFree(List<Shape> shapes, double x, double y) {
         double l = x + GameConfig.BODY_LEFT + 0.01, r = x + GameConfig.BODY_RIGHT - 0.01;
         double b = y + GameConfig.BODY_BOTTOM + 0.01, t = y + GameConfig.BODY_TOP - 0.01;
         for (double px = l; px <= r + 1e-9; px += (r - l) / 6) {
             for (double py = b; py <= t + 1e-9; py += (t - b) / 12) {
-                if (BasementCliffMap.inside(map.terrain(), px, py)) return false;
+                if (BasementCliffMap.inside(shapes, px, py)) return false;
             }
         }
         return true;
