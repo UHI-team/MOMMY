@@ -36,7 +36,10 @@ import mommy.client.api.MapData;
  *
  *   pizza_box  피자 상자 더미 (h 에 맞춰 여러 장, 기름 얼룩, 빨간 도장)
  *   pipe       배관 (w ≥ h 면 가로, 아니면 세로. 이음 플랜지·볼트·녹)
- *   sign       간판 (네온 테두리가 가끔 깜빡임. 글자는 위치마다 PIZZA / 출구 / 직원 전용 / 파티룸)
+ *   sign       간판 (네온 테두리가 가끔 깜빡임). 글자는 맵에서의 자리로 고른다(signTexts):
+ *              세로로 긴 판 = 가게 간판 "해피 피자" / 문 3 m 안 = "출구" + 문 쪽 화살표 / 승강판(또는 그 발판) 3 m 안 =
+ *              "화물 승강기" + 화살표 / 다리 3 m 안 = "추락 주의" / 그 밖은 구간 이름(무대 뒤 · 창고 · 환기실 · 출구 ↑).
+ *              맵 없이 그릴 때(테스트 표)만 예전처럼 자리 값으로 PIZZA / 출구 / 직원 전용 / 파티룸 중 하나
  *   lamp       매달린 등 (줄 + 갓 + 전구, 어둠에 작은 빛)
  *   curtain    무대 커튼 (붉은 벨벳 주름, 금색 술, 살짝 흔들림)
  *   chair      어린이 파티 의자
@@ -75,17 +78,23 @@ final class DecorPainter {
         if (map == null || cam == null || map.decor().isEmpty()) return;
         Rectangle2D view = TerrainPainter.viewRect(cam, w, h, 0.5);
         Set<MapData.Decor> onSurface = surfaceMarks(map).keySet();
+        Map<MapData.Decor, String> signs = signTexts(map);
         for (MapData.Decor d : map.decor()) {
             if (onSurface.contains(d)) continue; // 지형 위에 따로 그림 (paintSurfaceMarks)
             double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;
             if (d.x() + r < view.getMinX() || d.x() - r > view.getMaxX()
                     || d.y() + r < view.getMinY() || d.y() - r > view.getMaxY()) continue;
-            paintOne(g, d, now);
+            paintOne(g, d, now, signs.get(d));
         }
     }
 
     /** 장식 하나 */
     static void paintOne(Graphics2D g, MapData.Decor d, long now) {
+        paintOne(g, d, now, null);
+    }
+
+    /** 장식 하나 (signText = 간판 글자, null 이면 자리 값으로 고름) */
+    static void paintOne(Graphics2D g, MapData.Decor d, long now, String signText) {
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             g2.translate(d.x(), d.y());
@@ -96,7 +105,7 @@ final class DecorPainter {
             switch (kind) {
                 case "pizza_box" -> pizzaBoxes(g2, w, h, seed);
                 case "pipe" -> pipe(g2, w, h, seed);
-                case "sign" -> sign(g2, w, h, seed, now);
+                case "sign" -> sign(g2, w, h, seed, now, signText);
                 case "lamp" -> lamp(g2, w, h, seed, now);
                 case "curtain" -> curtain(g2, w, h, now);
                 case "chair" -> chair(g2, w, h, seed);
@@ -263,24 +272,99 @@ final class DecorPainter {
         }
     }
 
+    /** 맵 없이 그릴 때(장식 표 테스트)의 간판 글자 */
     private static final String[] SIGN_TEXTS = {"PIZZA", "출구 →", "직원 전용", "파티룸"};
+    /** 구간(도착한 체크포인트 수)마다 간판 글자: 무대 밑 · 창고 · 환풍구 · 바위 절벽 · 정상 */
+    private static final String[] SECTION_SIGNS = {"무대 뒤", "창고", "환기실", "출구 ↑", "해피\n피자"};
+    /** 장치·누르는 곳에서 이만큼 안이면 그 장치 표지 (m) */
+    private static final double SIGN_NEAR_M = 3.0;
 
-    private static void sign(Graphics2D g, double w, double h, long seed, long now) {
-        String text = SIGN_TEXTS[(int) Math.floorMod(seed >>> 7, SIGN_TEXTS.length)];
-        RoundRectangle2D board = new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, h * 0.25, h * 0.25);
+    private static MapData signsMap;
+    private static Map<MapData.Decor, String> signs = Map.of();
+
+    /** 간판마다 글자 (맵에서의 자리로 고름, 맵마다 한 번 계산). 규칙은 클래스 설명의 sign 참고 */
+    static synchronized Map<MapData.Decor, String> signTexts(MapData map) {
+        if (map == signsMap) return signs;
+        Map<MapData.Decor, String> out = new HashMap<>();
+        for (MapData.Decor d : map.decor()) {
+            if ("sign".equals(d.kind())) out.put(d, signTextFor(map, d));
+        }
+        signsMap = map;
+        signs = out;
+        return out;
+    }
+
+    /** 간판 하나의 글자 (줄바꿈 \n 이면 두 줄) */
+    static String signTextFor(MapData map, MapData.Decor d) {
+        if (d.h() > d.w() * 1.3) return "해피\n피자"; // 세로로 긴 판 = 가게 간판
+        // 가장 가까운 장치 (장치 모양 또는 그 장치의 버튼·발판 영역까지 거리)
+        MapData.Device best = null;
+        double bestDist = SIGN_NEAR_M;
+        for (MapData.Device dev : map.devices()) {
+            Rectangle2D b = null;
+            for (Shape sh : new Shape[]{dev.offShape(), dev.onShape()}) {
+                if (sh != null) b = b == null ? sh.getBounds2D() : b.createUnion(sh.getBounds2D());
+            }
+            if (b == null) continue;
+            double dist = distance(b, d.x(), d.y());
+            for (MapData.Trigger t : map.triggers()) {
+                if (t.deviceId().equals(dev.id())) dist = Math.min(dist, distance(t.area(), d.x(), d.y()));
+            }
+            if (dist <= bestDist) {
+                bestDist = dist;
+                best = dev;
+            }
+        }
+        if (best != null) {
+            Rectangle2D b = (best.offShape() != null ? best.offShape() : best.onShape()).getBounds2D();
+            double dx = b.getCenterX() - d.x();
+            String arrow = Math.abs(dx) < 1.0 ? "" : (dx < 0 ? " ←" : " →");
+            return switch (best.kind() == null ? "" : best.kind()) {
+                case MapData.DEVICE_GATE -> "출구" + arrow;
+                case MapData.DEVICE_LIFT -> "화물\n승강기" + arrow;
+                default -> "추락 주의";
+            };
+        }
+        if (map.checkpoints().isEmpty()) return SIGN_TEXTS[0];
+        int section = 0;
+        for (MapData.Checkpoint cp : map.checkpoints()) {
+            if (cp.y() <= d.y() + 0.5) section++;
+        }
+        return SECTION_SIGNS[Math.min(SECTION_SIGNS.length - 1, section)];
+    }
+
+    /** 점에서 사각형까지 거리 (안이면 0) */
+    private static double distance(Rectangle2D r, double x, double y) {
+        double dx = Math.max(0, Math.max(r.getMinX() - x, x - r.getMaxX()));
+        double dy = Math.max(0, Math.max(r.getMinY() - y, y - r.getMaxY()));
+        return Math.hypot(dx, dy);
+    }
+
+    private static void sign(Graphics2D g, double w, double h, long seed, long now, String forced) {
+        String text = forced != null ? forced : SIGN_TEXTS[(int) Math.floorMod(seed >>> 7, SIGN_TEXTS.length)];
+        double in = Math.min(w, h) * 0.1;
+        RoundRectangle2D board = new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, in * 2.5, in * 2.5);
         g.setColor(new Color(0x1e1a1c));
         g.fill(board);
         boolean on = ((now / 97 + seed) % 23) != 0 && ((now / 1700 + seed) % 7) != 0;
-        Color neon = text.startsWith("출구") ? new Color(0x63e07a) : new Color(0xff5a6e);
+        Color neon = text.startsWith("출구") ? new Color(0x63e07a)
+                : text.startsWith("추락") || text.startsWith("화물") ? new Color(0xf2b84b) : new Color(0xff5a6e);
+        RoundRectangle2D tube = new RoundRectangle2D.Double(-w / 2 + in, -h / 2 + in, w - in * 2, h - in * 2, in * 2, in * 2);
         if (on) {
             g.setColor(UiStyle.alpha(neon, 0.18));
-            g.setStroke(new BasicStroke((float) (h * 0.22), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.draw(new RoundRectangle2D.Double(-w / 2 + h * 0.1, -h / 2 + h * 0.1, w - h * 0.2, h * 0.8, h * 0.2, h * 0.2));
+            g.setStroke(new BasicStroke((float) (in * 2.2), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(tube);
         }
-        g.setStroke(new BasicStroke((float) (h * 0.05), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setStroke(new BasicStroke((float) (in * 0.5), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         g.setColor(on ? neon : neon.darker().darker());
-        g.draw(new RoundRectangle2D.Double(-w / 2 + h * 0.1, -h / 2 + h * 0.1, w - h * 0.2, h * 0.8, h * 0.2, h * 0.2));
-        text(g, text, 0, 0, h * 0.42, on ? new Color(0xffe8d0) : new Color(0x6a5a50), w * 0.8);
+        g.draw(tube);
+        // 글자 (줄바꿈이면 여러 줄, 위에서 아래로)
+        String[] lines = text.split("\n");
+        double inner = h - in * 4, lineH = inner / lines.length;
+        for (int i = 0; i < lines.length; i++) {
+            double cy = inner / 2 - lineH * (i + 0.5);
+            text(g, lines[i], 0, cy, Math.min(lineH * 0.8, h * 0.42), on ? new Color(0xffe8d0) : new Color(0x6a5a50), w * 0.8);
+        }
         // 매단 줄
         g.setColor(new Color(0x2a2a2a));
         g.setStroke(new BasicStroke(0.015f));
