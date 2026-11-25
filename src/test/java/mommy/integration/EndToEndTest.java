@@ -37,9 +37,9 @@ import mommy.server.ServerLog;
  */
 class EndToEndTest {
 
-    private GameServer server;
-    private Bot mom;
-    private Bot dad;
+    GameServer server;
+    Bot mom;
+    Bot dad;
 
     /** 테스트용 클라이언트: 받은 이벤트를 큐에 쌓고, 컷신은 받자마자 다 본 것으로 보낸다 */
     static final class Bot implements NetEventListener {
@@ -84,6 +84,18 @@ class EndToEndTest {
         @Override public void onPlayerLeft(int pid, String nick) { push("LEAVE:" + nick); }
         @Override public void onError(String code, String d) { push("ERROR:" + code); }
         @Override public void onDisconnected(String reason) { push("DISCONNECTED"); }
+        // 12주차
+        final java.util.Set<Integer> seenDolls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        volatile int lastMashTarget = -1;
+        @Override public void onDeviceState(String id, boolean on) { push("DEVICE:" + id + ":" + (on ? 1 : 0)); }
+        @Override public void onDoll(int id, String kind, double x, double y, int target) {
+            if (seenDolls.add(id)) push("DOLL:" + kind + ":" + target); // 처음 나타날 때만 기록 (초당 10번 옴)
+        }
+        @Override public void onDollGone(int id, String reason) { push("DOLL_GONE:" + reason); }
+        @Override public void onMashStart(int id, int target, int required, int ms) { lastMashTarget = target; push("MASH_START:" + target); }
+        @Override public void onMashResult(boolean ok) { push("MASH_RESULT:" + (ok ? 1 : 0)); }
+        @Override public void onFallGameOver(int pid, int cp) { push("FALL_GAMEOVER:" + pid + ":" + cp); }
+        @Override public void onRespawn(int cp) { push("RESPAWN:" + cp); }
 
         /** 조건에 맞는 이벤트가 올 때까지 기다린다(다른 이벤트는 건너뜀) */
         String await(Predicate<String> p, String what) throws InterruptedException {
@@ -98,6 +110,17 @@ class EndToEndTest {
 
         String await(String exact) throws InterruptedException {
             return await(e -> e.equals(exact), exact);
+        }
+
+        /** 오래 걸리는 사건용 (ms 만큼 기다림) */
+        String awaitLong(Predicate<String> p, String what, long ms) throws InterruptedException {
+            long end = System.currentTimeMillis() + ms;
+            while (true) {
+                long left = end - System.currentTimeMillis();
+                String e = left > 0 ? events.poll(left, TimeUnit.MILLISECONDS) : null;
+                if (e == null) fail(name + ": '" + what + "' 를 " + ms + "ms 안에 못 받음. 받은 것: " + history);
+                if (p.test(e)) return e;
+            }
         }
     }
 
@@ -119,7 +142,7 @@ class EndToEndTest {
     }
 
     /** 로그인부터 등반 시작까지 */
-    private void lobbyToClimb() throws Exception {
+    void lobbyToClimb() throws Exception {
         mom.net.login("엄마");
         dad.net.login("아빠");
         mom.await("LOGIN_OK");
