@@ -51,7 +51,8 @@ import mommy.common.PlayerState;
  */
 final class ClimbWorld {
 
-    // ================= 튜닝 값 (docs/gameplay.md 표와 같이 고친다) =================
+    // ================= 튜닝 기본값 (docs/gameplay.md 표와 같이 고친다) =================
+    // 실행 중에는 Tuning(슬라이더 창, F8)의 값을 쓴다. 아래는 그 기본값이다.
     /** 중력 가속도 (m/s²) */
     static final double GRAVITY = 9.8;
     /** 물리 한 스텝 시간 (s). 게임 루프 한 틱 = 물리 한 스텝 */
@@ -105,13 +106,28 @@ final class ClimbWorld {
     // 충돌 그룹: 지형은 몸통·머리와 부딪히고, 몸통과 머리는 서로 부딪히지 않는다
     private static final long CAT_TERRAIN = 1, CAT_POT = 2, CAT_HEAD = 4;
 
+    /** 바닥판(사다리꼴) 넓이 (m²): 아래 폭 0.56, 위 폭 0.76, 높이 0.5 - 0.32 = 0.18 */
+    static final double BASE_AREA = (0.56 + 0.76) / 2 * (GameConfig.POT_RADIUS - 0.32);
+
     private final World<Body> world = new World<>();
     private final Body terrain = new Body();
     private final Body pot = new Body();
     private final Body head = new Body();
-    private final double reducedMass;
+    /** 손맛 값 (슬라이더 창이 실행 중에 바꿀 수 있음). 위 상수들은 이 값들의 기본값이다 */
+    private final Tuning tuning;
+    /** 마지막으로 물리 몸체에 넣은 tuning 버전. 다르면 무게·마찰·중력을 다시 넣는다 */
+    private int appliedVersion = -1;
+    private final List<BodyFixture> terrainFixtures = new ArrayList<>();
+    private BodyFixture potRound, potBase, headFixture;
+    private double reducedMass;
 
+    /** 기본 손맛 값으로 만든다 (테스트용: 다른 테스트·슬라이더의 영향을 받지 않음) */
     ClimbWorld(List<Shape> terrainShapes, double startX, double startY) {
+        this(terrainShapes, startX, startY, new Tuning());
+    }
+
+    ClimbWorld(List<Shape> terrainShapes, double startX, double startY, Tuning tuning) {
+        this.tuning = tuning;
         world.setGravity(0, -GRAVITY);
         world.getSettings().setStepFrequency(DT);
         world.getSettings().setAtRestDetectionEnabled(false); // 몸이 2개뿐이라 잠재우기 불필요
@@ -122,6 +138,7 @@ final class ClimbWorld {
         for (Shape s : terrainShapes) {
             BodyFixture f = terrain.addFixture(Geometry.createPolygon(toCcwVertices(s)), 1.0, TERRAIN_FRICTION, 0);
             f.setFilter(new CategoryFilter(CAT_TERRAIN, CAT_POT | CAT_HEAD));
+            terrainFixtures.add(f);
         }
         terrain.setMass(MassType.INFINITE);
         world.addBody(terrain);
@@ -134,6 +151,8 @@ final class ClimbWorld {
                 new Vector2(0.38, -0.32), new Vector2(-0.38, -0.32)), POT_BASE_DENSITY, POT_FRICTION, 0);
         round.setFilter(new CategoryFilter(CAT_POT, CAT_TERRAIN));
         base.setFilter(new CategoryFilter(CAT_POT, CAT_TERRAIN));
+        potRound = round;
+        potBase = base;
         pot.setMass(MassType.NORMAL);
         pot.setAngularDamping(POT_ANGULAR_DAMPING);
         pot.translate(startX, startY);
@@ -143,14 +162,13 @@ final class ClimbWorld {
         BodyFixture hf = head.addFixture(Geometry.createCircle(GameConfig.HAMMER_HEAD_RADIUS),
                 HEAD_DENSITY, HEAD_FRICTION, 0);
         hf.setFilter(new CategoryFilter(CAT_HEAD, CAT_TERRAIN));
+        headFixture = hf;
         head.setMass(MassType.FIXED_ANGULAR_VELOCITY);
         head.setBullet(true);
         head.translate(startX + 0.9, startY - 0.1);
         world.addBody(head);
 
-        double m = head.getMass().getMass();
-        double bigM = pot.getMass().getMass();
-        reducedMass = m * bigM / (m + bigM);
+        applyTuning(); // 무게·마찰·중력을 손맛 값으로 맞추고 환산 질량 계산
 
         // ---- 망치 길이 한계: 몸통 중심 ~ 머리 중심 거리를 최소·최대 사이로 ----
         DistanceJoint<Body> reach = new DistanceJoint<>(pot, head,
@@ -166,31 +184,77 @@ final class ClimbWorld {
      * 위 그림의 망치 힘을 계산해 두 몸에 걸고 dyn4j 를 1/60 초 진행한다.
      */
     void step(double aimX, double aimY) {
+        if (tuning.version() != appliedVersion) applyTuning(); // 슬라이더로 값이 바뀌었으면 반영
+
+        double gain = tuning.get(Tuning.Param.AIM_GAIN);
+        double maxSpeed = tuning.get(Tuning.Param.MAX_HAMMER_SPEED);
+        double maxForce = tuning.get(Tuning.Param.MAX_HAMMER_FORCE);
+        double upright = tuning.get(Tuning.Param.UPRIGHT);
+
         Vector2 c = potCenter();
         Vector2 target = hammerTarget(c.x, c.y, aimX, aimY);
         Vector2 h = head.getWorldCenter();
 
         // 원하는 상대 속도 v* = K·(T - H), 크기는 V_MAX 까지
-        Vector2 want = new Vector2(target.x - h.x, target.y - h.y).multiply(AIM_GAIN);
-        if (want.getMagnitude() > MAX_HAMMER_SPEED) want.setMagnitude(MAX_HAMMER_SPEED);
+        Vector2 want = new Vector2(target.x - h.x, target.y - h.y).multiply(gain);
+        if (want.getMagnitude() > maxSpeed) want.setMagnitude(maxSpeed);
 
         // 지금 상대 속도 v = 머리 속도 - 몸통 속도
         Vector2 rel = head.getLinearVelocity().difference(pot.getLinearVelocity());
 
         // F = μ·(v* - v)/dt, 크기는 F_MAX 까지
         Vector2 force = want.subtract(rel).multiply(reducedMass / DT);
-        if (force.getMagnitude() > MAX_HAMMER_FORCE) force.setMagnitude(MAX_HAMMER_FORCE);
+        if (force.getMagnitude() > maxForce) force.setMagnitude(maxForce);
 
         head.applyForce(force);              // 머리에 +F
         pot.applyForce(force.getNegative()); // 몸통에 -F (무게 중심에 걸어서 회전은 안 생김)
         applyGrip();                         // 망치가 윗면에 얹혀 있으면 미끄러지지 않게 붙잡기
 
-        // 몸통을 바로 세우려는 회전력 (오뚝이)
+        // 몸통을 바로 세우려는 회전력 (오뚝이). "바로 서는 힘" 배율을 세 값에 함께 곱한다
         double tilt = Math.IEEEremainder(pot.getTransform().getRotationAngle(), 2 * Math.PI);
-        double torque = -UPRIGHT_STIFFNESS * tilt - UPRIGHT_DAMPING * pot.getAngularVelocity();
-        pot.applyTorque(Math.max(-UPRIGHT_MAX_TORQUE, Math.min(UPRIGHT_MAX_TORQUE, torque)));
+        double torque = upright * (-UPRIGHT_STIFFNESS * tilt - UPRIGHT_DAMPING * pot.getAngularVelocity());
+        double maxTorque = upright * UPRIGHT_MAX_TORQUE;
+        pot.applyTorque(Math.max(-maxTorque, Math.min(maxTorque, torque)));
 
         world.step(1);
+    }
+
+    /**
+     * 손맛 값 중 물리 몸체에 직접 넣어야 하는 것(무게, 마찰, 중력)을 넣는다.
+     * 게임 루프 스레드에서만 부른다(dyn4j 는 스레드 안전하지 않으므로 슬라이더가 직접 만지지 않는다).
+     */
+    private void applyTuning() {
+        appliedVersion = tuning.version();
+
+        world.setGravity(0, -tuning.get(Tuning.Param.GRAVITY));
+
+        // 마찰: dyn4j 는 두 물체 마찰을 √(a·b) 로 섞는다
+        for (BodyFixture f : terrainFixtures) f.setFriction(tuning.get(Tuning.Param.TERRAIN_FRICTION));
+        potRound.setFriction(tuning.get(Tuning.Param.POT_FRICTION));
+        potBase.setFriction(tuning.get(Tuning.Param.POT_FRICTION));
+        headFixture.setFriction(tuning.get(Tuning.Param.HEAD_FRICTION));
+
+        // 무게: 슬라이더는 kg 이고 dyn4j 는 밀도를 받으므로 넓이로 나눈다.
+        // 몸통은 원·바닥판 밀도를 같은 비율로 키워서 무게 중심(오뚝이 성질)은 그대로 둔다.
+        double potScale = tuning.get(Tuning.Param.POT_MASS) / Tuning.defaultPotMass();
+        potRound.setDensity(POT_DENSITY * potScale);
+        potBase.setDensity(POT_BASE_DENSITY * potScale);
+        pot.setMass(MassType.NORMAL);
+        headFixture.setDensity(tuning.get(Tuning.Param.HEAD_MASS) / Tuning.HEAD_AREA);
+        head.setMass(MassType.FIXED_ANGULAR_VELOCITY);
+
+        double m = head.getMass().getMass();
+        double bigM = pot.getMass().getMass();
+        reducedMass = m * bigM / (m + bigM);
+    }
+
+    /** 테스트용: 지금 망치 머리·몸통 질량 (kg) */
+    double headMass() {
+        return head.getMass().getMass();
+    }
+
+    double potMass() {
+        return pot.getMass().getMass();
     }
 
     /**
@@ -202,6 +266,9 @@ final class ClimbWorld {
      *   ▔▔▔▔▔▔▔▔▔ 바위 윗면  (n 방향으로 떼는 건 막지 않음)
      */
     private void applyGrip() {
+        double strength = tuning.get(Tuning.Param.GRIP_STRENGTH);
+        double maxGrip = tuning.get(Tuning.Param.GRIP_MAX_FORCE);
+        if (strength <= 0 || maxGrip <= 0) return; // 붙잡기 끔 → 마찰만
         Vector2 v = head.getLinearVelocity();
         for (ContactConstraint<Body> cc : world.getContacts(head)) {
             if (!cc.isEnabled() || cc.isSensor()) continue;
@@ -209,8 +276,8 @@ final class ClimbWorld {
             if (cc.getBody1() == head) n.negate();  // 항상 "지형 → 머리" 방향으로 맞춘다
             if (n.y < GRIP_MIN_NORMAL_Y) continue;  // 벽·천장은 원래 마찰만
             Vector2 slide = v.difference(n.product(v.dot(n)));
-            Vector2 grip = slide.multiply(-head.getMass().getMass() / DT * GRIP_STRENGTH);
-            if (grip.getMagnitude() > GRIP_MAX_FORCE) grip.setMagnitude(GRIP_MAX_FORCE);
+            Vector2 grip = slide.multiply(-head.getMass().getMass() / DT * strength);
+            if (grip.getMagnitude() > maxGrip) grip.setMagnitude(maxGrip);
             head.applyForce(grip);
             return; // 접촉이 여러 개여도 한 번만
         }

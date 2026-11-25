@@ -53,7 +53,7 @@ final class DebugRenderer {
     static void drawHud(Graphics2D g, ClimbView view, long elapsedSec) {
         g.setFont(new Font(Font.SANS_SERIF, Font.PLAIN, 14));
         g.setColor(Color.WHITE);
-        g.drawString("마우스: 망치  |  F9 다음 체크포인트  F10 시작 위치  R 처음부터  Esc 끝", 12, 22);
+        g.drawString("마우스: 망치  |  F8 손맛 조정  F9 다음 체크포인트  F10 시작 위치  R 처음부터  Esc 끝", 12, 22);
         PlayerState s = view.getLocalState();
         if (s == null) return;
         g.drawString(String.format("높이 %.1f m   체크포인트 %d/%d   %d:%02d%s",

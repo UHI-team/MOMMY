@@ -22,7 +22,8 @@ import mommy.common.Role;
  * 서버·UI 없이 항아리 조작만 해 보는 단독 실행 창 (개발·튜닝용).
  *
  *   실행: mommy.client.game.GameSandbox  (인자로 DAD 를 주면 아빠 자리에서 시작)
- *   조작: 마우스로 망치 · F9 다음 체크포인트로 · F10 시작 위치로 · R 처음부터 · Esc 끝내기
+ *   조작: 마우스로 망치 · F8 손맛 조정 창 · F9 다음 체크포인트로 · F10 시작 위치로 · R 처음부터 · Esc 끝내기
+ *   켜면 손맛 조정 슬라이더 창(TuningWindow)이 옆에 같이 뜬다.
  *
  * 담당: 게임플레이팀
  */
@@ -101,6 +102,9 @@ public class GameSandbox {
         game.setViewportSize(panel.getWidth(), panel.getHeight());
         game.setup(role);
         game.resume();
+        // 손맛 조정 슬라이더 창을 옆에 같이 띄운다 (닫았으면 F8 로 다시)
+        TuningWindow.open(game.tuning(), frame);
+        frame.toFront();
         panel.requestFocusInWindow();
     }
 }

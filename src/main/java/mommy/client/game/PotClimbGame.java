@@ -6,6 +6,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
+import javax.swing.SwingUtilities;
+
 import mommy.client.api.CameraView;
 import mommy.client.api.ClimbGame;
 import mommy.client.api.ClimbListener;
@@ -77,6 +79,24 @@ public class PotClimbGame implements ClimbGame {
     private volatile ClimbListener listener;
     private volatile Runnable repaintHook;
 
+    /** 손맛 값 (F8 슬라이더 창이 바꾼다) */
+    private final Tuning tuning;
+
+    /** 이 PC 의 공용 손맛 값(Tuning.shared)을 쓴다. ClientMain 이 이걸로 만든다 */
+    public PotClimbGame() {
+        this(Tuning.shared());
+    }
+
+    /** 손맛 값을 직접 주는 생성자 (테스트용) */
+    PotClimbGame(Tuning tuning) {
+        this.tuning = tuning;
+    }
+
+    /** 이 게임이 쓰는 손맛 값 (샌드박스가 슬라이더 창을 열 때 씀) */
+    public Tuning tuning() {
+        return tuning;
+    }
+
     // ==================================================================
     // 생명 주기
     // ==================================================================
@@ -88,7 +108,7 @@ public class PotClimbGame implements ClimbGame {
             role = (myRole != null) ? myRole : Role.MOM;
             MapData m = PizzeriaMap.create();
             double sx = m.spawnX(role), sy = m.spawnY();
-            world = new ClimbWorld(m.terrain(), sx, sy);
+            world = new ClimbWorld(m.terrain(), sx, sy, tuning);
             follower = new CameraFollower(m.width(), m.height());
             Viewport v = viewport;
             follower.snapTo(sx, sy, v.width(), v.height());
@@ -356,6 +376,11 @@ public class PotClimbGame implements ClimbGame {
 
     @Override
     public void keyPressed(int keyCode) {
+        if (keyCode == KeyEvent.VK_F8) {
+            // 손맛 조정 슬라이더 창 (물리와 상관없으니 게임 루프를 거치지 않고 바로 EDT 에서 연다)
+            SwingUtilities.invokeLater(() -> TuningWindow.open(tuning));
+            return;
+        }
         synchronized (lock) {
             if (world == null) return;
             if (running) {
