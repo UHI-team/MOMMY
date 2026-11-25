@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Locale;
 
 import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import mommy.client.api.MapData;
@@ -25,6 +24,7 @@ import mommy.client.game.map.BasementCliffMap.RouteStep;
  * 여러 조건(시작 위치 −0.15 / 0 / +0.15 m × 손 빠르기 느림·보통·빠름 = 9 번)으로 시도하고 성공률·걸린 시간을 적는다.
  * 성공 = 목표 자리 근처(같은 높이 ±0.3 m, 가로 0.6 m, 가는 방향으로 1.5 m 까지 지나침 허용)에 서거나, 목표를 지나
  * 다음 걸음 자리에 서는 것. 원본 조작(ScratchClimber)을 직접 돌리므로 결정적이다(같은 씨앗 = 같은 결과).
+ * 협동 장치(12주차): 걸음마다 그 걸음의 장치(RouteStep.device)만 켜고 나머지는 끈다 — 상대가 버튼·발판을 눌러 주는 것으로 본다.
  * (조작 로직 출처: griffpatch "Getting Over It v1.4", https://scratch.mit.edu/projects/389464290, CC BY-SA 2.0)
  *
  * 결과 표: build/climb/step_rates.txt, 어려운 걸음 그림: build/climb/step_NN_*.png
@@ -55,15 +55,24 @@ class RouteStepClimbTest {
     static void runAll() throws IOException {
         map = BasementCliffMap.create();
         route = BasementCliffMap.route();
-        col = new TerrainCollider(map.terrain());
+        col = new TerrainCollider(map.terrain(), map.devices());
         results = new ArrayList<>();
         for (int i = 1; i < route.size(); i++) results.add(tryStep(i, false));
         writeTable();
     }
 
+    /**
+     * 걸음 s 를 하는 동안의 장치 상태: s.device() 만 켜고 나머지는 끈다 (상대가 눌러 줌).
+     * 시작 자리(앞 걸음 자리)도 이 상태에서 찾는다 — 걸음 24 는 앞 자리가 켜진 승강판 위라, 끈 채로 찾으면 발밑이 없다.
+     */
+    static void devicesFor(RouteStep s) {
+        for (MapData.Device d : map.devices()) col.setDeviceOn(d.id(), d.id().equals(s.device()));
+    }
+
     /** 걸음 i 를 9 가지 조건으로. picture = 실패한 시도를 그림으로 남길지 */
     private static StepResult tryStep(int i, boolean picture) {
         RouteStep prev = route.get(i - 1), s = route.get(i);
+        devicesFor(s);
         int ok = 0, tries = 0, fell = 0, overlap = 0, stuck = 0;
         double sum = 0, max = 0;
         for (ClimbBot.Style st : ClimbBot.STYLES) {
@@ -110,12 +119,14 @@ class RouteStepClimbTest {
     private static void writeTable() throws IOException {
         StringBuilder sb = new StringBuilder();
         sb.append("# 걸음별 등반 봇 성공률 (BasementCliffMap.route, 걸음마다 9 번: 시작 −0.15/0/+0.15 m × 느린·보통·빠른 손)\n");
-        sb.append("# 번호 구간 종류 이름 | 성공/시도 | 성공 평균 초 | 성공 최대 초 | 떨어짐 | 1프레임 겹침 | 끼임(2프레임+)\n");
+        sb.append("# 장치 = 그 걸음 동안 켜 둔 장치(상대가 눌러 줌), 어려움 = 걸음을 마친 자리가 HardZone 안\n");
+        sb.append("# 번호 구간 종류 이름 | 장치 | 어려움 | 성공/시도 | 성공 평균 초 | 성공 최대 초 | 떨어짐 | 1프레임 겹침 | 끼임(2프레임+)\n");
         int ok = 0, tries = 0;
         for (StepResult r : results) {
             RouteStep s = r.step();
-            sb.append(String.format(Locale.ROOT, "%2d %d %-5s %-22s | %d/%d | %5.1f | %5.1f | %d | %d | %d%n", s.index(),
-                    s.section(), s.move(), s.name(), r.ok(), r.tries(), r.avgSec(), r.maxSec(), r.fell(), r.overlap(),
+            sb.append(String.format(Locale.ROOT, "%2d %d %-5s %-22s | %-7s | %s | %d/%d | %5.1f | %5.1f | %d | %d | %d%n",
+                    s.index(), s.section(), s.move(), s.name(), s.device() == null ? "-" : s.device(),
+                    s.hard() ? "어려움" : "-", r.ok(), r.tries(), r.avgSec(), r.maxSec(), r.fell(), r.overlap(),
                     r.stuck()));
             ok += r.ok();
             tries += r.tries();
@@ -136,12 +147,6 @@ class RouteStepClimbTest {
         }
     }
 
-    // 12주차(조작팀): 망치 최대 길이를 102 → 77 px 로 줄인 뒤 지금 맵(102 px 기준 설계)에서는 걸 곳이 손 끝에 걸려
-    // 걸음 13 무대 바닥 혀끝에 걸기 4/9, 21 중이층 판 4/9, 36 틈 건너기 3/9 … 전체 635/675 = 94.1% 가 되어 기준(걸음마다 6/9,
-    // 전체 95%)에 못 미친다. 모든 걸음은 아직 9 번 중 3 번 이상 오른다(everyStepIsClimbableByTheBot 통과).
-    // 이 작업 직전(망치 102 px, 다른 것은 같음)에는 통과했다(docs/gameplay.md 14-2: 674/675). 맵팀이 77 px 에 맞춰 맵을 다시 짜는 중이므로
-    // 새 맵이 들어오면 팀장이 검증팀을 다시 돌려 이 줄을 지운다.
-    @Disabled("12주차 망치 77 px: 지금 맵(102 px 기준)의 걸 곳이 멀어 94.1% < 95% (새 맵이 오면 검증팀이 다시 확인)")
     @Test
     void mostTriesSucceed() {
         int ok = 0, tries = 0;
@@ -180,6 +185,7 @@ class RouteStepClimbTest {
         for (StepResult r : hard.subList(0, 3)) {
             int i = r.step().index();
             RouteStep prev = route.get(i - 1), s = route.get(i);
+            devicesFor(s);
             ScratchClimber c = new ScratchClimber(col, new Tuning(), prev.x() * ClimbBot.PX, prev.y() * ClimbBot.PX,
                     map.width() * ClimbBot.PX);
             ClimbBot bot = new ClimbBot(ClimbBot.rig(c), ClimbBot.SLOW, 7L * i, true);
@@ -187,15 +193,18 @@ class RouteStepClimbTest {
             ClimbBot.Outcome o = bot.runStep(prev, s, MAX_FRAMES);
             double x0 = Math.min(prev.x(), s.x()) - 2.5, x1 = Math.max(prev.x(), s.x()) + 2.5;
             double y0 = Math.min(prev.y(), s.y()) - 2, y1 = Math.max(prev.y(), s.y()) + 2.5;
-            new ClimbPlot(map, x0, y0, x1, y1, 70).route(route).trail(bot.trail(), 1)
+            new ClimbPlot(map, x0, y0, x1, y1, 70).devices(s.device()).route(route).trail(bot.trail(), 1)
                     .caption(String.format("걸음 %d %s (%s) — 9 번 중 %d 성공, 평균 %.1f 초", i, s.name(), s.move(), r.ok(),
                             r.avgSec()), 0)
                     .caption("그림: 느린 손 한 번 " + o + ", " + bot.frames() / 30 + " 초", 1)
                     .save(String.format("step_%02d_hard", i));
         }
         assertTrue(Files.exists(Path.of("build", "climb", "step_rates.txt")));
-        // 길이 바뀌면(틈 건너기 1번, 망치 걸기 34번) 표·문서(docs/map.md 10절)를 다시 본다
-        assertEquals(1, route.stream().filter(s -> s.move() == Move.GAP).count());
-        assertEquals(34, route.stream().filter(s -> s.move() == Move.HOOK).count());
+        // 길이 바뀌면(82걸음: 틈 건너기 0, 망치 걸기 53, 장치 걸음 5, 어려운 곳 걸음 22) 표·문서(docs/map.md 6절)를 다시 본다
+        assertEquals(82, route.size());
+        assertEquals(0, route.stream().filter(s -> s.move() == Move.GAP).count());
+        assertEquals(53, route.stream().filter(s -> s.move() == Move.HOOK).count());
+        assertEquals(5, route.stream().filter(RouteStep::needsDevice).count());
+        assertEquals(22, route.stream().filter(RouteStep::hard).count());
     }
 }

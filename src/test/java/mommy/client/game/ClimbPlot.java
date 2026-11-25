@@ -13,6 +13,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 
 import javax.imageio.ImageIO;
@@ -23,6 +24,7 @@ import mommy.client.game.map.BasementCliffMap.RouteStep;
 /**
  * 등반 봇 결과 그림 (테스트 전용, 창 없이 PNG). 지형, 의도한 길(노란 점), 봇이 지나간 몸 기준점(색 선: 시간에 따라
  * 파랑 → 빨강), 망치 머리(옅은 점), 떨어진 곳(빨간 X), 표시점(분홍 원)을 그린다. 좌표는 원본 px 를 m 로 바꿔 그린다.
+ * 어려운 곳(MapData.HardZone)은 반투명 빨간 상자로 늘 그리고, 협동 장치는 {@link #devices} 로 그린다.
  *
  * 담당: 검증팀
  */
@@ -32,6 +34,7 @@ final class ClimbPlot {
     private static final Color TERRAIN = new Color(104, 90, 80);
     private static final Color EDGE = new Color(170, 150, 130);
 
+    private final MapData map;
     private final BufferedImage img;
     private final Graphics2D g;
     private final AffineTransform world;
@@ -39,6 +42,7 @@ final class ClimbPlot {
 
     /** 맵의 (x0, y0) ~ (x1, y1) m 영역을 1 m = ppm 픽셀로 */
     ClimbPlot(MapData map, double x0, double y0, double x1, double y1, double ppm) {
+        this.map = map;
         this.ppm = ppm;
         int w = (int) Math.round((x1 - x0) * ppm), h = (int) Math.round((y1 - y0) * ppm);
         img = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
@@ -59,12 +63,42 @@ final class ClimbPlot {
             g.setColor(gy % 5 == 0 ? new Color(255, 255, 255, 36) : new Color(255, 255, 255, 12));
             g.draw(new Line2D.Double(x0, gy, x1, gy));
         }
+        g.setColor(new Color(255, 40, 40, 40));
+        for (MapData.HardZone z : map.hardZones()) g.fill(z.area());
         for (Shape s : map.terrain()) {
             g.setColor(TERRAIN);
             g.fill(s);
             g.setColor(EDGE);
             g.draw(s);
         }
+    }
+
+    /**
+     * 협동 장치: 지금 상태 모양(on 에 든 장치는 켜짐, 나머지는 꺼짐)은 주황으로 칠하고, 다른 상태 모양은 초록 점선.
+     * 버튼(노랑)·발판(하늘색) 칸도 그린다.
+     */
+    ClimbPlot devices(String... on) {
+        List<String> onIds = on == null ? List.of() : Arrays.asList(on);
+        BasicStroke dash = new BasicStroke((float) (1.5 / ppm), BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER, 10,
+                new float[] {(float) (4 / ppm), (float) (3 / ppm)}, 0);
+        for (MapData.Device d : map.devices()) {
+            boolean isOn = onIds.contains(d.id());
+            Shape now = isOn ? d.onShape() : d.offShape(), other = isOn ? d.offShape() : d.onShape();
+            if (now != null) {
+                g.setColor(new Color(230, 130, 40, 200));
+                g.fill(now);
+            }
+            if (other != null) {
+                g.setStroke(dash);
+                g.setColor(new Color(90, 220, 120, 200));
+                g.draw(other);
+            }
+        }
+        for (MapData.Trigger t : map.triggers()) {
+            g.setColor(MapData.TRIGGER_BUTTON.equals(t.kind()) ? new Color(255, 220, 0, 150) : new Color(120, 200, 255, 150));
+            g.fill(t.area());
+        }
+        return this;
     }
 
     /** 의도한 길: 노란 점과 번호 */
