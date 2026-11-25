@@ -22,6 +22,8 @@ import mommy.common.SceneId;
  * 서버가 했을 법한 응답을 흉내 낸다.
  *   접속 → 로비 → 방 만들기(상대 "이성수"가 1.5초 뒤 들어와 아빠를 고름) → 준비 → 컷신 3개 → 등반
  *   → 체크포인트마다 기억 조각 컷신 → 정상 → CLEAR → 엔딩·에필로그 → 대기실
+ * 12주차 흉내: 박사의 인형 추격(초당 10번 위치) → 붙잡힘 → 스페이스 연타(상대도 초당 6번쯤 같이 누름)
+ *   → 성공(밀어냄) / 실패(PUSHED 컷신 → 맨 처음으로), 떨어져서 게임오버 → 3초 뒤 리스폰
  * 진짜 게임에서는 팀장의 ClientController 가 이 역할을 한다.
  *
  * 담당: 연출·UI팀
@@ -42,6 +44,16 @@ public class PreviewActions implements UserActions, ClimbListener {
     private SceneId currentScene;
     private boolean inGame;
     private long climbStart;
+
+    // ---- 12주차 흉내: 인형 추격·연타 ----
+    private int nextDollId = 1;
+    private int dollId = -1;
+    private boolean dollChasesMe;
+    private double dollX, dollY;
+    private Timer dollTimer;
+    private boolean mashActive;
+    private int mashCount, mashRequired;
+    private Timer mashTimer;
 
     /** 상대 캐릭터: 내 근처에서 천천히 흔들리며 따라온다 */
     private final OpponentView opponent = PreviewData.opponent(OTHER_NICK, Role.DAD, this::opponentState);
@@ -172,6 +184,11 @@ public class PreviewActions implements UserActions, ClimbListener {
                     climb();
                 }
                 case STORY_1, STORY_2, STORY_3 -> climb();
+                case PUSHED -> {
+                    game.respawnAt(0);
+                    ui.showRespawn(0);
+                    climb();
+                }
                 case ENDING -> play(SceneId.EPILOGUE);
                 case EPILOGUE -> {
                     inGame = false;
@@ -216,6 +233,107 @@ public class PreviewActions implements UserActions, ClimbListener {
     @Override
     public void quit() {
         System.exit(0);
+    }
+
+    @Override
+    public void mash() {
+        if (!mashActive) return;
+        mashCount++;
+        ui.updateMash(mashCount, mashRequired);
+        if (mashCount >= mashRequired) finishMash(true);
+    }
+
+    // ------------------------------------------------------------------
+    // 12주차 흉내 (미리보기 조종판 버튼이 부름)
+    // ------------------------------------------------------------------
+
+    /** 박사의 인형이 쫓는 사람 8 m 아래에서 나타나 초당 10번 위치를 보낸다. 0.9 m 안에 들면 연타 시작 */
+    public void startDollChase(boolean chaseMe) {
+        stopDoll(null);
+        PlayerState target = chaseMe ? game.getLocalState() : opponentState();
+        if (target == null) return;
+        dollId = nextDollId++;
+        dollChasesMe = chaseMe;
+        dollX = target.x() - 1.5;
+        dollY = target.y() - GameConfig.DOLL_SPAWN_BELOW_M;
+        int section = Math.min(GameConfig.DOLL_KINDS.length - 1, game.getReachedCheckpoint());
+        String kind = GameConfig.DOLL_KINDS[section];
+        double speed = GameConfig.DOLL_SPEED_BASE + GameConfig.DOLL_SPEED_PER_SECTION * section + 1.5; // 미리보기는 조금 빠르게
+        dollTimer = new Timer(1000 / GameConfig.DOLL_UPDATE_HZ, e -> {
+            PlayerState t = dollChasesMe ? game.getLocalState() : opponentState();
+            if (t == null) return;
+            double dx = t.x() - dollX, dy = t.y() - dollY, d = Math.hypot(dx, dy);
+            double step = speed / GameConfig.DOLL_UPDATE_HZ;
+            if (d <= GameConfig.DOLL_CATCH_RADIUS) {
+                dollTimer.stop();
+                startMash();
+                return;
+            }
+            dollX += dx / d * Math.min(step, d);
+            dollY += dy / d * Math.min(step, d);
+            ui.updateDoll(dollId, kind, dollX, dollY, dollChasesMe ? ME : OTHER);
+        });
+        dollTimer.start();
+        ui.updateDoll(dollId, kind, dollX, dollY, dollChasesMe ? ME : OTHER);
+    }
+
+    /** 쫓던 인형을 없앤다 (reason = PUSHED / ESCAPED / RESET, null 이면 알리지 않음) */
+    public void stopDoll(String reason) {
+        if (dollTimer != null) dollTimer.stop();
+        dollTimer = null;
+        if (dollId >= 0 && reason != null) ui.removeDoll(dollId, reason);
+        if (reason != null) dollId = -1;
+    }
+
+    /** 붙잡힘 → 두 사람 합으로 연타. 상대(가짜)도 초당 6번쯤 같이 누른다 */
+    public void startMash() {
+        if (dollId < 0) startDollChase(true);
+        if (dollTimer != null) dollTimer.stop();
+        int section = Math.min(3, game.getReachedCheckpoint());
+        mashRequired = GameConfig.MASH_BASE + GameConfig.MASH_PER_SECTION * section;
+        mashCount = 0;
+        mashActive = true;
+        ui.showMash(dollChasesMe ? myNick : OTHER_NICK, dollChasesMe, mashRequired, GameConfig.MASH_DURATION_MS);
+        long start = System.currentTimeMillis();
+        mashTimer = new Timer(160, e -> {
+            if (!mashActive) return;
+            if (System.currentTimeMillis() - start > GameConfig.MASH_DURATION_MS) {
+                finishMash(false);
+                return;
+            }
+            mashCount++;
+            ui.updateMash(mashCount, mashRequired);
+            if (mashCount >= mashRequired) finishMash(true);
+        });
+        mashTimer.start();
+    }
+
+    private void finishMash(boolean success) {
+        if (!mashActive) return;
+        mashActive = false;
+        if (mashTimer != null) mashTimer.stop();
+        ui.endMash(success);
+        if (success) {
+            stopDoll("PUSHED");
+        } else {
+            later(1400, () -> {
+                stopDoll("RESET");
+                play(SceneId.PUSHED);
+            });
+        }
+    }
+
+    /** 어려운 구간에서 떨어진 것처럼: 게임오버 화면 3초 → 지금 도착한 세이브 포인트에서 리스폰 */
+    public void fallGameOver() {
+        int cp = Math.min(GameConfig.STORY_CHECKPOINTS, game.getReachedCheckpoint());
+        stopDoll("RESET");
+        game.pause();
+        ui.showFallGameOver(myNick, cp);
+        later(GameConfig.GAMEOVER_SCREEN_MS, () -> {
+            game.respawnAt(cp);
+            ui.showRespawn(cp);
+            climb();
+        });
     }
 
     // ------------------------------------------------------------------

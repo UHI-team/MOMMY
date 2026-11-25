@@ -6,7 +6,9 @@ import java.awt.Color;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.LongSupplier;
 
@@ -75,9 +77,8 @@ public class ToastOverlay extends JComponent {
         int y = top;
         for (FadingMessages.Entry e : shown) {
             float a = list.alpha(e, now);
-            int tw = fm.stringWidth(e.text());
-            int bw = tw + 40, bh = fm.getHeight() + 16;
-            int x = (width - bw) / 2;
+            Rectangle2D r = box(fm, e.text(), width, y);
+            int x = (int) r.getX(), bw = (int) r.getWidth(), bh = (int) r.getHeight();
             boolean error = e.kind() == FadingMessages.Kind.ERROR;
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setComposite(AlphaComposite.SrcOver.derive(a));
@@ -92,5 +93,27 @@ public class ToastOverlay extends JComponent {
             g2.dispose();
             y += bh + 8;
         }
+    }
+
+    /**
+     * 지금 보이는 알림 상자들의 자리 (그리지는 않음). 등반 화면에서 상대 화살표·인형 경고가
+     * 알림에 가리지 않도록 이 상자들을 피해 그린다.
+     */
+    static List<Rectangle2D> toastRects(Graphics2D g, FadingMessages list, int width, int top, long now) {
+        List<Rectangle2D> out = new ArrayList<>();
+        FontMetrics fm = g.getFontMetrics(UiFonts.bold(16));
+        int y = top;
+        for (FadingMessages.Entry e : list.visible(now)) {
+            Rectangle2D r = box(fm, e.text(), width, y);
+            out.add(r);
+            y += (int) r.getHeight() + 8;
+        }
+        return out;
+    }
+
+    /** 알림 한 줄의 상자 (가운데 정렬) */
+    private static Rectangle2D box(FontMetrics fm, String text, int width, int y) {
+        int bw = fm.stringWidth(text) + 40, bh = fm.getHeight() + 16;
+        return new Rectangle2D.Double((width - bw) / 2, y, bw, bh);
     }
 }

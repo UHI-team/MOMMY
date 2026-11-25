@@ -45,7 +45,9 @@ public class SoundManager {
         MOMMY("mommy"),         // "마미~" 모티프
         CHIME("chime"),         // 체크포인트 도착
         CLEAR("clear"),         // 정상 도착
-        RING("ring");           // 프롤로그 전화벨
+        RING("ring"),           // 프롤로그 전화벨
+        SHOVE("shove"),         // 인형을 밀어냄 (연타 성공, 12주차)
+        GAMEOVER("gameover");   // 떨어져서 게임오버 (12주차)
 
         public final String fileName;
 

@@ -43,6 +43,8 @@ public final class SoundSynth {
             case CHIME -> chime();
             case CLEAR -> clearJingle();
             case RING -> phoneRing();
+            case SHOVE -> shove();
+            case GAMEOVER -> gameOver();
         };
     }
 
@@ -150,6 +152,43 @@ public final class SoundSynth {
             out[i] = 0.5 * (Math.sin(TAU * 440 * t) + Math.sin(TAU * 480 * t)) * clapper;
         }
         return toBytes(out, 0.6);
+    }
+
+    /** 인형을 밀어냄: 묵직한 "쿵" 두 번 + 올라가는 "휙" (0.8초) */
+    public static byte[] shove() {
+        int n = samples(0.8);
+        double[] out = new double[n];
+        addThump(out, 0.0, 1.0);
+        addThump(out, 0.09, 0.6);
+        Random rnd = new Random(23);
+        double v = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double k = Math.min(1, t / 0.7);
+            double smooth = 0.03 + 0.3 * k;
+            v += smooth * ((rnd.nextDouble() * 2 - 1) - v);
+            out[i] += 0.6 * v * Math.sin(Math.PI * k) * Math.min(1, t / 0.05);
+        }
+        return toBytes(out, 0.85);
+    }
+
+    /** 게임오버: 쿵 + 낮게 미끄러져 내려가는 두 음과 떨리는 웅웅거림 (2.2초) */
+    public static byte[] gameOver() {
+        int n = samples(2.2);
+        double[] out = new double[n];
+        addThump(out, 0.0, 1.0);
+        double p1 = 0, p2 = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double k = t / 2.2;
+            double f1 = 164.8 * Math.pow(0.5, k * 1.2), f2 = 155.6 * Math.pow(0.5, k * 1.2); // 부딪히는 두 음이 함께 내려감
+            p1 += f1 / SAMPLE_RATE;
+            p2 += f2 / SAMPLE_RATE;
+            double trem = 0.75 + 0.25 * Math.sin(TAU * 6 * t);
+            double env = Math.min(1, t / 0.06) * Math.pow(1 - k, 1.4);
+            out[i] += 0.5 * trem * env * (Math.sin(TAU * p1) + 0.8 * Math.sin(TAU * p2) + 0.25 * Math.sin(TAU * 2 * p1));
+        }
+        return toBytes(echo(out, 0.3, 0.3, 2), 0.8);
     }
 
     // ------------------------------------------------------------------

@@ -44,7 +44,10 @@ import mommy.client.api.MapData;
  *   mushroom   빛나는 버섯 무리 (어둠에 푸른 빛)
  *   plant      화분 (시든 잎)
  *   window     창문 (새벽빛, 금 간 유리, 쇠창살)
- *   fan, vent, balloon, cable, cobweb  환풍기, 통풍구, 풍선, 늘어진 전선, 거미줄
+ *   fan, vent, balloon, cable, cobweb  환풍기(보호망), 통풍구(나사·휜 살), 풍선, 늘어진 전선, 거미줄
+ *   valve      밸브 손잡이 바퀴 (빨간 칠이 벗겨진 바퀴 + 배관 토막 + 압력계 + 매달린 꼬리표)
+ *   ladder     철 사다리 (w 방향으로 긴 레일 두 줄 + 0.3 m 마다 가로대 + 볼트, 녹). 비탈에 눕혀 놓아도 됨
+ *   fence      낡은 나무 울타리 (기둥 + 가로대 + 끝이 뾰족한 판자, 벗겨진 흰 칠, 빠진 판자·부러진 판자 하나)
  *   그 밖의 모르는 kind  어두운 둥근 덩어리 (무난한 실루엣)
  *
  * 담당: 연출·UI팀(그래픽)
@@ -97,6 +100,9 @@ final class DecorPainter {
                 case "balloon" -> balloon(g2, w, h, seed, now);
                 case "cable" -> cable(g2, w, h, seed, now);
                 case "cobweb" -> cobweb(g2, w, h);
+                case "valve" -> valve(g2, w, h, seed);
+                case "ladder" -> ladder(g2, w, h, seed);
+                case "fence" -> fence(g2, w, h, seed);
                 default -> unknown(g2, w, h);
             }
         } finally {
@@ -707,6 +713,12 @@ final class DecorPainter {
         g.setColor(new Color(0x3a4046));
         g.setStroke(new BasicStroke((float) (r * 0.04)));
         for (int i = -3; i <= 3; i++) g.draw(new Line2D.Double(-r * 0.9, i * r * 0.25, r * 0.9, i * r * 0.25));
+        // 둥근 보호망 테
+        g.setColor(new Color(0x5a626a));
+        g.setStroke(new BasicStroke((float) (r * 0.06)));
+        g.draw(new Ellipse2D.Double(-r * 0.92, -r * 0.92, r * 1.84, r * 1.84));
+        g.setStroke(new BasicStroke((float) (r * 0.03)));
+        g.draw(new Ellipse2D.Double(-r * 0.5, -r * 0.5, r, r));
         g.setColor(OUTLINE);
         g.setStroke(new BasicStroke(0.02f));
         g.draw(new Rectangle2D.Double(-w / 2, -h / 2, w, h));
@@ -724,11 +736,24 @@ final class DecorPainter {
             g.setColor(new Color(0x0c0e10));
             g.fill(new Rectangle2D.Double(-w / 2 + 0.05, y - h / n * 0.3, w - 0.1, h / n * 0.45));
             g.setColor(new Color(0x7a828a));
-            g.fill(new Rectangle2D.Double(-w / 2 + 0.05, y + h / n * 0.15, w - 0.1, h / n * 0.12));
+            if (i == n / 3) {
+                // 휜 살 하나 (가운데가 처짐 → 뒤의 어둠이 더 보임)
+                Path2D bent = new Path2D.Double();
+                bent.moveTo(-w / 2 + 0.05, y + h / n * 0.15);
+                bent.quadTo(0, y - h / n * 0.5, w / 2 - 0.05, y + h / n * 0.15);
+                g.setStroke(new BasicStroke((float) (h / n * 0.12)));
+                g.draw(bent);
+            } else {
+                g.fill(new Rectangle2D.Double(-w / 2 + 0.05, y + h / n * 0.15, w - 0.1, h / n * 0.12));
+            }
         }
         g.setColor(OUTLINE);
         g.setStroke(new BasicStroke(0.02f));
         g.draw(new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, 0.05, 0.05));
+        // 네 귀퉁이 나사
+        for (double sx : new double[]{-1, 1}) {
+            for (double sy : new double[]{-1, 1}) MaterialTextures.rivet(g, sx * (w / 2 - 0.035), sy * (h / 2 - 0.035));
+        }
     }
 
     private static void balloon(Graphics2D g, double w, double h, long seed, long now) {
@@ -785,6 +810,189 @@ final class DecorPainter {
         }
     }
 
+    /** 밸브: 뒤로 지나가는 배관 토막 + 빨간 칠이 벗겨진 손잡이 바퀴 + 작은 압력계 + 매달린 꼬리표 */
+    private static void valve(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        double s = Math.min(w, h);
+        // 배관 토막 (가로)
+        g.setPaint(new LinearGradientPaint(0, (float) (-s * 0.12), 0, (float) (s * 0.12), new float[]{0f, 0.45f, 1f},
+                new Color[]{new Color(0x2c3236), new Color(0x8a96a0), new Color(0x2c3236)}));
+        g.fill(new Rectangle2D.Double(-w / 2, -s * 0.12, w, s * 0.24));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke((float) (s * 0.02)));
+        g.draw(new Rectangle2D.Double(-w / 2, -s * 0.12, w, s * 0.24));
+        // 몸통 (바퀴 아래 육각 덩어리)
+        g.setColor(new Color(0x4a5058));
+        g.fill(new RoundRectangle2D.Double(-s * 0.16, -s * 0.2, s * 0.32, s * 0.4, s * 0.08, s * 0.08));
+        g.setColor(OUTLINE);
+        g.draw(new RoundRectangle2D.Double(-s * 0.16, -s * 0.2, s * 0.32, s * 0.4, s * 0.08, s * 0.08));
+        // 손잡이 바퀴 (살 5개, 살짝 돌아가 있음)
+        double wr = s * 0.4, rot = r.nextDouble();
+        Color red = new Color(0xa8302a), redDark = new Color(0x6a1c18);
+        g.setStroke(new BasicStroke((float) (s * 0.05), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(redDark);
+        for (int i = 0; i < 5; i++) {
+            double a = rot + i * Math.PI * 2 / 5;
+            g.draw(new Line2D.Double(0, 0, Math.cos(a) * wr * 0.9, Math.sin(a) * wr * 0.9));
+        }
+        g.setStroke(new BasicStroke((float) (s * 0.085)));
+        g.setColor(red);
+        g.draw(new Ellipse2D.Double(-wr, -wr, wr * 2, wr * 2));
+        // 벗겨진 칠 (쇠가 보임) + 녹
+        g.setStroke(new BasicStroke((float) (s * 0.05), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        for (int i = 0; i < 3; i++) {
+            double a0 = r.nextDouble() * Math.PI * 2, len = 0.3 + r.nextDouble() * 0.4;
+            g.setColor(i == 0 ? new Color(0x7a828a) : new Color(0x7a4424));
+            Path2D chip = new Path2D.Double();
+            CharacterPainter.arc(chip, 0, 0, wr, wr, a0, a0 + len, 6, true);
+            g.draw(chip);
+        }
+        g.setColor(new Color(255, 255, 255, 60));
+        g.setStroke(new BasicStroke((float) (s * 0.015)));
+        g.draw(new Ellipse2D.Double(-wr * 0.95, -wr * 0.95, wr * 1.9, wr * 1.9));
+        g.setColor(new Color(0x3a3e44));
+        g.fill(new Ellipse2D.Double(-s * 0.08, -s * 0.08, s * 0.16, s * 0.16));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke((float) (s * 0.02)));
+        g.draw(new Ellipse2D.Double(-wr - s * 0.042, -wr - s * 0.042, (wr + s * 0.042) * 2, (wr + s * 0.042) * 2));
+        // 압력계 (오른쪽 위)
+        double gx = w / 2 - s * 0.16, gy = s * 0.3, gr = s * 0.12;
+        g.setColor(new Color(0xd8d2c0));
+        g.fill(new Ellipse2D.Double(gx - gr, gy - gr, gr * 2, gr * 2));
+        g.setColor(new Color(0xa8302a));
+        g.setStroke(new BasicStroke((float) (s * 0.015)));
+        g.draw(new Line2D.Double(gx, gy, gx + gr * 0.7, gy + gr * 0.45));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke((float) (s * 0.02)));
+        g.draw(new Ellipse2D.Double(gx - gr, gy - gr, gr * 2, gr * 2));
+        // 매달린 누런 꼬리표 (끈)
+        double tx = -wr * 0.6, ty = -wr * 0.75;
+        g.setColor(new Color(0x3a3020));
+        g.setStroke(new BasicStroke((float) (s * 0.01)));
+        g.draw(new Line2D.Double(-wr * 0.55, -wr * 0.55, tx, ty));
+        Path2D tag = new Path2D.Double();
+        tag.moveTo(tx - s * 0.06, ty);
+        tag.lineTo(tx + s * 0.06, ty);
+        tag.lineTo(tx + s * 0.06, ty - s * 0.16);
+        tag.lineTo(tx - s * 0.06, ty - s * 0.16);
+        tag.closePath();
+        g.setColor(new Color(0xc8b48a));
+        g.fill(tag);
+        g.setColor(new Color(0x6a5a3a));
+        g.draw(new Line2D.Double(tx - s * 0.035, ty - s * 0.07, tx + s * 0.035, ty - s * 0.07));
+        g.draw(new Line2D.Double(tx - s * 0.035, ty - s * 0.11, tx + s * 0.02, ty - s * 0.11));
+        g.setColor(OUTLINE);
+        g.draw(tag);
+    }
+
+    /** 철 사다리: w 방향(길이)으로 레일 두 줄 + 0.3 m 마다 가로대. 비탈을 따라 돌려 놓으면 철골 비탈 난간이 된다 */
+    private static void ladder(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        double rail = Math.min(0.06, h * 0.16), y0 = -h / 2 + rail / 2, y1 = h / 2 - rail / 2;
+        Color steel = new Color(0x5c646c), steelDark = new Color(0x2e3338);
+        // 가로대
+        int n = Math.max(2, (int) Math.round(w / 0.3));
+        for (int i = 0; i <= n; i++) {
+            double x = -w / 2 + 0.08 + (w - 0.16) * i / n;
+            g.setColor(steelDark);
+            g.fill(new Rectangle2D.Double(x - 0.022, y0, 0.044, y1 - y0));
+            g.setColor(steel);
+            g.fill(new Rectangle2D.Double(x - 0.014, y0, 0.016, y1 - y0));
+            if (r.nextInt(4) == 0) {
+                g.setColor(new Color(0x7a4424));
+                g.fill(new Rectangle2D.Double(x - 0.022, y0 + (y1 - y0) * r.nextDouble() * 0.6, 0.044, (y1 - y0) * 0.25));
+            }
+        }
+        // 레일 두 줄 (가로대 위로)
+        for (double y : new double[]{y0, y1}) {
+            Rectangle2D rr = new Rectangle2D.Double(-w / 2, y - rail / 2, w, rail);
+            g.setPaint(new LinearGradientPaint(0, (float) (y - rail / 2), 0, (float) (y + rail / 2), new float[]{0f, 0.5f, 1f},
+                    new Color[]{steelDark, new Color(0x9aa4ae), steelDark}));
+            g.fill(rr);
+            g.setColor(OUTLINE);
+            g.setStroke(new BasicStroke(0.012f));
+            g.draw(rr);
+            for (int i = 0; i <= n; i++) {
+                double x = -w / 2 + 0.08 + (w - 0.16) * i / n;
+                g.setColor(new Color(0xc0c8d0));
+                g.fill(new Ellipse2D.Double(x - 0.012, y - 0.012, 0.024, 0.024));
+            }
+        }
+        // 녹 흘러내림
+        g.setColor(new Color(122, 68, 36, 110));
+        for (int i = 0; i < Math.max(1, (int) (w / 1.2)); i++) {
+            double x = -w / 2 + r.nextDouble() * w;
+            g.fill(new Rectangle2D.Double(x, y0 - rail / 2, 0.03, rail * 2.2));
+        }
+    }
+
+    /** 낡은 나무 울타리 (바닥 = -h/2): 기둥 + 가로대 두 줄 + 끝이 뾰족한 판자, 벗겨진 흰 칠, 빠진 판자·부러진 판자 */
+    private static void fence(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        Color paint = new Color(0xcfc8b8), wood = new Color(0x7a6a52), shade = new Color(0x8f887a);
+        // 가로대
+        for (double fy : new double[]{-h / 2 + h * 0.28, -h / 2 + h * 0.68}) {
+            g.setColor(wood);
+            g.fill(new Rectangle2D.Double(-w / 2, fy - 0.035, w, 0.07));
+            g.setColor(OUTLINE);
+            g.setStroke(new BasicStroke(0.01f));
+            g.draw(new Rectangle2D.Double(-w / 2, fy - 0.035, w, 0.07));
+        }
+        // 판자
+        double step = 0.16, pw = 0.09;
+        int n = (int) (w / step);
+        int missing = 2 + r.nextInt(Math.max(1, n - 4)), broken = (missing + 3) % Math.max(1, n);
+        for (int i = 0; i < n; i++) {
+            if (i == missing) continue;
+            double x = -w / 2 + step * (i + 0.5);
+            double top = h / 2 - 0.08 - r.nextDouble() * 0.06;
+            if (i == broken) top = -h / 2 + h * 0.55; // 부러져 짧음
+            double lean = (r.nextDouble() - 0.5) * 0.06;
+            Graphics2D gp = (Graphics2D) g.create();
+            gp.rotate(lean, x, -h / 2);
+            Path2D pk = new Path2D.Double();
+            pk.moveTo(x - pw / 2, -h / 2);
+            pk.lineTo(x - pw / 2, top);
+            if (i == broken) {
+                pk.lineTo(x - pw * 0.1, top + 0.05);
+                pk.lineTo(x + pw * 0.15, top - 0.02);
+                pk.lineTo(x + pw / 2, top + 0.04);
+            } else {
+                pk.lineTo(x, top + 0.07);
+                pk.lineTo(x + pw / 2, top);
+            }
+            pk.lineTo(x + pw / 2, -h / 2);
+            pk.closePath();
+            gp.setColor(paint);
+            gp.fill(pk);
+            // 벗겨진 칠 (나무가 보임) + 아래쪽 때
+            gp.setColor(wood);
+            gp.fill(new Rectangle2D.Double(x - pw / 2, -h / 2 + h * (0.2 + r.nextDouble() * 0.5), pw * (0.4 + r.nextDouble() * 0.5), 0.08));
+            gp.setColor(new Color(60, 50, 40, 90));
+            gp.fill(new Rectangle2D.Double(x - pw / 2, -h / 2, pw, h * 0.15));
+            gp.setColor(shade);
+            gp.setStroke(new BasicStroke(0.008f));
+            gp.draw(new Line2D.Double(x + pw * 0.2, -h / 2 + 0.05, x + pw * 0.2, top - 0.05));
+            gp.setColor(OUTLINE);
+            gp.setStroke(new BasicStroke(0.012f));
+            gp.draw(pk);
+            gp.dispose();
+        }
+        // 기둥 (양 끝 + 1.1 m 마다)
+        int posts = Math.max(1, (int) Math.round(w / 1.1));
+        for (int i = 0; i <= posts; i++) {
+            double x = -w / 2 + 0.05 + (w - 0.1) * i / posts;
+            Rectangle2D post = new Rectangle2D.Double(x - 0.05, -h / 2, 0.1, h * 0.98);
+            g.setColor(new Color(0x6a5a44));
+            g.fill(post);
+            g.setColor(new Color(0x4a3e30));
+            g.fill(new Rectangle2D.Double(x - 0.05, -h / 2 + h * 0.98 - 0.04, 0.1, 0.04));
+            g.setColor(OUTLINE);
+            g.setStroke(new BasicStroke(0.012f));
+            g.draw(post);
+        }
+    }
+
     /** 모르는 kind: 어둠 속 둥근 덩어리 (무엇인지 모를 잡동사니) */
     private static void unknown(Graphics2D g, double w, double h) {
         RoundRectangle2D blob = new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.5, Math.min(w, h) * 0.5);
@@ -818,5 +1026,6 @@ final class DecorPainter {
 
     /** 그림 확인용: 장식 kind 목록 (테스트·미리보기에서 씀) */
     static final String[] KNOWN_KINDS = {"pizza_box", "pipe", "sign", "lamp", "curtain", "chair", "table", "arcade",
-            "poster", "chain", "crate", "mushroom", "plant", "window", "fan", "vent", "balloon", "cable", "cobweb"};
+            "poster", "chain", "crate", "mushroom", "plant", "window", "fan", "vent", "balloon", "cable", "cobweb",
+            "valve", "ladder", "fence"};
 }

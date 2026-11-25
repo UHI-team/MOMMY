@@ -12,7 +12,8 @@ import java.awt.geom.RoundRectangle2D;
  * 등반 화면 HUD (화면초안 ②). 모두 화면 좌표로, 어둠 위에 그린다.
  *  - 위쪽 띠: "높이 32m | 아빠 41m | 정체 0:12"  (정체가 길어지면 노랑 → 빨강으로 경고)
  *  - 오른쪽 세로 막대: 바닥(시작)~정상 사이에 두 사람 위치 점, 체크포인트 눈금
- *  - 아래쪽 띠: 조작 안내 "[E] 끌어올리기 [1] 여기! [2] 기다려! [Enter] 채팅 [M] 소리"
+ *  - 아래쪽 띠: 조작 안내 "[E] 끌어올리기 [1] 여기! [2] 기다려! [Enter] 채팅 [M] 소리 … [Space] 연타"
+ *    ([Space] 연타는 인형에게 붙잡혀 연타하는 동안에만 붉게 강조)
  *  - 링 커서: 시스템 커서 대신 마우스 자리에 그리는 작은 고리
  *
  * 담당: 연출·UI팀(그래픽)
@@ -115,28 +116,55 @@ final class HudPainter {
         return Double.isNaN(v) ? 0 : Math.max(0, Math.min(1, v));
     }
 
-    /** 아래쪽 조작 안내 띠 */
+    /** 아래쪽 조작 안내 띠 (연타 없이 — 예전 호출용) */
     static void paintKeyGuide(Graphics2D g, int w, int h, boolean muted) {
+        paintKeyGuide(g, w, h, muted, false, 0);
+    }
+
+    /**
+     * 아래쪽 조작 안내 띠.
+     * "[Space] 연타" 는 늘 맨 끝에 있지만 평소에는 흐리게, 인형 연타 중(mashing)에는 붉은 상자 속에서 박동하듯 밝게 강조한다.
+     */
+    static void paintKeyGuide(Graphics2D g, int w, int h, boolean muted, boolean mashing, long now) {
         int y0 = h - BOTTOM_BAR_H;
         g.setColor(new Color(10, 8, 14, 215));
         g.fillRect(0, y0, w, BOTTOM_BAR_H);
         g.setColor(new Color(255, 255, 255, 25));
         g.drawLine(0, y0, w, y0);
         String[][] keys = {{"[E]", "끌어올리기"}, {"[1]", "여기!"}, {"[2]", "기다려!"}, {"[Enter]", "채팅"},
-                {"[M]", muted ? "소리 켜기" : "소리 끄기"}, {"마우스", "망치"}};
+                {"[M]", muted ? "소리 켜기" : "소리 끄기"}, {"마우스", "망치"}, {"[Space]", "연타"}};
         g.setFont(UiFonts.plain(14));
         FontMetrics fm = g.getFontMetrics();
         int y = y0 + (BOTTOM_BAR_H - fm.getHeight()) / 2 + fm.getAscent();
         int x = 16;
-        for (String[] k : keys) {
+        for (int i = 0; i < keys.length; i++) {
+            String[] k = keys[i];
+            boolean mashKey = i == keys.length - 1;
             g.setFont(UiFonts.bold(14));
-            g.setColor(UiStyle.GOLD);
-            g.drawString(k[0], x, y);
-            x += g.getFontMetrics().stringWidth(k[0]) + 5;
+            int kw = g.getFontMetrics().stringWidth(k[0]) + 5;
             g.setFont(UiFonts.plain(14));
-            g.setColor(UiStyle.TEXT);
+            int lw = g.getFontMetrics().stringWidth(k[1]);
+            Color keyColor = UiStyle.GOLD, labelColor = UiStyle.TEXT;
+            if (mashKey && mashing) {
+                double pulse = 0.5 + 0.5 * Math.sin(now / 90.0);
+                g.setColor(new Color(179, 52, 63, (int) (150 + 80 * pulse)));
+                g.fillRoundRect(x - 8, y0 + 4, kw + lw + 16, BOTTOM_BAR_H - 8, 10, 10);
+                g.setColor(UiStyle.mix(UiStyle.ACCENT_LIGHT, Color.WHITE, pulse * 0.5));
+                g.drawRoundRect(x - 8, y0 + 4, kw + lw + 16, BOTTOM_BAR_H - 8, 10, 10);
+                keyColor = Color.WHITE;
+                labelColor = Color.WHITE;
+            } else if (mashKey) {
+                keyColor = UiStyle.alpha(UiStyle.GOLD, 0.4);
+                labelColor = UiStyle.TEXT_DIM;
+            }
+            g.setFont(UiFonts.bold(14));
+            g.setColor(keyColor);
+            g.drawString(k[0], x, y);
+            x += kw;
+            g.setFont(UiFonts.plain(14));
+            g.setColor(labelColor);
             g.drawString(k[1], x, y);
-            x += g.getFontMetrics().stringWidth(k[1]) + 22;
+            x += lw + 22;
         }
     }
 

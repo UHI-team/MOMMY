@@ -36,7 +36,10 @@ import mommy.common.SceneId;
  * 등반 화면에서는 GamePanel 이 알림을 직접 그리고, 다른 화면에서는 glassPane 의 ToastOverlay 가 그린다.
  *
  * 키 입력: KeyEventDispatcher 를 하나 걸어 두고, 등반 화면이 보일 때만 GamePanel.handleKey 로 넘긴다.
- * 그래서 포커스가 어느 부품에 있든 E·F·1·2·Enter·M 이 먹는다.
+ * 그래서 포커스가 어느 부품에 있든 E·F·1·2·Enter·M·Space(인형 연타) 가 먹는다.
+ *
+ * 12주차: 인형 추격·연타·게임오버·리스폰은 모두 등반 화면(GamePanel) 위에 그린다.
+ * 인형이 누구를 쫓는지는 로비·대기실에서 받은 내 플레이어 번호와 DOLL 의 쫓는 playerId 를 비교해 정한다.
  *
  * 모든 메서드는 EDT 에서 불린다.
  *
@@ -62,6 +65,8 @@ public class SwingClientUi implements ClientUi {
     private RoomPanel roomPanel;
     private CutscenePanel cutscenePanel;
     private GamePanel gamePanel;
+    /** 내 플레이어 번호 (로비·대기실에서 받음). 인형이 누구를 쫓는지 가릴 때 쓴다 */
+    private int myPlayerId = -1;
 
     @Override
     public void init(UserActions actions, String defaultHost, int defaultPort, String defaultNickname) {
@@ -145,6 +150,7 @@ public class SwingClientUi implements ClientUi {
 
     @Override
     public void showLobby(int myPlayerId, String myNickname) {
+        this.myPlayerId = myPlayerId;
         gamePanel.resetForNewGame();
         lobbyPanel.setMe(myNickname);
         showCard(LOBBY, "로비");
@@ -157,6 +163,7 @@ public class SwingClientUi implements ClientUi {
 
     @Override
     public void showRoom(RoomState room, int myPlayerId) {
+        this.myPlayerId = myPlayerId;
         if (!ROOM.equals(current)) gamePanel.resetForNewGame();
         roomPanel.update(room, myPlayerId);
         showCard(ROOM, "대기실");
@@ -227,5 +234,55 @@ public class SwingClientUi implements ClientUi {
     public void showPlayerLeft(String nickname) {
         // 게임 중이었으면 컨트롤러가 곧 대기실을 띄우므로, 화면이 바뀌어도 남는 토스트로 보여 준다
         toast.show(nickname + " 님이 나갔습니다.", true);
+    }
+
+    // ------------------------------------------------------------------
+    // 12주차: 박사의 인형·연타·게임오버 (그림은 모두 등반 화면 GamePanel 이 그린다)
+    // ------------------------------------------------------------------
+
+    @Override
+    public void updateDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
+        // 등반 화면이 아니면 GamePanel 이 무시한다 (돌아오면 서버가 다시 보내 줌)
+        gamePanel.updateDoll(dollId, kind, x, y, targetPlayerId == myPlayerId);
+    }
+
+    @Override
+    public void removeDoll(int dollId, String reason) {
+        gamePanel.removeDoll(dollId, reason);
+    }
+
+    @Override
+    public void showMash(String targetNickname, boolean targetIsMe, int required, int durationMs) {
+        if (CLIMB.equals(current)) gamePanel.showMash(targetNickname, targetIsMe, required, durationMs);
+    }
+
+    @Override
+    public void updateMash(int count, int required) {
+        gamePanel.updateMash(count, required);
+    }
+
+    @Override
+    public void endMash(boolean success) {
+        gamePanel.endMash(success);
+    }
+
+    @Override
+    public void showFallGameOver(String fallenNickname, int respawnCheckpoint) {
+        if (CLIMB.equals(current)) {
+            gamePanel.showFallGameOver(fallenNickname, respawnCheckpoint);
+        } else {
+            toast.show("게임오버 — " + GameOverOverlay.placeText(respawnCheckpoint) + " 다시", true);
+        }
+    }
+
+    @Override
+    public void showRespawn(int checkpointIndex) {
+        // PUSHED 컷신 중이면 등반 화면이 다시 보일 때 안내가 나온다
+        gamePanel.showRespawn(checkpointIndex);
+    }
+
+    /** 테스트용 */
+    GamePanel gamePanel() {
+        return gamePanel;
     }
 }
