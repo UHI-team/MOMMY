@@ -10,6 +10,8 @@ import mommy.common.GameConfig;
 
 /**
  * 등반 맵 "피자가게 지하 낭떠러지"를 만든다 (직접 설계한 좌표).
+ * (조작 로직 출처는 griffpatch "Getting Over It v1.4", https://scratch.mit.edu/projects/389464290, CC BY-SA 2.0 이지만
+ *  이 맵은 원작 맵을 쓰지 않고 우리가 직접 만든 것이다)
  *
  * 맵 모양 (너비 24 m, 높이 60 m, 정상 평지 윗면 53.8 m). 숫자는 선반 윗면 높이.
  *
@@ -28,10 +30,12 @@ import mommy.common.GameConfig;
  * - 한 구간(13.2 m) = 계단 6칸(1.0~1.5 m 씩) + 굴뚝 4번(벽 턱과 떠 있는 바위를 번갈아 1.4 m 씩).
  * - 구간마다 넓은 선반(체크포인트)이 있어서 떨어져도 바닥까지 다 떨어지지 않는다.
  *   계단에서 떨어지면 아래 칸으로, 굴뚝에서 떨어지면 계단 꼭대기로 떨어진다(최대 3~4 m).
- * - 지형 조각은 모두 볼록 다각형이다(dyn4j 충돌 모양으로 그대로 쓴다).
- * - 오르는 길의 모든 단계는 RouteClimbTest, 바닥→정상 전체는 FullClimbTest 가 실제 조작으로 오른다.
+ * - 지형 조각은 모두 볼록 다각형이다(TerrainCollider 가 그대로 충돌 모양으로 쓴다).
+ * - 11주차 dyn4j 힘 방식에 맞춰 설계한 맵이다. 12주차 원본 조작(ScratchClimber)으로 바뀌면서 캐릭터 크기가
+ *   원본 기준(몸 상자 0.42 x 1.24 m, 망치 0.65~2.55 m)으로 바뀌었다. 맵팀의 새 맵이 오기 전까지 쓰는 임시 맵이다.
+ *   (맵을 바꾸는 곳은 GameMaps.current() 한 곳)
  *
- * 담당: 게임플레이팀
+ * 담당: 게임플레이팀(조작)
  */
 final class PizzeriaMap {
 
@@ -61,8 +65,8 @@ final class PizzeriaMap {
     /** 정상 평지 x 범위 (정상 도착 시 항아리를 이 범위 안에 세운다) */
     static final double SUMMIT_X0 = WIDTH - ROCK_X1, SUMMIT_X1 = WIDTH - WALL;
 
-    /** 체크포인트 판정 높이 = 선반 윗면 + 이 값 (항아리가 서면 중심은 윗면 + 0.5) */
-    static final double CHECK_ABOVE_TOP = GameConfig.POT_RADIUS - 0.05;
+    /** 체크포인트 판정 높이 = 선반 윗면 + 이 값 (몸이 서면 기준점은 윗면 + 몸 상자 아래 길이 0.93 m) */
+    static final double CHECK_ABOVE_TOP = -GameConfig.BODY_BOTTOM - 0.05;
 
     private PizzeriaMap() {
     }
@@ -103,7 +107,8 @@ final class PizzeriaMap {
                 new MapData.Checkpoint(3, "환풍구", 18.6, shelfTop[2] + cy),
                 new MapData.Checkpoint(GameConfig.SUMMIT_INDEX, "정상", WIDTH - 18.6, shelfTop[3] + cy));
 
-        double spawnY = FLOOR_TOP + GameConfig.POT_RADIUS;
+        // 몸 상자 바닥이 바닥 윗면보다 1 px(1/40 m) 위에 오게
+        double spawnY = FLOOR_TOP - GameConfig.BODY_BOTTOM + 1 / GameConfig.SCRATCH_PX_PER_M;
         return new MapData(WIDTH, HEIGHT, t, cps, 3.5, 5.5, spawnY);
     }
 
@@ -136,7 +141,7 @@ final class PizzeriaMap {
 
     /**
      * 테마 조각들. 모두 오르는 길(계단 앞 공간, 굴뚝, 체크포인트 자리)에서 떨어진 곳에 둔다.
-     * 지형이라 충돌은 하지만 길을 막지 않는다 (FullClimbTest 가 확인).
+     * 지형이라 충돌은 하지만 길을 막지 않게 두었다.
      */
     private static void addDecorations(List<Shape> t, double[] shelfTop) {
         // ---- A 구간 (바닥 ~ 무너진 무대): 낭떠러지 바닥 돌무더기, 무대 밑에 매달린 부서진 판자 ----

@@ -22,7 +22,7 @@ import mommy.common.Role;
 /**
  * 실제 60Hz 루프 스레드로 setup → resume → pause → resume → shutdown → setup ... 을 반복해 본다.
  *
- * 담당: 게임플레이팀
+ * 담당: 게임플레이팀(조작)
  */
 @Timeout(30)
 class GameLoopLifecycleTest {
@@ -164,8 +164,10 @@ class GameLoopLifecycleTest {
                         PlayerState s = g.getLocalState();
                         assertNotNull(s);
                         assertNotNull(g.getCamera());
-                        assertTrue(s.hammerLen() >= GameConfig.HAMMER_MIN_LEN - 0.1
-                                && s.hammerLen() <= GameConfig.HAMMER_MAX_LEN + 0.1);
+                        // 망치가 걸린 채 몸이 빨리 떨어지면 한 프레임 동안 최대 길이를 넘을 수 있다(원본과 같음)
+                        assertTrue(Double.isFinite(s.hammerLen()) && s.hammerLen() >= 0
+                                && s.hammerLen() <= GameConfig.HAMMER_MAX_LEN + 2.0, "망치 길이 " + s.hammerLen());
+                        assertEquals(0, s.bodyAngle(), 0);
                         g.setMouseScreenPosition(100 + (i * 7 + seed) % 600, 100 + (i * 13) % 400);
                         if (i % 50 == 0) g.teleport(5 + seed, 3);
                         if (i % 97 == 0) g.setViewportSize(800 + i, 600);
