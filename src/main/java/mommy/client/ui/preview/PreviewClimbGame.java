@@ -1,7 +1,6 @@
 package mommy.client.ui.preview;
 
 import java.awt.event.KeyEvent;
-import java.awt.geom.Point2D;
 
 import mommy.client.api.CameraView;
 import mommy.client.api.ClimbGame;
@@ -12,18 +11,19 @@ import mommy.common.PlayerState;
 import mommy.common.Role;
 
 /**
- * 미리보기·테스트용 가짜 등반 게임. 물리 계산은 하지 않는다(진짜는 게임플레이팀의 PotClimbGame).
- *  - 망치는 마우스 쪽을 가리킨다
- *  - 방향키로 캐릭터를 움직이고, F9 로 다음 체크포인트로 순간이동한다
+ * 미리보기·테스트용 가짜 등반 게임. 충돌 계산은 하지 않는다(진짜는 조작팀의 PotClimbGame).
+ *  - 새 조작처럼 "화면 가운데 기준 마우스 위치 = 망치 목표" (망치를 쥔 점 = 기준점 위 HAMMER_PIVOT_DY)
+ *  - 화면 세로에 VIEW_HEIGHT_M(9 m)이 보이게 배율을 정한다 (조작팀 CameraView 와 같은 규칙)
+ *  - 방향키로 1 m 씩 순간이동, Space 로 포물선 점프(착지 찌그러짐·휘날림 확인용), F9 로 다음 체크포인트
  *  - 카메라는 캐릭터를 부드럽게 따라간다
  * 테스트에서는 루프를 돌리지 않고 setState() 로 원하는 순간을 만든 뒤 그린다.
  *
- * 담당: 연출·UI팀
+ * 담당: 연출·UI팀(그래픽)
  */
 public class PreviewClimbGame implements ClimbGame {
 
-    /** 미리보기 카메라 배율 (1m = 48px) */
-    public static final double PPM = 48;
+    /** 화면 세로에 보이는 높이 (m). pixelsPerMeter = 화면 높이 / 이 값 */
+    public static final double VIEW_HEIGHT_M = 9;
 
     private volatile MapData map;
     private volatile PlayerState state;
@@ -35,11 +35,16 @@ public class PreviewClimbGame implements ClimbGame {
     private volatile double mouseX = -1, mouseY = -1;
     private volatile boolean running;
     private Thread loop;
+    // Space 점프 (루프 스레드에서만)
+    private double jumpVx;
+    private double jumpVy;
+    private double jumpFloor = Double.NaN;
+    private volatile boolean jumpRequested;
 
     @Override
     public void setup(Role myRole) {
         map = PreviewData.map();
-        state = new PlayerState(map.spawnX(myRole), map.spawnY(), 0, 0.9, 1.6, 0, 0);
+        state = new PlayerState(map.spawnX(myRole), map.spawnY(), 0, 0.5, 1.6, 0, 0);
         reached = 0;
         snapCamera();
     }
@@ -57,7 +62,12 @@ public class PreviewClimbGame implements ClimbGame {
 
     private void snapCamera() {
         PlayerState s = state;
-        if (s != null) camera = new CameraView(s.x(), s.y() + 1.0, PPM);
+        if (s != null) camera = new CameraView(s.x(), s.y() + GameConfig.HAMMER_PIVOT_DY, ppm());
+    }
+
+    /** 1 m 가 몇 px 인가 (화면 높이 / 9 m) */
+    public double ppm() {
+        return Math.max(1, viewH) / VIEW_HEIGHT_M;
     }
 
     @Override
@@ -79,25 +89,47 @@ public class PreviewClimbGame implements ClimbGame {
         pause();
     }
 
-    /** 초당 60번: 망치가 마우스를 향하고, 카메라가 따라가고, 체크포인트 판정 */
+    /** 초당 60번: 망치가 마우스 목표를 향하고, 점프 중이면 포물선으로 움직이고, 카메라가 따라가고, 체크포인트 판정 */
     private void run() {
-        long t0 = System.nanoTime();
+        double dt = 1.0 / GameConfig.GAME_HZ;
         while (running) {
             PlayerState s = state;
             CameraView cam = camera;
             if (s != null && cam != null) {
-                double t = (System.nanoTime() - t0) / 1e9;
                 double ang = s.hammerAngle(), len = s.hammerLen();
+                double ppm = ppm();
                 if (mouseX >= 0) {
-                    Point2D.Double m = cam.toWorld(mouseX, mouseY, viewW, viewH);
-                    ang = Math.atan2(m.y - s.y(), m.x - s.x());
-                    len = Math.max(GameConfig.HAMMER_MIN_LEN, Math.min(GameConfig.HAMMER_MAX_LEN, Math.hypot(m.x - s.x(), m.y - s.y())));
+                    // 화면 가운데 기준 마우스 위치 = 망치를 쥔 점(기준점 위 HAMMER_PIVOT_DY) 기준 망치 목표
+                    double tx = (mouseX - viewW / 2.0) / ppm;
+                    double ty = -(mouseY - viewH / 2.0) / ppm + GameConfig.HAMMER_PIVOT_DY;
+                    ang = Math.atan2(ty, tx);
+                    len = Math.max(GameConfig.HAMMER_MIN_LEN, Math.min(GameConfig.HAMMER_MAX_LEN, Math.hypot(tx, ty)));
                 }
-                s = new PlayerState(s.x(), s.y(), 0.08 * Math.sin(t * 1.3), ang, len, 0, 0);
+                double x = s.x(), y = s.y(), vx = 0, vy = 0;
+                if (jumpRequested && Double.isNaN(jumpFloor)) {
+                    jumpRequested = false;
+                    jumpFloor = y;
+                    jumpVx = Math.cos(ang) >= 0 ? -2.5 : 2.5; // 망치 반대쪽으로 튕겨 나감
+                    jumpVy = 7.5;
+                }
+                if (!Double.isNaN(jumpFloor)) {
+                    jumpVy -= 9.8 * dt;
+                    x += jumpVx * dt;
+                    y += jumpVy * dt;
+                    vx = jumpVx;
+                    vy = jumpVy;
+                    if (y <= jumpFloor) {
+                        y = jumpFloor;
+                        vx = vy = 0;
+                        jumpFloor = Double.NaN;
+                    }
+                }
+                s = new PlayerState(x, y, 0, ang, len, vx, vy);
                 state = s;
-                double cx = cam.centerX() + (s.x() - cam.centerX()) * 0.08;
-                double cy = cam.centerY() + (s.y() + 1.0 - cam.centerY()) * 0.08;
-                camera = new CameraView(cx, cy, PPM);
+                double k = 1 - Math.exp(-5.0 * dt);
+                double cx = cam.centerX() + (s.x() - cam.centerX()) * k;
+                double cy = cam.centerY() + (s.y() + GameConfig.HAMMER_PIVOT_DY - cam.centerY()) * k;
+                camera = new CameraView(cx, cy, ppm);
                 checkCheckpoints(s);
             }
             repaintHook.run();
@@ -135,6 +167,8 @@ public class PreviewClimbGame implements ClimbGame {
     public void setViewportSize(int width, int height) {
         viewW = width;
         viewH = height;
+        CameraView c = camera;
+        if (c != null) camera = new CameraView(c.centerX(), c.centerY(), ppm());
     }
 
     @Override
@@ -152,6 +186,7 @@ public class PreviewClimbGame implements ClimbGame {
             case KeyEvent.VK_DOWN -> state = s.movedTo(s.x(), Math.max(map.spawnY(), s.y() - 1.0));
             case KeyEvent.VK_LEFT -> state = s.movedTo(s.x() - 1.0, s.y());
             case KeyEvent.VK_RIGHT -> state = s.movedTo(s.x() + 1.0, s.y());
+            case KeyEvent.VK_SPACE -> jumpRequested = true;
             case KeyEvent.VK_F9 -> {
                 MapData.Checkpoint cp = map.checkpoint(Math.min(GameConfig.SUMMIT_INDEX, reached + 1));
                 if (cp != null) teleport(cp.x(), cp.y() + 0.5);

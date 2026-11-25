@@ -1,0 +1,822 @@
+package mommy.client.ui;
+
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.LinearGradientPaint;
+import java.awt.RadialGradientPaint;
+import java.awt.Shape;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.awt.geom.Path2D;
+import java.awt.geom.Point2D;
+import java.awt.geom.QuadCurve2D;
+import java.awt.geom.Rectangle2D;
+import java.awt.geom.RoundRectangle2D;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
+import mommy.client.api.CameraView;
+import mommy.client.api.MapData;
+
+/**
+ * 맵 장식(MapData.decor) 그리기. 부딪히지 않는 소품이라 지형보다 먼저(뒤에) 그린다.
+ * 모든 그림은 이 클래스에서 Java2D 도형으로 직접 그린 원본이다(원작 게임 그림 없음).
+ *
+ * 장식 하나 = kind, 가운데 (x, y), 크기 w×h (m), 회전 angle(라디안, 반시계 +).
+ * 그릴 때는 가운데로 옮기고 돌린 "장식 좌표"(가운데 원점, y 위쪽 +, 단위 m)에서
+ * [-w/2, w/2] × [-h/2, h/2] 상자 안을 채운다.
+ *
+ *   pizza_box  피자 상자 더미 (h 에 맞춰 여러 장, 기름 얼룩, 빨간 도장)
+ *   pipe       배관 (w ≥ h 면 가로, 아니면 세로. 이음 플랜지·볼트·녹)
+ *   sign       간판 (네온 테두리가 가끔 깜빡임. 글자는 위치마다 PIZZA / 출구 / 직원 전용 / 파티룸)
+ *   lamp       매달린 등 (줄 + 갓 + 전구, 어둠에 작은 빛)
+ *   curtain    무대 커튼 (붉은 벨벳 주름, 금색 술, 살짝 흔들림)
+ *   chair      어린이 파티 의자
+ *   table      파티 탁자 (체크 식탁보, 고깔모자)
+ *   arcade     오락기 (일반적인 모양: 화면에 픽셀 피자 그림, 조이스틱·버튼)
+ *   poster     벽보 "찾습니다" (아이 그림, 찢어진 귀퉁이, 테이프)
+ *   chain      늘어진 쇠사슬 (흔들림)
+ *   crate      나무 상자 (판자 테두리 + X 받침)
+ *   mushroom   빛나는 버섯 무리 (어둠에 푸른 빛)
+ *   plant      화분 (시든 잎)
+ *   window     창문 (새벽빛, 금 간 유리, 쇠창살)
+ *   fan, vent, balloon, cable, cobweb  환풍기, 통풍구, 풍선, 늘어진 전선, 거미줄
+ *   그 밖의 모르는 kind  어두운 둥근 덩어리 (무난한 실루엣)
+ *
+ * 담당: 연출·UI팀(그래픽)
+ */
+final class DecorPainter {
+
+    private static final Color OUTLINE = new Color(0x161210);
+
+    private DecorPainter() {
+    }
+
+    /** 화면에 걸친 장식을 모두 그린다 (월드 변환이 걸린 Graphics2D) */
+    static void paint(Graphics2D g, MapData map, CameraView cam, int w, int h, long now) {
+        if (map == null || cam == null || map.decor().isEmpty()) return;
+        Rectangle2D view = TerrainPainter.viewRect(cam, w, h, 0.5);
+        for (MapData.Decor d : map.decor()) {
+            double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;
+            if (d.x() + r < view.getMinX() || d.x() - r > view.getMaxX()
+                    || d.y() + r < view.getMinY() || d.y() - r > view.getMaxY()) continue;
+            paintOne(g, d, now);
+        }
+    }
+
+    /** 장식 하나 */
+    static void paintOne(Graphics2D g, MapData.Decor d, long now) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            g2.translate(d.x(), d.y());
+            g2.rotate(d.angle());
+            double w = Math.max(0.05, d.w()), h = Math.max(0.05, d.h());
+            long seed = Double.doubleToLongBits(d.x() * 31.7 + d.y() * 7.3);
+            String kind = d.kind() == null ? "" : d.kind();
+            switch (kind) {
+                case "pizza_box" -> pizzaBoxes(g2, w, h, seed);
+                case "pipe" -> pipe(g2, w, h, seed);
+                case "sign" -> sign(g2, w, h, seed, now);
+                case "lamp" -> lamp(g2, w, h, seed, now);
+                case "curtain" -> curtain(g2, w, h, now);
+                case "chair" -> chair(g2, w, h, seed);
+                case "table" -> table(g2, w, h);
+                case "arcade" -> arcade(g2, w, h, now);
+                case "poster" -> poster(g2, w, h, seed);
+                case "chain" -> chain(g2, w, h, seed, now);
+                case "crate" -> crate(g2, w, h);
+                case "mushroom" -> mushrooms(g2, w, h, seed, now);
+                case "plant" -> plant(g2, w, h, seed);
+                case "window" -> window(g2, w, h);
+                case "fan" -> fan(g2, w, h, now);
+                case "vent" -> vent(g2, w, h);
+                case "balloon" -> balloon(g2, w, h, seed, now);
+                case "cable" -> cable(g2, w, h, seed, now);
+                case "cobweb" -> cobweb(g2, w, h);
+                default -> unknown(g2, w, h);
+            }
+        } finally {
+            g2.dispose();
+        }
+    }
+
+    /**
+     * 빛을 내는 장식(등, 버섯, 간판, 오락기, 창문)의 빛 → 어둠에 작은 구멍. 반지름은 m 로 정해 px 로 바꾼다.
+     */
+    static List<DarknessPainter.Light> lights(MapData map, CameraView cam, int w, int h, long now) {
+        List<DarknessPainter.Light> out = new ArrayList<>();
+        if (map == null || cam == null) return out;
+        double ppm = cam.pixelsPerMeter();
+        for (MapData.Decor d : map.decor()) {
+            String k = d.kind() == null ? "" : d.kind();
+            double radiusM;
+            float strength;
+            double ox = 0, oy = 0;
+            switch (k) {
+                case "lamp" -> {
+                    radiusM = 1.8;
+                    strength = 0.5f * flicker(now, d, 0.25);
+                    oy = -d.h() / 2 + 0.15;
+                }
+                case "mushroom" -> {
+                    radiusM = 1.0;
+                    strength = 0.32f;
+                }
+                case "sign" -> {
+                    radiusM = 1.3;
+                    strength = 0.3f * flicker(now, d, 0.5);
+                }
+                case "arcade" -> {
+                    radiusM = 1.2;
+                    strength = 0.3f;
+                    oy = d.h() * 0.15;
+                }
+                case "window" -> {
+                    radiusM = 1.5;
+                    strength = 0.28f;
+                }
+                default -> {
+                    continue;
+                }
+            }
+            double c = Math.cos(d.angle()), s = Math.sin(d.angle());
+            Point2D.Double p = cam.toScreen(d.x() + ox * c - oy * s, d.y() + ox * s + oy * c, w, h);
+            double rp = radiusM * ppm;
+            if (p.x < -rp || p.x > w + rp || p.y < -rp || p.y > h + rp) continue;
+            out.add(DarknessPainter.Light.meters(p.x, p.y, radiusM, ppm, strength));
+        }
+        return out;
+    }
+
+    /** 0~1 깜빡임 (가끔 뚝 꺼졌다 켜짐). rate 가 클수록 자주 */
+    private static float flicker(long now, MapData.Decor d, double rate) {
+        double t = now / 1000.0 + d.x() * 1.7 + d.y() * 0.9;
+        double slow = Math.sin(t * 7.1) * Math.sin(t * 2.3 + 1);
+        if (slow > 1 - rate * 0.4) return 0.25f; // 잠깐 꺼짐
+        return (float) (0.88 + 0.12 * Math.sin(t * 23));
+    }
+
+    // ==================================================================
+    // kind 별 그림 (장식 좌표: 가운데 원점, y 위쪽 +, m)
+    // ==================================================================
+
+    private static void pizzaBoxes(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        int n = Math.max(1, (int) Math.round(h / 0.075));
+        double th = h / n;
+        for (int i = 0; i < n; i++) {
+            double y0 = -h / 2 + i * th;
+            double off = (r.nextDouble() - 0.5) * w * 0.08;
+            double bw = w * (0.94 + r.nextDouble() * 0.06);
+            Rectangle2D box = new Rectangle2D.Double(-bw / 2 + off, y0, bw, th * 0.96);
+            int v = r.nextInt(18) - 9;
+            g.setColor(new Color(0xb0 + v, 0x86 + v, 0x52 + v / 2));
+            g.fill(box);
+            // 뚜껑 이음 선
+            g.setColor(new Color(0x6a4a28));
+            g.setStroke(new BasicStroke((float) (th * 0.08)));
+            g.draw(new Line2D.Double(box.getMinX(), y0 + th * 0.62, box.getMaxX(), y0 + th * 0.62));
+            // 옆면 빨간 띠 + 숨구멍
+            g.setColor(new Color(0xa8302a));
+            g.fill(new Rectangle2D.Double(box.getMinX() + bw * 0.08, y0 + th * 0.2, bw * 0.22, th * 0.22));
+            g.setColor(new Color(0x3a2616));
+            for (int k = 0; k < 3; k++) {
+                g.fill(new Ellipse2D.Double(box.getCenterX() + bw * (0.1 + k * 0.08), y0 + th * 0.25, th * 0.16, th * 0.16));
+            }
+            // 기름 얼룩
+            if (r.nextInt(3) == 0) {
+                g.setColor(new Color(70, 40, 10, 70));
+                g.fill(new Ellipse2D.Double(box.getMinX() + r.nextDouble() * bw * 0.7, y0, bw * 0.2, th * 0.8));
+            }
+            g.setColor(OUTLINE);
+            g.setStroke(new BasicStroke((float) Math.min(0.02, th * 0.12)));
+            g.draw(box);
+        }
+    }
+
+    private static void pipe(Graphics2D g, double w, double h, long seed) {
+        if (h > w) {
+            // 세로 배관: 90° 돌려서 가로처럼 그린다
+            g.rotate(Math.PI / 2);
+            double t = w;
+            w = h;
+            h = t;
+        }
+        Random r = new Random(seed);
+        double d = h;
+        Color dark = new Color(0x2c3236), mid = new Color(0x56616a), light = new Color(0x9aa6b0);
+        g.setPaint(new LinearGradientPaint(0, (float) (-d / 2), 0, (float) (d / 2), new float[]{0f, 0.3f, 0.55f, 1f},
+                new Color[]{dark, mid, light, dark}));
+        Rectangle2D body = new Rectangle2D.Double(-w / 2, -d / 2, w, d);
+        g.fill(body);
+        // 녹 줄
+        for (int i = 0; i < Math.max(1, (int) (w / 0.8)); i++) {
+            double x = -w / 2 + r.nextDouble() * w;
+            g.setPaint(new LinearGradientPaint((float) x, (float) (-d / 2), (float) x, (float) (-d / 2 - 0.0001 + d), new float[]{0f, 1f},
+                    new Color[]{new Color(0x8a4a24), new Color(138, 74, 36, 0)}));
+            g.fill(new Rectangle2D.Double(x, -d / 2, 0.05 + r.nextDouble() * 0.08, d * 0.9));
+        }
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke((float) Math.max(0.012, d * 0.06)));
+        g.draw(new Line2D.Double(-w / 2, d / 2, w / 2, d / 2));
+        g.draw(new Line2D.Double(-w / 2, -d / 2, w / 2, -d / 2));
+        // 플랜지 (양 끝 + 1.6 m 마다)
+        int joints = Math.max(1, (int) Math.round(w / 1.6));
+        for (int i = 0; i <= joints; i++) {
+            double x = -w / 2 + w * i / joints;
+            double fw = Math.max(0.05, d * 0.28);
+            RoundRectangle2D fl = new RoundRectangle2D.Double(x - fw / 2, -d / 2 - d * 0.14, fw, d * 1.28, fw * 0.4, fw * 0.4);
+            g.setPaint(new LinearGradientPaint(0, (float) (-d / 2), 0, (float) (d / 2), new float[]{0f, 0.4f, 1f},
+                    new Color[]{dark, light, dark}));
+            g.fill(fl);
+            g.setColor(OUTLINE);
+            g.draw(fl);
+            g.setColor(new Color(0xc0c8d0));
+            double br = fw * 0.16;
+            g.fill(new Ellipse2D.Double(x - br, d * 0.4 - br, br * 2, br * 2));
+            g.fill(new Ellipse2D.Double(x - br, -d * 0.4 - br, br * 2, br * 2));
+        }
+    }
+
+    private static final String[] SIGN_TEXTS = {"PIZZA", "출구 →", "직원 전용", "파티룸"};
+
+    private static void sign(Graphics2D g, double w, double h, long seed, long now) {
+        String text = SIGN_TEXTS[(int) Math.floorMod(seed >>> 7, SIGN_TEXTS.length)];
+        RoundRectangle2D board = new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, h * 0.25, h * 0.25);
+        g.setColor(new Color(0x1e1a1c));
+        g.fill(board);
+        boolean on = ((now / 97 + seed) % 23) != 0 && ((now / 1700 + seed) % 7) != 0;
+        Color neon = text.startsWith("출구") ? new Color(0x63e07a) : new Color(0xff5a6e);
+        if (on) {
+            g.setColor(UiStyle.alpha(neon, 0.18));
+            g.setStroke(new BasicStroke((float) (h * 0.22), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new RoundRectangle2D.Double(-w / 2 + h * 0.1, -h / 2 + h * 0.1, w - h * 0.2, h * 0.8, h * 0.2, h * 0.2));
+        }
+        g.setStroke(new BasicStroke((float) (h * 0.05), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(on ? neon : neon.darker().darker());
+        g.draw(new RoundRectangle2D.Double(-w / 2 + h * 0.1, -h / 2 + h * 0.1, w - h * 0.2, h * 0.8, h * 0.2, h * 0.2));
+        text(g, text, 0, 0, h * 0.42, on ? new Color(0xffe8d0) : new Color(0x6a5a50), w * 0.8);
+        // 매단 줄
+        g.setColor(new Color(0x2a2a2a));
+        g.setStroke(new BasicStroke(0.015f));
+        g.draw(new Line2D.Double(-w * 0.35, h / 2, -w * 0.3, h / 2 + 0.25));
+        g.draw(new Line2D.Double(w * 0.35, h / 2, w * 0.3, h / 2 + 0.25));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(board);
+    }
+
+    private static void lamp(Graphics2D g, double w, double h, long seed, long now) {
+        double sway = Math.sin(now / 900.0 + seed % 10) * 0.04;
+        g.rotate(sway, 0, h / 2);
+        double shadeH = Math.min(h * 0.4, w * 0.6);
+        double bottom = -h / 2;
+        // 줄
+        g.setColor(new Color(0x222222));
+        g.setStroke(new BasicStroke(0.018f));
+        g.draw(new Line2D.Double(0, h / 2, 0, bottom + shadeH));
+        // 빛 번짐
+        float fl = (float) (0.85 + 0.15 * Math.sin(now / 70.0 + seed % 13));
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(0, bottom + 0.05), (float) (w * 1.6),
+                new float[]{0f, 1f}, new Color[]{new Color(255, 205, 130, Math.round(120 * fl)), new Color(255, 205, 130, 0)}));
+        g.fill(new Ellipse2D.Double(-w * 1.6, bottom + 0.05 - w * 1.6, w * 3.2, w * 3.2));
+        // 전구
+        g.setColor(new Color(0xfff0c0));
+        g.fill(new Ellipse2D.Double(-w * 0.13, bottom - w * 0.05, w * 0.26, w * 0.26));
+        // 갓
+        Path2D shade = new Path2D.Double();
+        shade.moveTo(-w * 0.12, bottom + shadeH);
+        shade.lineTo(w * 0.12, bottom + shadeH);
+        shade.lineTo(w * 0.5, bottom + 0.04);
+        shade.lineTo(-w * 0.5, bottom + 0.04);
+        shade.closePath();
+        g.setPaint(new LinearGradientPaint((float) (-w / 2), 0, (float) (w / 2), 0, new float[]{0f, 0.4f, 1f},
+                new Color[]{new Color(0x2a3a30), new Color(0x5e7a66), new Color(0x1c2620)}));
+        g.fill(shade);
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.018f));
+        g.draw(shade);
+    }
+
+    private static void curtain(Graphics2D g, double w, double h, long now) {
+        int folds = Math.max(3, (int) Math.round(w / 0.28));
+        double fw = w / folds;
+        double t = now / 1000.0;
+        for (int i = 0; i < folds; i++) {
+            double x0 = -w / 2 + i * fw;
+            double sway = Math.sin(t * 0.8 + i * 0.7) * 0.03;
+            Path2D fold = new Path2D.Double();
+            fold.moveTo(x0, h / 2);
+            fold.lineTo(x0 + fw, h / 2);
+            fold.lineTo(x0 + fw + sway, -h / 2 + 0.08);
+            fold.quadTo(x0 + fw / 2 + sway, -h / 2 - 0.06, x0 + sway, -h / 2 + 0.08);
+            fold.closePath();
+            g.setPaint(new LinearGradientPaint((float) x0, 0, (float) (x0 + fw), 0, new float[]{0f, 0.45f, 1f},
+                    new Color[]{new Color(0x3c0a10), new Color(0x8e1c28), new Color(0x46101a)}));
+            g.fill(fold);
+        }
+        // 금색 술 (아래 가장자리)
+        g.setColor(new Color(0xb08a3a));
+        g.setStroke(new BasicStroke(0.035f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        Path2D hem = new Path2D.Double();
+        for (int i = 0; i < folds; i++) {
+            double x0 = -w / 2 + i * fw, sway = Math.sin(t * 0.8 + i * 0.7) * 0.03;
+            if (i == 0) hem.moveTo(x0 + sway, -h / 2 + 0.08);
+            hem.quadTo(x0 + fw / 2 + sway, -h / 2 - 0.06, x0 + fw + sway, -h / 2 + 0.08);
+        }
+        g.draw(hem);
+        // 커튼 봉
+        g.setColor(new Color(0x6a5020));
+        g.fill(new RoundRectangle2D.Double(-w / 2 - 0.08, h / 2 - 0.04, w + 0.16, 0.08, 0.06, 0.06));
+        g.setColor(new Color(0xc8a050));
+        g.fill(new Ellipse2D.Double(-w / 2 - 0.13, h / 2 - 0.06, 0.12, 0.12));
+        g.fill(new Ellipse2D.Double(w / 2 + 0.01, h / 2 - 0.06, 0.12, 0.12));
+    }
+
+    private static void chair(Graphics2D g, double w, double h, long seed) {
+        Color c = (seed & 1) == 0 ? new Color(0x2f7a78) : new Color(0xa8443a);
+        double seatY = -h / 2 + h * 0.48;
+        g.setColor(c.darker());
+        g.setStroke(new BasicStroke((float) (w * 0.08), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(new Line2D.Double(-w * 0.4, -h / 2, -w * 0.36, seatY));
+        g.draw(new Line2D.Double(w * 0.4, -h / 2, w * 0.36, seatY));
+        g.setColor(c);
+        g.fill(new RoundRectangle2D.Double(-w / 2, seatY - h * 0.05, w, h * 0.1, 0.05, 0.05));
+        g.fill(new RoundRectangle2D.Double(-w / 2 + w * 0.04, seatY + h * 0.08, w * 0.14, h * 0.42, 0.05, 0.05));
+        g.fill(new RoundRectangle2D.Double(-w / 2 + w * 0.04, h / 2 - h * 0.16, w * 0.75, h * 0.14, 0.06, 0.06));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.018f));
+        g.draw(new RoundRectangle2D.Double(-w / 2, seatY - h * 0.05, w, h * 0.1, 0.05, 0.05));
+        g.draw(new RoundRectangle2D.Double(-w / 2 + w * 0.04, h / 2 - h * 0.16, w * 0.75, h * 0.14, 0.06, 0.06));
+    }
+
+    private static void table(Graphics2D g, double w, double h) {
+        double topY = h / 2 - 0.06;
+        g.setColor(new Color(0x3a2818));
+        g.setStroke(new BasicStroke(0.06f));
+        g.draw(new Line2D.Double(-w * 0.38, -h / 2, -w * 0.38, topY));
+        g.draw(new Line2D.Double(w * 0.38, -h / 2, w * 0.38, topY));
+        // 체크 식탁보
+        Path2D cloth = new Path2D.Double();
+        cloth.moveTo(-w / 2, topY + 0.04);
+        cloth.lineTo(w / 2, topY + 0.04);
+        cloth.lineTo(w / 2 + 0.04, topY - h * 0.35);
+        cloth.lineTo(-w / 2 - 0.04, topY - h * 0.35);
+        cloth.closePath();
+        g.setColor(new Color(0xe8ddd0));
+        g.fill(cloth);
+        Shape clip = g.getClip();
+        g.clip(cloth);
+        g.setColor(new Color(0xa83a36));
+        double sq = 0.12;
+        for (double x = -w / 2 - 0.1; x < w / 2 + 0.1; x += sq) {
+            for (double y = topY - h * 0.4; y < topY + 0.1; y += sq) {
+                if ((Math.round((x + 10) / sq) + Math.round((y + 10) / sq)) % 2 == 0) g.fill(new Rectangle2D.Double(x, y, sq, sq));
+            }
+        }
+        g.setClip(clip);
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.018f));
+        g.draw(cloth);
+        // 고깔모자
+        Path2D hat = new Path2D.Double();
+        hat.moveTo(w * 0.15, topY + 0.04);
+        hat.lineTo(w * 0.3, topY + 0.04);
+        hat.lineTo(w * 0.22, topY + 0.3);
+        hat.closePath();
+        g.setColor(new Color(0x4a78b8));
+        g.fill(hat);
+        g.setColor(new Color(0xf0d060));
+        g.fill(new Ellipse2D.Double(w * 0.22 - 0.03, topY + 0.28, 0.06, 0.06));
+        g.setColor(OUTLINE);
+        g.draw(hat);
+    }
+
+    private static void arcade(Graphics2D g, double w, double h, long now) {
+        // 몸통 (위가 조금 앞으로 나온 모양)
+        Path2D body = new Path2D.Double();
+        body.moveTo(-w / 2, -h / 2);
+        body.lineTo(w / 2, -h / 2);
+        body.lineTo(w / 2, h * 0.1);
+        body.lineTo(w / 2 + w * 0.05, h * 0.42);
+        body.lineTo(w / 2, h / 2);
+        body.lineTo(-w / 2, h / 2);
+        body.lineTo(-w / 2 - w * 0.05, h * 0.42);
+        body.lineTo(-w / 2, h * 0.1);
+        body.closePath();
+        g.setColor(new Color(0x2a1f4a));
+        g.fill(body);
+        // 옆 줄무늬
+        g.setColor(new Color(0xd0603a));
+        g.fill(new Rectangle2D.Double(-w / 2, -h * 0.3, w, h * 0.04));
+        g.setColor(new Color(0xe8b040));
+        g.fill(new Rectangle2D.Double(-w / 2, -h * 0.36, w, h * 0.03));
+        // 간판 (위)
+        double t = now / 1000.0;
+        g.setColor(new Color(0x10101a));
+        g.fill(new Rectangle2D.Double(-w * 0.42, h * 0.36, w * 0.84, h * 0.1));
+        for (int i = 0; i < 5; i++) {
+            double a = 0.5 + 0.5 * Math.sin(t * 3 + i);
+            g.setColor(new Color(255, 220, 120, (int) (120 + 120 * a)));
+            double sx = -w * 0.32 + i * w * 0.16;
+            star(g, sx, h * 0.41, h * 0.025);
+        }
+        // 화면 (빛남 + 주사선 + 픽셀 피자)
+        Rectangle2D screen = new Rectangle2D.Double(-w * 0.36, h * 0.08, w * 0.72, h * 0.24);
+        g.setColor(new Color(0x0c2a30));
+        g.fill(screen);
+        double px = screen.getWidth() / 12;
+        int[][] slice = {{0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 1, 2, 1, 0, 0, 0, 0, 0},
+                {0, 0, 0, 1, 2, 3, 2, 1, 0, 0, 0, 0}, {0, 0, 1, 2, 2, 2, 3, 2, 1, 0, 0, 0},
+                {0, 1, 4, 4, 4, 4, 4, 4, 4, 1, 0, 0}};
+        double bob = Math.round(Math.sin(t * 4)) * px * 0.5;
+        for (int row = 0; row < slice.length; row++) {
+            for (int col = 0; col < 12; col++) {
+                int v = slice[row][col];
+                if (v == 0) continue;
+                g.setColor(switch (v) {
+                    case 1 -> new Color(0xe0a040);
+                    case 2 -> new Color(0xf0d070);
+                    case 3 -> new Color(0xd03a30);
+                    default -> new Color(0xb06a30);
+                });
+                double x = screen.getMinX() + col * px + px * 0.5;
+                double y = screen.getMaxY() - (row + 1.2) * px + bob;
+                g.fill(new Rectangle2D.Double(x, y, px, px));
+            }
+        }
+        g.setColor(new Color(255, 255, 255, 18));
+        for (double y = screen.getMinY(); y < screen.getMaxY(); y += px * 0.5) {
+            g.fill(new Rectangle2D.Double(screen.getMinX(), y, screen.getWidth(), px * 0.18));
+        }
+        g.setColor(new Color(0x6a5a8a));
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(screen);
+        // 조작판
+        Path2D panel = new Path2D.Double();
+        panel.moveTo(-w / 2 - w * 0.04, h * 0.02);
+        panel.lineTo(w / 2 + w * 0.04, h * 0.02);
+        panel.lineTo(w / 2, -h * 0.08);
+        panel.lineTo(-w / 2, -h * 0.08);
+        panel.closePath();
+        g.setColor(new Color(0x3a3458));
+        g.fill(panel);
+        g.setColor(new Color(0x111111));
+        g.setStroke(new BasicStroke(0.025f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(new Line2D.Double(-w * 0.25, -h * 0.03, -w * 0.27, h * 0.06));
+        g.setColor(new Color(0xd03a30));
+        g.fill(new Ellipse2D.Double(-w * 0.27 - 0.03, h * 0.06 - 0.03, 0.06, 0.06));
+        g.setColor(new Color(0xe8c040));
+        g.fill(new Ellipse2D.Double(w * 0.08, -h * 0.045, 0.06, 0.04));
+        g.setColor(new Color(0x40a0e0));
+        g.fill(new Ellipse2D.Double(w * 0.22, -h * 0.045, 0.06, 0.04));
+        // 동전 넣는 곳
+        g.setColor(new Color(0x15121e));
+        g.fill(new Rectangle2D.Double(-w * 0.12, -h * 0.25, w * 0.24, h * 0.1));
+        g.setColor(new Color(0xd04030));
+        g.fill(new Rectangle2D.Double(-w * 0.02, -h * 0.23, w * 0.04, h * 0.06));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.022f));
+        g.draw(body);
+    }
+
+    private static void star(Graphics2D g, double cx, double cy, double r) {
+        Path2D s = new Path2D.Double();
+        for (int i = 0; i < 10; i++) {
+            double a = Math.PI / 2 + i * Math.PI / 5;
+            double rr = i % 2 == 0 ? r : r * 0.45;
+            if (i == 0) s.moveTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+            else s.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+        }
+        s.closePath();
+        g.fill(s);
+    }
+
+    private static void poster(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        g.rotate((r.nextDouble() - 0.5) * 0.12);
+        Path2D paper = new Path2D.Double();
+        paper.moveTo(-w / 2, h / 2);
+        paper.lineTo(w / 2, h / 2);
+        paper.lineTo(w / 2, -h / 2 + h * 0.16);
+        paper.lineTo(w / 2 - w * 0.1, -h / 2 + h * 0.08);  // 찢어진 귀퉁이
+        paper.lineTo(w / 2 - w * 0.22, -h / 2 + h * 0.12);
+        paper.lineTo(w / 2 - w * 0.3, -h / 2);
+        paper.lineTo(-w / 2, -h / 2);
+        paper.closePath();
+        g.setColor(new Color(0xd8cfb8));
+        g.fill(paper);
+        // 얼룩
+        g.setColor(new Color(120, 100, 60, 50));
+        g.fill(new Ellipse2D.Double(-w * 0.4, -h * 0.4, w * 0.5, h * 0.3));
+        text(g, "찾습니다", 0, h * 0.36, h * 0.11, new Color(0x8a1e1e), w * 0.85);
+        // 아이 그림 (동그란 머리 + 몸)
+        g.setColor(new Color(0x4a4038));
+        g.fill(new Ellipse2D.Double(-w * 0.1, h * 0.06, w * 0.2, w * 0.2));
+        Path2D body = new Path2D.Double();
+        body.moveTo(-w * 0.18, -h * 0.12);
+        body.quadTo(-w * 0.17, h * 0.08, 0, h * 0.08);
+        body.quadTo(w * 0.17, h * 0.08, w * 0.18, -h * 0.12);
+        body.closePath();
+        g.fill(body);
+        // 글줄
+        g.setStroke(new BasicStroke((float) (h * 0.018)));
+        g.setColor(new Color(0x6a6058));
+        for (int i = 0; i < 3; i++) {
+            double y = -h * 0.2 - i * h * 0.07;
+            g.draw(new Line2D.Double(-w * 0.35, y, w * (0.35 - (i == 2 ? 0.25 : 0)), y));
+        }
+        // 테이프
+        g.setColor(new Color(230, 220, 170, 170));
+        g.fill(new Rectangle2D.Double(-w * 0.12, h / 2 - h * 0.05, w * 0.24, h * 0.09));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.012f));
+        g.draw(paper);
+    }
+
+    private static void chain(Graphics2D g, double w, double h, long seed, long now) {
+        double sway = Math.sin(now / 1300.0 + (seed % 17)) * 0.05;
+        g.rotate(sway, 0, h / 2);
+        double link = Math.max(0.1, Math.min(0.18, w * 1.2));
+        int n = (int) (h / (link * 0.8));
+        g.setStroke(new BasicStroke((float) (link * 0.22), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        for (int i = 0; i < n; i++) {
+            double y = h / 2 - i * link * 0.8 - link / 2;
+            g.setColor(new Color(0x15151a));
+            if (i % 2 == 0) {
+                g.draw(new Ellipse2D.Double(-link * 0.3, y - link / 2, link * 0.6, link));
+                g.setColor(new Color(0x6a6e76));
+                g.setStroke(new BasicStroke((float) (link * 0.1)));
+                g.draw(new Ellipse2D.Double(-link * 0.3, y - link / 2, link * 0.6, link));
+                g.setStroke(new BasicStroke((float) (link * 0.22), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            } else {
+                g.draw(new Line2D.Double(0, y - link * 0.45, 0, y + link * 0.45));
+                g.setColor(new Color(0x80848c));
+                g.setStroke(new BasicStroke((float) (link * 0.1), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.draw(new Line2D.Double(0, y - link * 0.4, 0, y + link * 0.4));
+                g.setStroke(new BasicStroke((float) (link * 0.22), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            }
+        }
+    }
+
+    private static void crate(Graphics2D g, double w, double h) {
+        Rectangle2D box = new Rectangle2D.Double(-w / 2, -h / 2, w, h);
+        g.setColor(new Color(0x7a5532));
+        g.fill(box);
+        g.setColor(new Color(0x5e3f22));
+        g.setStroke(new BasicStroke(0.01f));
+        for (double y = -h / 2 + h / 4; y < h / 2; y += h / 4) g.draw(new Line2D.Double(-w / 2, y, w / 2, y));
+        double b = Math.min(w, h) * 0.12;
+        g.setColor(new Color(0x9a7046));
+        g.setStroke(new BasicStroke((float) b, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER));
+        g.draw(new Rectangle2D.Double(-w / 2 + b / 2, -h / 2 + b / 2, w - b, h - b));
+        g.draw(new Line2D.Double(-w / 2 + b, -h / 2 + b, w / 2 - b, h / 2 - b));
+        g.setColor(new Color(0x2a2a2c));
+        for (double sx : new double[]{-1, 1}) {
+            for (double sy : new double[]{-1, 1}) {
+                g.fill(new Ellipse2D.Double(sx * (w / 2 - b / 2) - 0.015, sy * (h / 2 - b / 2) - 0.015, 0.03, 0.03));
+            }
+        }
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(box);
+    }
+
+    private static void mushrooms(Graphics2D g, double w, double h, long seed, long now) {
+        Random r = new Random(seed);
+        int n = 3 + r.nextInt(2);
+        double pulse = 0.75 + 0.25 * Math.sin(now / 800.0 + (seed % 7));
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(0, -h * 0.1), (float) Math.max(w, h),
+                new float[]{0f, 1f}, new Color[]{new Color(90, 230, 220, (int) (70 * pulse)), new Color(90, 230, 220, 0)}));
+        g.fill(new Ellipse2D.Double(-Math.max(w, h), -h * 0.1 - Math.max(w, h), Math.max(w, h) * 2, Math.max(w, h) * 2));
+        for (int i = 0; i < n; i++) {
+            double x = -w / 2 + w * (i + 0.5) / n + (r.nextDouble() - 0.5) * w * 0.12;
+            double sh = h * (0.45 + r.nextDouble() * 0.5);
+            double cw = w / n * (0.9 + r.nextDouble() * 0.5);
+            double base = -h / 2;
+            g.setColor(new Color(0xd8d0c0));
+            g.fill(new RoundRectangle2D.Double(x - cw * 0.12, base, cw * 0.24, sh, cw * 0.1, cw * 0.1));
+            Path2D cap = new Path2D.Double();
+            cap.moveTo(x - cw / 2, base + sh - cw * 0.05);
+            cap.quadTo(x, base + sh + cw * 0.75, x + cw / 2, base + sh - cw * 0.05);
+            cap.closePath();
+            g.setColor(new Color(0x2aa8a0));
+            g.fill(cap);
+            g.setColor(new Color(170, 255, 245, (int) (200 * pulse)));
+            g.fill(new Ellipse2D.Double(x - cw * 0.15, base + sh + cw * 0.1, cw * 0.12, cw * 0.1));
+            g.fill(new Ellipse2D.Double(x + cw * 0.1, base + sh + cw * 0.04, cw * 0.09, cw * 0.08));
+            g.setColor(OUTLINE);
+            g.setStroke(new BasicStroke(0.012f));
+            g.draw(cap);
+        }
+    }
+
+    private static void plant(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        double potH = h * 0.32;
+        Path2D pot = new Path2D.Double();
+        pot.moveTo(-w * 0.32, -h / 2 + potH);
+        pot.lineTo(w * 0.32, -h / 2 + potH);
+        pot.lineTo(w * 0.24, -h / 2);
+        pot.lineTo(-w * 0.24, -h / 2);
+        pot.closePath();
+        // 잎 (시들어 처진 잎)
+        for (int i = 0; i < 7; i++) {
+            double a = Math.PI / 2 + (i - 3) * 0.32 + (r.nextDouble() - 0.5) * 0.2;
+            double len = h * (0.45 + r.nextDouble() * 0.25);
+            double sx = (r.nextDouble() - 0.5) * w * 0.2, sy = -h / 2 + potH;
+            double ex = sx + Math.cos(a) * len, ey = sy + Math.sin(a) * len * 0.8;
+            double droop = (i - 3) * 0.06;
+            Path2D leaf = new Path2D.Double();
+            leaf.moveTo(sx, sy);
+            leaf.quadTo((sx + ex) / 2 - 0.05, ey + 0.1, ex + droop, ey - len * 0.25);
+            leaf.quadTo((sx + ex) / 2 + 0.05, ey - 0.02, sx, sy);
+            g.setColor(i % 2 == 0 ? new Color(0x4a6a32) : new Color(0x6a6a30));
+            g.fill(leaf);
+            g.setColor(OUTLINE);
+            g.setStroke(new BasicStroke(0.008f));
+            g.draw(leaf);
+        }
+        g.setColor(new Color(0x9a5034));
+        g.fill(pot);
+        g.setColor(new Color(0x7a3c24));
+        g.fill(new Rectangle2D.Double(-w * 0.34, -h / 2 + potH - 0.05, w * 0.68, 0.06));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.015f));
+        g.draw(pot);
+    }
+
+    private static void window(Graphics2D g, double w, double h) {
+        Rectangle2D frame = new Rectangle2D.Double(-w / 2, -h / 2, w, h);
+        g.setPaint(new LinearGradientPaint(0, (float) (h / 2), 0, (float) (-h / 2), new float[]{0f, 0.6f, 1f},
+                new Color[]{new Color(0x1a2a4a), new Color(0x4a4a6a), new Color(0xb07050)}));
+        g.fill(frame);
+        // 달
+        g.setColor(new Color(230, 230, 210, 200));
+        g.fill(new Ellipse2D.Double(w * 0.12, h * 0.15, w * 0.16, w * 0.16));
+        // 금 간 유리
+        g.setColor(new Color(255, 255, 255, 110));
+        g.setStroke(new BasicStroke(0.008f));
+        double cx = -w * 0.18, cy = h * 0.12;
+        for (int i = 0; i < 6; i++) {
+            double a = i * Math.PI / 3 + 0.3;
+            g.draw(new Line2D.Double(cx, cy, cx + Math.cos(a) * w * 0.22, cy + Math.sin(a) * h * 0.18));
+        }
+        // 창틀 + 십자 + 쇠창살
+        g.setColor(new Color(0x2e2620));
+        g.setStroke(new BasicStroke(0.05f));
+        g.draw(frame);
+        g.setStroke(new BasicStroke(0.035f));
+        g.draw(new Line2D.Double(0, -h / 2, 0, h / 2));
+        g.draw(new Line2D.Double(-w / 2, 0, w / 2, 0));
+        g.setColor(new Color(0x1a1a1c));
+        g.setStroke(new BasicStroke(0.02f));
+        for (int i = 1; i < 6; i++) {
+            double x = -w / 2 + w * i / 6;
+            g.draw(new Line2D.Double(x, -h / 2, x, h / 2));
+        }
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.015f));
+        g.draw(new Rectangle2D.Double(-w / 2 - 0.03, -h / 2 - 0.03, w + 0.06, h + 0.06));
+    }
+
+    private static void fan(Graphics2D g, double w, double h, long now) {
+        double r = Math.min(w, h) / 2;
+        g.setColor(new Color(0x2a2e32));
+        g.fill(new Rectangle2D.Double(-w / 2, -h / 2, w, h));
+        g.setColor(new Color(0x0e1012));
+        g.fill(new Ellipse2D.Double(-r * 0.92, -r * 0.92, r * 1.84, r * 1.84));
+        double a = now / 1000.0 * 1.6;
+        g.setColor(new Color(0x4c545c));
+        for (int i = 0; i < 4; i++) {
+            Graphics2D b = (Graphics2D) g.create();
+            b.rotate(a + i * Math.PI / 2);
+            Path2D blade = new Path2D.Double();
+            blade.moveTo(0, 0);
+            blade.quadTo(r * 0.4, r * 0.35, r * 0.85, r * 0.15);
+            blade.quadTo(r * 0.6, -r * 0.1, 0, 0);
+            b.fill(blade);
+            b.dispose();
+        }
+        g.setColor(new Color(0x6a7078));
+        g.fill(new Ellipse2D.Double(-r * 0.12, -r * 0.12, r * 0.24, r * 0.24));
+        g.setColor(new Color(0x3a4046));
+        g.setStroke(new BasicStroke((float) (r * 0.04)));
+        for (int i = -3; i <= 3; i++) g.draw(new Line2D.Double(-r * 0.9, i * r * 0.25, r * 0.9, i * r * 0.25));
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(new Rectangle2D.Double(-w / 2, -h / 2, w, h));
+        for (double sx : new double[]{-1, 1}) {
+            for (double sy : new double[]{-1, 1}) MaterialTextures.rivet(g, sx * (w / 2 - 0.06), sy * (h / 2 - 0.06));
+        }
+    }
+
+    private static void vent(Graphics2D g, double w, double h) {
+        g.setColor(new Color(0x3c4248));
+        g.fill(new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, 0.05, 0.05));
+        int n = Math.max(3, (int) (h / 0.08));
+        for (int i = 0; i < n; i++) {
+            double y = -h / 2 + h * (i + 0.5) / n;
+            g.setColor(new Color(0x0c0e10));
+            g.fill(new Rectangle2D.Double(-w / 2 + 0.05, y - h / n * 0.3, w - 0.1, h / n * 0.45));
+            g.setColor(new Color(0x7a828a));
+            g.fill(new Rectangle2D.Double(-w / 2 + 0.05, y + h / n * 0.15, w - 0.1, h / n * 0.12));
+        }
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, 0.05, 0.05));
+    }
+
+    private static void balloon(Graphics2D g, double w, double h, long seed, long now) {
+        double bob = Math.sin(now / 700.0 + seed % 11) * 0.04;
+        double br = w / 2;
+        double cy = h / 2 - br * 1.15 + bob;
+        g.setColor(new Color(0x4a4040));
+        g.setStroke(new BasicStroke(0.008f));
+        g.draw(new QuadCurve2D.Double(0, cy - br * 1.1, 0.06, (cy - h / 2) / 2 - h / 4, 0, -h / 2));
+        Color c = (seed & 2) == 0 ? new Color(0xb0303a) : new Color(0x7a5aa0);
+        g.setPaint(new RadialGradientPaint(new Point2D.Double(-br * 0.3, cy + br * 0.35), (float) (br * 1.3),
+                new float[]{0f, 1f}, new Color[]{c.brighter(), c.darker()}));
+        g.fill(new Ellipse2D.Double(-br, cy - br * 1.1, br * 2, br * 2.3));
+        g.setColor(c.darker());
+        Path2D knot = new Path2D.Double();
+        knot.moveTo(-0.025, cy - br * 1.1);
+        knot.lineTo(0.025, cy - br * 1.1);
+        knot.lineTo(0, cy - br * 1.1 - 0.04);
+        knot.closePath();
+        g.fill(knot);
+        g.setColor(new Color(255, 255, 255, 120));
+        g.fill(new Ellipse2D.Double(-br * 0.5, cy + br * 0.3, br * 0.3, br * 0.5));
+    }
+
+    private static void cable(Graphics2D g, double w, double h, long seed, long now) {
+        Random r = new Random(seed);
+        for (int i = 0; i < 3; i++) {
+            double sag = h * (0.5 + r.nextDouble() * 0.5) + Math.sin(now / 1500.0 + i) * 0.03;
+            double y0 = h / 2 - r.nextDouble() * h * 0.2, y1 = h / 2 - r.nextDouble() * h * 0.2;
+            g.setColor(i == 1 ? new Color(0x3a2a1a) : new Color(0x15151a));
+            g.setStroke(new BasicStroke(0.025f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new QuadCurve2D.Double(-w / 2, y0, 0, h / 2 - sag * 2, w / 2, y1));
+        }
+    }
+
+    private static void cobweb(Graphics2D g, double w, double h) {
+        g.setColor(new Color(220, 220, 230, 70));
+        g.setStroke(new BasicStroke(0.008f));
+        double cx = -w / 2, cy = h / 2;
+        for (int i = 0; i <= 5; i++) {
+            double a = -Math.PI / 2 * i / 5;
+            g.draw(new Line2D.Double(cx, cy, cx + Math.cos(a) * w, cy + Math.sin(a) * h));
+        }
+        for (int k = 1; k <= 4; k++) {
+            Path2D ring = new Path2D.Double();
+            for (int i = 0; i <= 5; i++) {
+                double a = -Math.PI / 2 * i / 5;
+                double rr = k / 4.5;
+                double x = cx + Math.cos(a) * w * rr, y = cy + Math.sin(a) * h * rr;
+                if (i == 0) ring.moveTo(x, y);
+                else ring.quadTo(cx + Math.cos(a + 0.16) * w * rr * 0.85, cy + Math.sin(a + 0.16) * h * rr * 0.85, x, y);
+            }
+            g.draw(ring);
+        }
+    }
+
+    /** 모르는 kind: 어둠 속 둥근 덩어리 (무엇인지 모를 잡동사니) */
+    private static void unknown(Graphics2D g, double w, double h) {
+        RoundRectangle2D blob = new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.5, Math.min(w, h) * 0.5);
+        g.setPaint(new LinearGradientPaint(0, (float) (h / 2), 0, (float) (-h / 2), new float[]{0f, 1f},
+                new Color[]{new Color(0x3a3436), new Color(0x1e1a1c)}));
+        g.fill(blob);
+        g.setColor(new Color(255, 255, 255, 25));
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(new Line2D.Double(-w * 0.3, h * 0.38, w * 0.3, h * 0.38));
+        g.setColor(OUTLINE);
+        g.draw(blob);
+    }
+
+    // ------------------------------------------------------------------
+
+    /** 장식 좌표에 글자 쓰기 (y 위쪽 + 라서 글자만 뒤집어 그린다). 가운데 (cx, cy), 글자 높이 size m, 최대 너비 maxW m */
+    private static void text(Graphics2D g, String s, double cx, double cy, double size, Color c, double maxW) {
+        Graphics2D t = (Graphics2D) g.create();
+        t.translate(cx, cy);
+        Font f = UiFonts.bold(100f);
+        FontMetrics fm = t.getFontMetrics(f);
+        double sc = size / 100.0;
+        double tw = fm.stringWidth(s) * sc;
+        if (tw > maxW) sc *= maxW / tw;
+        t.scale(sc, -sc);
+        t.setFont(f);
+        t.setColor(c);
+        t.drawString(s, -fm.stringWidth(s) / 2f, fm.getAscent() * 0.36f);
+        t.dispose();
+    }
+
+    /** 그림 확인용: 장식 kind 목록 (테스트·미리보기에서 씀) */
+    static final String[] KNOWN_KINDS = {"pizza_box", "pipe", "sign", "lamp", "curtain", "chair", "table", "arcade",
+            "poster", "chain", "crate", "mushroom", "plant", "window", "fan", "vent", "balloon", "cable", "cobweb"};
+}

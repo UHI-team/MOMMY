@@ -13,8 +13,9 @@ import java.awt.geom.RoundRectangle2D;
  *  - 위쪽 띠: "높이 32m | 아빠 41m | 정체 0:12"  (정체가 길어지면 노랑 → 빨강으로 경고)
  *  - 오른쪽 세로 막대: 바닥(시작)~정상 사이에 두 사람 위치 점, 체크포인트 눈금
  *  - 아래쪽 띠: 조작 안내 "[E] 끌어올리기 [1] 여기! [2] 기다려! [Enter] 채팅 [M] 소리"
+ *  - 링 커서: 시스템 커서 대신 마우스 자리에 그리는 작은 고리
  *
- * 담당: 연출·UI팀
+ * 담당: 연출·UI팀(그래픽)
  */
 final class HudPainter {
 
@@ -137,5 +138,31 @@ final class HudPainter {
             g.drawString(k[1], x, y);
             x += g.getFontMetrics().stringWidth(k[1]) + 22;
         }
+    }
+
+    /** 링 커서 반지름 (px) */
+    static final double AIM_RING_R = 9;
+
+    /**
+     * 링 커서: 마우스 자리에 작은 고리 + 가운데 점. 어두운 테두리 위에 밝은 고리를 겹쳐서
+     * 밝은 곳·어두운 곳 어디서나 보인다. 아주 천천히 숨 쉬듯 크기가 바뀐다.
+     * (새 조작은 화면 가운데 기준 마우스 위치가 망치 목표라, 망치 머리와 커서가 딱 겹치지 않는다)
+     */
+    static void paintAimRing(Graphics2D g, double x, double y, long now) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        UiStyle.smooth(g2);
+        double r = AIM_RING_R * (1 + 0.06 * Math.sin(now / 420.0));
+        Ellipse2D ring = new Ellipse2D.Double(x - r, y - r, r * 2, r * 2);
+        g2.setStroke(new BasicStroke(4.2f));
+        g2.setColor(new Color(0, 0, 0, 150));
+        g2.draw(ring);
+        g2.setStroke(new BasicStroke(1.8f));
+        g2.setColor(new Color(255, 236, 205, 235));
+        g2.draw(ring);
+        g2.setColor(new Color(0, 0, 0, 150));
+        g2.fill(new Ellipse2D.Double(x - 2.6, y - 2.6, 5.2, 5.2));
+        g2.setColor(new Color(255, 236, 205, 235));
+        g2.fill(new Ellipse2D.Double(x - 1.5, y - 1.5, 3, 3));
+        g2.dispose();
     }
 }

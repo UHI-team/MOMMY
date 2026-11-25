@@ -66,8 +66,9 @@ public class PreviewActions implements UserActions, ClimbListener {
         PlayerState me = game.getLocalState();
         if (me == null) return null;
         double t = System.currentTimeMillis() / 1000.0;
+        // 새 조작은 몸이 돌지 않는다(bodyAngle 0). 속도도 같이 넣어 상대 애니메이션(휘날림)이 보이게
         return new PlayerState(me.x() + 3.5 + Math.sin(t * 0.7) * 0.8, me.y() + 2.5 + Math.sin(t * 0.4),
-                Math.sin(t) * 0.2, 2.3 + Math.sin(t * 1.3) * 0.5, 1.6, 0, 0);
+                0, 2.3 + Math.sin(t * 1.3) * 0.5, 1.6, Math.cos(t * 0.7) * 0.56, Math.cos(t * 0.4) * 0.4);
     }
 
     // ------------------------------------------------------------------

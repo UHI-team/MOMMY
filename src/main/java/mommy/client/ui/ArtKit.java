@@ -14,6 +14,7 @@ import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.Random;
 
+import mommy.common.GameConfig;
 import mommy.common.PlayerState;
 import mommy.common.Role;
 
@@ -153,7 +154,8 @@ final class ArtKit {
         t.translate(groundX, groundY);
         t.scale(ppm, -ppm);
         g2.transform(t);
-        CharacterPainter.paint(g2, new PlayerState(xm, 0.5, bodyAngle, hammerAngle, hammerLen, 0, 0), role, 1f);
+        // 몸 기준점은 땅에서 -BODY_BOTTOM(약 0.93 m) 위 (항아리 바닥이 땅에 닿게)
+        CharacterPainter.paint(g2, new PlayerState(xm, -GameConfig.BODY_BOTTOM, bodyAngle, hammerAngle, hammerLen, 0, 0), role, 1f);
         g2.dispose();
     }
 

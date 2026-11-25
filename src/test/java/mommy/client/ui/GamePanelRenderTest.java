@@ -22,14 +22,16 @@ import org.junit.jupiter.api.Test;
 import mommy.client.ui.UiTestSupport.RecordingActions;
 import mommy.client.ui.preview.PreviewClimbGame;
 import mommy.client.ui.preview.PreviewData;
+import mommy.common.GameConfig;
 import mommy.common.PlayerState;
 import mommy.common.Role;
 
 /**
  * 등반 화면(GamePanel)을 가짜 게임·가짜 상대로 그려서 PNG 로 저장하고 기본 사항을 확인한다.
+ * 화면 세로에 9 m 가 보인다 (1024×720 → 1 m = 80 px).
  * 결과: build/ui-preview/game_*.png
  *
- * 담당: 연출·UI팀
+ * 담당: 연출·UI팀(그래픽)
  */
 class GamePanelRenderTest {
 
@@ -41,7 +43,7 @@ class GamePanelRenderTest {
         UiStyle.installDefaults();
     }
 
-    /** 테스트용 장면: 내(엄마)가 바위 턱 위, 상대(아빠)는 6m 위 */
+    /** 테스트용 장면: 연습 맵(PreviewData) 위의 나(엄마)와 상대(아빠) */
     private static class Scene {
         final RecordingActions actions = new RecordingActions();
         final AtomicLong now = new AtomicLong(T0);
@@ -76,8 +78,11 @@ class GamePanelRenderTest {
         }
     }
 
-    private static final PlayerState ME = new PlayerState(14.5, 17.0, 0.1, 0.55, 1.9, 0, 0);
-    private static final PlayerState OPP = new PlayerState(11.5, 23.0, -0.15, 2.4, 1.6, 0, 0);
+    /** 몸 기준점 높이 = 서 있는 면 + 이 값 */
+    private static final double STAND = -GameConfig.BODY_BOTTOM;
+    /** 지하 콘크리트 계단 위의 나, 철판 받침 위의 상대 */
+    private static final PlayerState ME = new PlayerState(16.7, 3.0 + STAND, 0, 0.55, 1.9, 0, 0);
+    private static final PlayerState OPP = new PlayerState(12.4, 6.5 + STAND, 0, 2.4, 1.6, 0, 0);
 
     @Test
     void normalClimb() {
@@ -106,7 +111,7 @@ class GamePanelRenderTest {
         onEdt(() -> {
             Scene s = new Scene(ME, OPP, 1);
             s.draw(T0);
-            s.panel.showThreat("DOLL", 12.0, 18.5, 4000);
+            s.panel.showThreat("DOLL", 16.0, 6.0, 4000);
             save(s.draw(T0 + 900), "game_threat");
             save(s.draw(T0 + 160), "game_threat_flash");
             s.panel.stop();
@@ -116,7 +121,7 @@ class GamePanelRenderTest {
     @Test
     void helpRequestChatAndNotice() {
         onEdt(() -> {
-            Scene s = new Scene(new PlayerState(5.0, 13.5, 0, 1.2, 1.4, 0, 0), new PlayerState(9.0, 16.0, 0.2, 2.0, 1.5, 0, 0), 1);
+            Scene s = new Scene(new PlayerState(5.0, 14.0 + STAND, 0, 1.2, 1.4, 0, 0), new PlayerState(8.5, 14.0 + STAND, 0, 2.0, 1.5, 0, 0), 1);
             s.draw(T0);
             s.panel.addChat("이성수", "여기!");
             s.panel.addChat("허윤", "기다려!");
@@ -138,7 +143,7 @@ class GamePanelRenderTest {
     @Test
     void clear() {
         onEdt(() -> {
-            Scene s = new Scene(new PlayerState(12.0, 50.5, 0, 0.4, 1.5, 0, 0), new PlayerState(14.0, 50.5, 0, 2.6, 1.5, 0, 0), 4);
+            Scene s = new Scene(new PlayerState(11.0, 54.1 + STAND, 0, 0.4, 1.5, 0, 0), new PlayerState(13.5, 54.1 + STAND, 0, 2.6, 1.5, 0, 0), 4);
             s.draw(T0);
             s.panel.showClear(312_000);
             save(s.draw(T0 + 3000), "game_clear");
@@ -149,14 +154,64 @@ class GamePanelRenderTest {
     @Test
     void opponentOffscreenAndStart() {
         onEdt(() -> {
-            Scene s = new Scene(new PlayerState(5.0, 37.5, 0, 0.9, 1.6, 0, 0), new PlayerState(18.0, 8.0, 0, 1.5, 1.5, 0, 0), 3);
+            Scene s = new Scene(new PlayerState(5.0, 40.6 + STAND, 0, 0.9, 1.6, 0, 0), new PlayerState(18.0, 10.6 + STAND, 0, 1.5, 1.5, 0, 0), 3);
             s.draw(T0);
             save(s.draw(T0 + 38_000), "game_offscreen");
 
-            Scene start = new Scene(new PlayerState(6, 1.5, 0, 0.9, 1.6, 0, 0), new PlayerState(10, 1.5, 0, 2.2, 1.6, 0, 0), 0);
+            Scene start = new Scene(new PlayerState(10, 1 + STAND, 0, 0.9, 1.6, 0, 0), new PlayerState(12, 1 + STAND, 0, 2.2, 1.6, 0, 0), 0);
             save(start.draw(T0), "game_start");
             s.panel.stop();
             start.panel.stop();
+        });
+    }
+
+    /** 구역마다 한 장 (어둠 포함): 창고(상자 계단), 환풍구(U자 통풍구), 정상 근처(새벽) + 링 커서 */
+    @Test
+    void zonesWithDarknessAndRingCursor() {
+        onEdt(() -> {
+            Object[][] scenes = {
+                    {"game_storage", new PlayerState(20.0, 19.2 + STAND, 0, 2.3, 1.4, 0, 0), new PlayerState(15.0, 17.4 + STAND, 0, 0.3, 1.8, 0, 0), 1},
+                    {"game_vent", new PlayerState(8.0, 36.5 + STAND, 0, 0.2, 2.2, 0, 0), new PlayerState(16.0, 33.5 + STAND, 0, 2.9, 1.2, 0, 0), 2},
+                    {"game_summit", new PlayerState(16.5, 50.5 + STAND, 0, 1.0, 1.9, 0, 0), new PlayerState(11.0, 54.1 + STAND, 0, -0.6, 1.3, 0, 0), 3}};
+            for (Object[] sc : scenes) {
+                Scene s = new Scene((PlayerState) sc[1], (PlayerState) sc[2], (Integer) sc[3]);
+                s.draw(T0);
+                PlayerState me = (PlayerState) sc[1];
+                // 마우스: 화면 가운데 기준으로 망치 목표 쪽 (망치 머리와 딱 겹치지 않음)
+                s.panel.pointerMoved(W / 2.0 + Math.cos(me.hammerAngle()) * 150, H / 2.0 - Math.sin(me.hammerAngle()) * 150 + 40);
+                for (int i = 1; i <= 30; i++) s.draw(T0 + i * 16); // 머리카락 등이 자리 잡게 0.5초
+                save(s.draw(T0 + 31 * 16), (String) sc[0]);
+                s.panel.stop();
+            }
+        });
+    }
+
+    /** 점프해서 날아가는 중 + 착지 직후 (게임 화면에서 애니메이션이 실제로 도는지) */
+    @Test
+    void jumpAndLandInPanel() {
+        onEdt(() -> {
+            PlayerState start = new PlayerState(12, 1 + STAND, 0, 2.6, 1.6, 0, 0);
+            Scene s = new Scene(start, new PlayerState(15.5, 2.0 + STAND, 0, 2.0, 1.5, 0, 0), 0);
+            long t = T0;
+            s.draw(t);
+            double x = 12, y = start.y(), vx = 3, vy = 7;
+            int frame = 0;
+            while (true) {
+                vy -= 9.8 / 60;
+                x += vx / 60;
+                y += vy / 60;
+                boolean landed = y <= start.y() && vy < 0;
+                if (landed) y = start.y();
+                s.game.setState(new PlayerState(x, y, 0, 2.6, 1.6, landed ? 0 : vx, landed ? 0 : vy));
+                t += 16;
+                BufferedImage img = s.draw(t);
+                if (frame == 40) save(img, "game_jump_flying");
+                frame++;
+                if (landed) break;
+            }
+            s.draw(t += 16);
+            save(s.draw(t += 50), "game_jump_landed");
+            s.panel.stop();
         });
     }
 
