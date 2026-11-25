@@ -93,6 +93,8 @@ final class DevicePainter {
     private final Map<String, Integer> triggerCount = new HashMap<>();
     private final List<TriggerGeom> triggerGeoms = new ArrayList<>();
     private final Map<String, Boolean> bridgeHingeLeft = new HashMap<>();
+    /** 승강판마다 도르래 바퀴 가운데 높이 (천장이 낮으면 천장 바로 밑으로) */
+    private final Map<String, Double> liftPulleyY = new HashMap<>();
     private final List<Rectangle2D> terrainBounds = new ArrayList<>();
 
     void clear() {
@@ -176,11 +178,15 @@ final class DevicePainter {
         triggerCount.clear();
         triggerGeoms.clear();
         bridgeHingeLeft.clear();
+        liftPulleyY.clear();
         terrainBounds.clear();
         for (Shape s : map.terrain()) terrainBounds.add(s.getBounds2D());
         for (int i = 0; i < map.devices().size(); i++) colorIndex.put(map.devices().get(i).id(), i);
         for (MapData.Trigger t : map.triggers()) triggerCount.merge(t.deviceId(), 1, Integer::sum);
         for (int i = 0; i < map.triggers().size(); i++) triggerGeoms.add(geomOf(map, map.triggers().get(i), i));
+        for (MapData.Device d : map.devices()) {
+            if (MapData.DEVICE_LIFT.equals(d.kind())) liftPulleyY.put(d.id(), pulleyYFor(map, d));
+        }
         for (MapData.Device d : map.devices()) {
             if (!MapData.DEVICE_BRIDGE.equals(d.kind())) continue;
             Shape s = d.onShape() != null ? d.onShape() : d.offShape();
@@ -201,6 +207,44 @@ final class DevicePainter {
             }
             bridgeHingeLeft.put(d.id(), hingeLeft);
         }
+    }
+
+    /** 평형추가 위 위치 판 오른쪽 끝에서 이만큼 바깥에 매달린다 (m) */
+    static final double COUNTERWEIGHT_DX = 0.3;
+    /** 도르래 들보가 위 위치 판보다 이만큼 위에 매달린다 (천장이 없을 때) */
+    static final double PULLEY_ABOVE = 1.5;
+    /** 바퀴 가운데에서 들보 윗면까지 (바퀴 반지름 0.17 + 걸쇠 0.07 + 들보 0.14) */
+    static final double PULLEY_TOP_EXTRA = 0.38;
+
+    /**
+     * 승강판 도르래 바퀴 가운데 높이. 위 위치 판 위로 PULLEY_ABOVE 만큼이 기본이고, 들보 양 끝·가운데에서 위로 훑어
+     * 천장(지형)이 그보다 낮으면 들보 윗면이 천장 아랫면에 닿도록 내린다 (들보가 천장 속으로 파고들어 보이지 않게).
+     * 판과 너무 가까워지면(0.6 m) 그 이상은 내리지 않는다.
+     */
+    private double pulleyYFor(MapData map, MapData.Device d) {
+        Rectangle2D off = d.offShape() != null ? d.offShape().getBounds2D() : d.onShape().getBounds2D();
+        Rectangle2D on = d.onShape() != null ? d.onShape().getBounds2D() : off;
+        double top = Math.max(off.getMaxY(), on.getMaxY());
+        double want = top + PULLEY_ABOVE;
+        double ceiling = Double.MAX_VALUE;
+        double[] xs = {on.getMinX() + 0.15 - 0.45, on.getCenterX(), on.getMaxX() - 0.15 + 0.45, on.getMaxX() + COUNTERWEIGHT_DX};
+        for (double x : xs) {
+            for (double y = top + 0.05; y <= want + PULLEY_TOP_EXTRA + 0.05; y += 0.04) {
+                if (solid(map, x, y)) {
+                    ceiling = Math.min(ceiling, y);
+                    break;
+                }
+            }
+        }
+        if (ceiling == Double.MAX_VALUE) return want;
+        return Math.max(top + 0.6, Math.min(want, ceiling - PULLEY_TOP_EXTRA - 0.02));
+    }
+
+    /** 미리보기·확인용: 승강판 도르래 바퀴 가운데 높이 (맵 기하를 먼저 계산) */
+    double pulleyY(MapData map, String deviceId) {
+        prepare(map);
+        Double y = liftPulleyY.get(deviceId);
+        return y != null ? y : Double.NaN;
     }
 
     /** 지형 안인지 (경계 상자로 먼저 거름) */
@@ -420,7 +464,7 @@ final class DevicePainter {
         double ph = Math.max(0.12, off.getHeight() + (onB.getHeight() - off.getHeight()) * p);
         Rectangle2D plat = new Rectangle2D.Double(cx - pw / 2, cy - ph / 2, pw, ph);
         double travel = Math.hypot(onB.getCenterX() - off.getCenterX(), onB.getCenterY() - off.getCenterY());
-        double topY = Math.max(off.getMaxY(), onB.getMaxY()) + 1.5;
+        double topY = liftPulleyY.getOrDefault(d.id(), Math.max(off.getMaxY(), onB.getMaxY()) + PULLEY_ABOVE);
         double wlx = onB.getMinX() + 0.15, wrx = onB.getMaxX() - 0.15, wr = 0.17;
         // 들보 + 걸쇠
         g.setColor(IRON_DARK);
@@ -432,11 +476,12 @@ final class DevicePainter {
         g.setStroke(new BasicStroke(0.04f));
         g.draw(new Line2D.Double(wlx, topY + 0.24, wlx, topY));
         g.draw(new Line2D.Double(wrx, topY + 0.24, wrx, topY));
-        // 반대편 밧줄 + 평형추 (승강판이 오르면 내려감)
-        double cwx = wrx + wr, cwTop = topY - 0.45 - 0.7 * p;
+        // 반대편 밧줄 + 평형추: 들보 오른쪽 끝(판 바깥)에 매달려, 승강판이 오르면 내려감 (판과 겹치지 않게)
+        double cwx = onB.getMaxX() + COUNTERWEIGHT_DX, cwTop = topY - 0.3 - 0.6 * p;
         g.setColor(ROPE);
         g.setStroke(new BasicStroke(0.025f));
-        g.draw(new Line2D.Double(cwx, topY, cwx, cwTop));
+        g.draw(new Line2D.Double(wrx + wr, topY, cwx, topY + 0.2));
+        g.draw(new Line2D.Double(cwx, topY + 0.24, cwx, cwTop));
         g.setColor(new Color(0x2a2c30));
         g.fill(new RoundRectangle2D.Double(cwx - 0.11, cwTop - 0.34, 0.22, 0.34, 0.04, 0.04));
         g.setColor(OUTLINE);

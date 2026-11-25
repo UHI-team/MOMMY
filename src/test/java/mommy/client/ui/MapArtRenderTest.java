@@ -74,7 +74,7 @@ class MapArtRenderTest {
         assertEquals(MapData.KIND_ROCK, MaterialTextures.normalize("lava?"));
     }
 
-    /** 장식 kind 전부(맵팀의 새 kind valve·ladder·fence 포함) + 모르는 kind */
+    /** 장식 kind 전부(맵팀의 새 kind valve·ladder·fence·hazard·crack 포함) + 모르는 kind */
     @Test
     void decorKinds() {
         String[] known = DecorPainter.KNOWN_KINDS;
@@ -134,6 +134,8 @@ class MapArtRenderTest {
             case "valve" -> new double[]{0.7, 0.7};
             case "ladder" -> new double[]{1.7, 0.5};
             case "fence" -> new double[]{1.7, 1.0};
+            case "hazard" -> new double[]{0.6, 0.6};
+            case "crack" -> new double[]{1.7, 0.4};
             default -> new double[]{0.9, 0.7};
         };
     }
