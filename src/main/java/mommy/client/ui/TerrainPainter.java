@@ -96,6 +96,7 @@ final class TerrainPainter {
      * 지형 그리기 (화면 좌표의 Graphics2D 에).
      * 모양은 월드 좌표라서 카메라 변환으로 화면 좌표 모양으로 바꾼 뒤, 재질 질감(TexturePaint)을 변환 없이 칠한다.
      * (월드 변환을 건 채로 질감을 칠하면 Java2D 가 느린 길로 그려서 프레임마다 5ms 넘게 걸렸다)
+     * 마지막에 지형과 겹치는 crack 장식(기름 비탈 등)을 지형 위에 그린다(DecorPainter.paintSurfaceMarks).
      */
     static void paintTerrain(Graphics2D g, MapData map, CameraView cam, int w, int h) {
         if (map == null || cam == null) return;
@@ -166,6 +167,9 @@ final class TerrainPainter {
                     g2.fill(new Ellipse2D.Double(p.x - rr * 0.45, p.y - rr * 0.6, rr * 0.7, rr * 0.6));
                 }
             }
+            // 7) 지형 위 자국: 지형과 겹치는 crack 장식(기름 비탈 등)은 지형 모양 안에서만, 지형 위에 그린다
+            g2.transform(wt);
+            DecorPainter.paintSurfaceMarks(g2, map, cam, w, h);
         } finally {
             g2.dispose();
         }

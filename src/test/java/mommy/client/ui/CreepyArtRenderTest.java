@@ -18,7 +18,7 @@ import mommy.common.GameConfig;
 
 /**
  * 박사의 인형 4종·박사 그림 확인 (Grok 에셋 팀 프롬프트 디자인을 Java2D 로 옮긴 것).
- * 결과: build/ui-preview/creepy_dolls.png, creepy_dolls_dark.png, doctor.png
+ * 결과: build/ui-preview/creepy_dolls.png, creepy_dolls_dark.png, creepy_dolls_scare.png(연타 화면처럼 얼굴 확대), doctor.png
  *
  * 담당: 연출·UI팀(그래픽)
  */
@@ -86,15 +86,40 @@ class CreepyArtRenderTest {
         }
         g.dispose();
         save(img, "creepy_dolls_dark");
-        // 눈이 빛나서 어둠보다 밝은 점이 있다
-        int bright = 0;
-        for (int y = 0; y < H; y += 2) {
-            for (int x = 0; x < W; x += 2) {
-                int rgb = img.getRGB(x, y);
-                if (((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff) > 450) bright++;
+        // 인형마다 어둠 속에서 빛나는 눈(밝은 점)이 하나 이상 있다
+        for (int k = 0; k < 4; k++) {
+            int max = 0;
+            for (int y = 0; y < H; y++) {
+                for (int x = k * cell; x < (k + 1) * cell; x++) {
+                    int rgb = img.getRGB(x, y);
+                    max = Math.max(max, ((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff));
+                }
             }
+            assertTrue(max > 540, Kind.values()[k] + " 눈이 어둠 속에서 빛나야 함: " + max);
         }
-        assertTrue(bright > 20, "빛나는 눈 픽셀 " + bright);
+    }
+
+    /** 연타 화면처럼 얼굴을 화면 가운데에 크게 ("우왁" 자세, 눈 빛) — 얼굴이 제대로 무서운지 확대해서 본다 */
+    @Test
+    void jumpscareCloseUps() {
+        int cw = 480, ch = 360;
+        BufferedImage img = new BufferedImage(cw * 2, ch * 2, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = img.createGraphics();
+        UiStyle.smooth(g);
+        for (int k = 0; k < 4; k++) {
+            Kind kind = Kind.values()[k];
+            int ox = (k % 2) * cw, oy = (k / 2) * ch;
+            Graphics2D c = (Graphics2D) g.create();
+            c.clipRect(ox, oy, cw, ch);
+            c.setColor(new Color(0x0a0608));
+            c.fillRect(ox, oy, cw, ch);
+            double size = ch * 1.9;
+            double cy = oy + ch * 0.45 - CreepyDollArt.faceY(kind) * size;
+            CreepyDollArt.draw(c, kind, ox + cw / 2.0, cy, size, 0.8, 1.0, Pose.lunge(1));
+            c.dispose();
+        }
+        g.dispose();
+        save(img, "creepy_dolls_scare");
     }
 
     /** 박사: 밝은 곳 전신 / 고개 기울임 / 어둠 속 실루엣(안경만 빛남) / 안경만 */

@@ -8,6 +8,7 @@ import java.awt.Graphics2D;
 import java.awt.LinearGradientPaint;
 import java.awt.RadialGradientPaint;
 import java.awt.Shape;
+import java.awt.geom.Area;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
@@ -16,8 +17,11 @@ import java.awt.geom.QuadCurve2D;
 import java.awt.geom.Rectangle2D;
 import java.awt.geom.RoundRectangle2D;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 
 import mommy.client.api.CameraView;
 import mommy.client.api.MapData;
@@ -48,6 +52,13 @@ import mommy.client.api.MapData;
  *   valve      밸브 손잡이 바퀴 (빨간 칠이 벗겨진 바퀴 + 배관 토막 + 압력계 + 매달린 꼬리표)
  *   ladder     철 사다리 (w 방향으로 긴 레일 두 줄 + 0.3 m 마다 가로대 + 볼트, 녹). 비탈에 눕혀 놓아도 됨
  *   fence      낡은 나무 울타리 (기둥 + 가로대 + 끝이 뾰족한 판자, 벗겨진 흰 칠, 빠진 판자·부러진 판자 하나)
+ *   hazard     낡은 추락 경고판 (노랑·검정 줄무늬 테두리 삼각 표지 + 낭떠러지에서 떨어지는 사람 그림, 글자 없음.
+ *              바랜 칠·녹물·찌그러진 귀퉁이·볼트, 아래로 2.6 m 박힌 쇠기둥은 땅에 가려짐)
+ *   crack      금 간 자국 + 번진 기름 (긴 쪽을 따라 갈라진 금과 가지, 번진 얼룩, 아래로 흘러내린 줄, 희미한 기름 무지개 빛.
+ *              w ≥ h 면 가로, 아니면 세로로 그림. 위치마다 금과 기름의 비율이 다름).
+ *              지형과 20% 넘게 겹치는 crack(기름 비탈 등)은 지형에 가려 안 보이므로, 뒤에 그리지 않고
+ *              TerrainPainter 가 지형을 칠한 뒤 paintSurfaceMarks 로 "지형 위에" 그 지형 모양 안에서만 번들거리는 기름으로 그린다.
+ *              허공(뒤 벽 앞)에 놓인 crack 은 그대로 뒤에 그려 벽에 난 금·얼룩·흘러내린 자국이 된다.
  *   그 밖의 모르는 kind  어두운 둥근 덩어리 (무난한 실루엣)
  *
  * 담당: 연출·UI팀(그래픽)
@@ -63,7 +74,9 @@ final class DecorPainter {
     static void paint(Graphics2D g, MapData map, CameraView cam, int w, int h, long now) {
         if (map == null || cam == null || map.decor().isEmpty()) return;
         Rectangle2D view = TerrainPainter.viewRect(cam, w, h, 0.5);
+        Set<MapData.Decor> onSurface = surfaceMarks(map).keySet();
         for (MapData.Decor d : map.decor()) {
+            if (onSurface.contains(d)) continue; // 지형 위에 따로 그림 (paintSurfaceMarks)
             double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;
             if (d.x() + r < view.getMinX() || d.x() - r > view.getMaxX()
                     || d.y() + r < view.getMinY() || d.y() - r > view.getMaxY()) continue;
@@ -103,6 +116,8 @@ final class DecorPainter {
                 case "valve" -> valve(g2, w, h, seed);
                 case "ladder" -> ladder(g2, w, h, seed);
                 case "fence" -> fence(g2, w, h, seed);
+                case "hazard" -> hazard(g2, w, h, seed);
+                case "crack" -> crack(g2, w, h, seed, d.angle(), false);
                 default -> unknown(g2, w, h);
             }
         } finally {
@@ -993,6 +1008,259 @@ final class DecorPainter {
         }
     }
 
+    /**
+     * 낡은 추락 경고판: 노랑·검정 사선 줄무늬 테두리의 삼각 표지 + 부서진 턱에서 거꾸로 떨어지는 사람 그림(글자 없음).
+     * 칠이 바래고 녹물이 흘러내리고 한 귀퉁이가 찌그러졌다. 판 아래로 쇠기둥이 2.6 m 내려가는데,
+     * 장식은 지형보다 먼저 그리므로 땅속 부분은 지형에 가려 "땅에 박힌 기둥"처럼 보인다. 조금 비뚤게 서 있다.
+     */
+    private static void hazard(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        g.rotate((r.nextDouble() - 0.5) * 0.22);
+        double s = Math.min(w, h);
+        Color yellow = new Color(0xb4973c), yellowDark = new Color(0x7c6628), black = new Color(0x17140f);
+        // 쇠기둥 (판 뒤, 아래로)
+        g.setColor(new Color(0x3a3a3c));
+        g.fill(new Rectangle2D.Double(-s * 0.04, -h / 2 - POST_M, s * 0.08, POST_M + h * 0.6));
+        g.setColor(new Color(0x7a4424));
+        g.fill(new Rectangle2D.Double(-s * 0.04, -h / 2 - 0.6, s * 0.08, 0.25));
+        // 삼각 판: 바깥 = 줄무늬 테두리, 안 = 바랜 노랑
+        Path2D outer = triangle(s * 0.5);
+        Path2D inner = triangle(s * 0.36);
+        g.setColor(black);
+        g.fill(outer);
+        Graphics2D gs = (Graphics2D) g.create();
+        gs.clip(outer);
+        gs.setColor(yellowDark);
+        for (double x = -s; x < s; x += s * 0.16) {
+            Path2D band = new Path2D.Double();
+            band.moveTo(x, -s);
+            band.lineTo(x + s * 0.08, -s);
+            band.lineTo(x + s * 0.08 + s * 1.2, s);
+            band.lineTo(x + s * 1.2, s);
+            band.closePath();
+            gs.fill(band);
+        }
+        gs.dispose();
+        g.setColor(yellow);
+        g.fill(inner);
+        Graphics2D gi = (Graphics2D) g.create();
+        gi.clip(inner);
+        // 바랜 칠 (밝은 얼룩) + 때
+        for (int i = 0; i < 5; i++) {
+            gi.setColor(i % 2 == 0 ? new Color(230, 220, 170, 50) : new Color(60, 40, 20, 70));
+            gi.fill(new Ellipse2D.Double((r.nextDouble() - 0.5) * s * 0.6, (r.nextDouble() - 0.6) * s * 0.6, s * 0.25, s * 0.15));
+        }
+        // 그림: 왼쪽 아래 부서진 턱 + 거꾸로 떨어지는 사람
+        gi.setColor(black);
+        Path2D ledge = new Path2D.Double();
+        ledge.moveTo(-s * 0.4, -s * 0.3);
+        ledge.lineTo(-s * 0.08, -s * 0.3);
+        ledge.lineTo(-s * 0.05, -s * 0.24);
+        ledge.lineTo(-s * 0.1, -s * 0.2);
+        ledge.lineTo(-s * 0.06, -s * 0.15);
+        ledge.lineTo(-s * 0.4, -s * 0.15);
+        ledge.closePath();
+        gi.fill(ledge);
+        gi.setStroke(new BasicStroke((float) (s * 0.035), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        double fx = s * 0.08, fy = -s * 0.02;
+        gi.fill(new Ellipse2D.Double(fx - s * 0.035, fy - s * 0.12, s * 0.07, s * 0.07)); // 머리 (아래쪽)
+        gi.draw(new Line2D.Double(fx, fy - s * 0.06, fx + s * 0.03, fy + s * 0.08));       // 몸통
+        gi.draw(new Line2D.Double(fx + s * 0.03, fy + s * 0.08, fx - s * 0.03, fy + s * 0.16)); // 다리
+        gi.draw(new Line2D.Double(fx + s * 0.03, fy + s * 0.08, fx + s * 0.09, fy + s * 0.15));
+        gi.draw(new Line2D.Double(fx + s * 0.01, fy - s * 0.01, fx - s * 0.07, fy - s * 0.04)); // 팔
+        gi.draw(new Line2D.Double(fx + s * 0.01, fy - s * 0.01, fx + s * 0.09, fy - s * 0.05));
+        gi.setStroke(new BasicStroke((float) (s * 0.015)));
+        gi.draw(new Line2D.Double(fx + s * 0.13, fy + s * 0.12, fx + s * 0.13, fy + s * 0.02)); // 떨어지는 줄
+        gi.draw(new Line2D.Double(fx - s * 0.12, fy + s * 0.08, fx - s * 0.12, fy - s * 0.02));
+        gi.dispose();
+        // 녹물: 볼트에서 아래로 흘러내림
+        double[][] bolts = {{0, s * 0.3}, {-s * 0.26, -s * 0.33}, {s * 0.26, -s * 0.33}};
+        for (double[] b : bolts) {
+            g.setPaint(new LinearGradientPaint((float) b[0], (float) b[1], (float) b[0], (float) (b[1] - s * 0.3),
+                    new float[]{0f, 1f}, new Color[]{new Color(122, 62, 28, 170), new Color(122, 62, 28, 0)}));
+            g.fill(new Rectangle2D.Double(b[0] - s * 0.018, b[1] - s * 0.3, s * 0.036, s * 0.3));
+            g.setColor(new Color(0x2a2622));
+            g.fill(new Ellipse2D.Double(b[0] - s * 0.025, b[1] - s * 0.025, s * 0.05, s * 0.05));
+        }
+        // 찌그러져 접힌 오른쪽 아래 귀퉁이
+        Path2D fold = new Path2D.Double();
+        fold.moveTo(s * 0.5 * 0.96 - s * 0.14, -s * 0.5 * 0.8);
+        fold.lineTo(s * 0.5 * 0.96, -s * 0.5 * 0.8);
+        fold.lineTo(s * 0.5 * 0.96 - s * 0.06, -s * 0.5 * 0.8 + s * 0.1);
+        fold.closePath();
+        g.setColor(new Color(0x4a4236));
+        g.fill(fold);
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke((float) (s * 0.02), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(outer);
+    }
+
+    /** 경고판 쇠기둥 길이 (m). 판 밑에서 땅까지 2 m 안팎이라 넉넉히 → 땅속 부분은 지형에 가려진다 */
+    private static final double POST_M = 2.6;
+
+    /** 꼭짓점이 위인 정삼각형 (반지름 r, 가운데 원점, y 위쪽 +) */
+    private static Path2D triangle(double r) {
+        Path2D t = new Path2D.Double();
+        t.moveTo(0, r * 0.95);
+        t.lineTo(r * 0.96, -r * 0.8);
+        t.lineTo(-r * 0.96, -r * 0.8);
+        t.closePath();
+        return t;
+    }
+
+    /**
+     * 금 간 자국 + 번진 기름. 긴 쪽(w ≥ h 면 가로, 아니면 세로)을 따라 지그재그로 갈라진 금과 가지.
+     * onSurface = false (허공·뒤 벽): 반투명 갈색 얼룩 + 금 + 아래(월드 기준)로 길게 흘러내린 자국.
+     * onSurface = true (지형 위, 지형 모양으로 잘라서 그림): 검고 번들거리는 기름 막 + 무지개 빛 + 금.
+     *
+     * @param angle 장식의 회전 (흘러내린 자국을 월드 아래쪽으로 내리려고)
+     */
+    private static void crack(Graphics2D g, double w, double h, long seed, double angle, boolean onSurface) {
+        double turn = angle;
+        if (h > w) {
+            g.rotate(Math.PI / 2);
+            turn += Math.PI / 2;
+            double t = w;
+            w = h;
+            h = t;
+        }
+        Random r = new Random(seed);
+        double oil = 0.45 + r.nextDouble() * 0.55;
+        // 장식 좌표에서 본 월드 아래 방향
+        double dx = -Math.sin(turn), dy = -Math.cos(turn);
+        // 1) 번진 얼룩 (벽: 흐린 갈색 / 지형 위: 검은 기름 막)
+        int blobs = 5 + r.nextInt(3);
+        for (int i = 0; i < blobs; i++) {
+            double x = -w / 2 + w * (i + 0.5) / blobs + (r.nextDouble() - 0.5) * w * 0.1;
+            double bw = w / blobs * (1.3 + r.nextDouble() * 0.8), bh = h * (0.6 + r.nextDouble() * 0.7);
+            int a = onSurface ? (int) (120 + 80 * oil * r.nextDouble()) : (int) (45 + 45 * r.nextDouble());
+            g.setColor(onSurface ? new Color(14, 11, 9, a) : new Color(52, 38, 26, a));
+            g.fill(new Ellipse2D.Double(x - bw / 2, (r.nextDouble() - 0.5) * h * 0.3 - bh / 2, bw, bh));
+        }
+        // 2) 흘러내린 자국 (월드 아래로, 끝이 방울)
+        int drips = 3 + r.nextInt(3);
+        for (int i = 0; i < drips; i++) {
+            double x0 = -w * 0.4 + r.nextDouble() * w * 0.8, y0 = (r.nextDouble() - 0.5) * h * 0.4;
+            double len = (onSurface ? 0.15 : 0.35 + r.nextDouble() * 0.9) * (0.6 + oil * 0.6);
+            double x1 = x0 + dx * len, y1 = y0 + dy * len;
+            g.setPaint(new LinearGradientPaint((float) x0, (float) y0, (float) x1, (float) y1, new float[]{0f, 1f},
+                    new Color[]{new Color(30, 22, 16, onSurface ? 170 : 120), new Color(30, 22, 16, 0)}));
+            g.setStroke(new BasicStroke(0.022f + (float) (r.nextDouble() * 0.015), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.draw(new Line2D.Double(x0, y0, x1, y1));
+        }
+        // 3) 기름 무지개 빛 + 번들거림
+        double sheen = onSurface ? 1 : 0.45;
+        g.setPaint(new LinearGradientPaint((float) (-w / 2), 0f, (float) (w / 2), 0f, new float[]{0f, 0.35f, 0.7f, 1f},
+                new Color[]{new Color(120, 60, 160, 0), new Color(60, 130, 120, (int) (55 * oil * sheen)),
+                        new Color(150, 110, 40, (int) (45 * oil * sheen)), new Color(120, 60, 160, 0)}));
+        g.fill(new Ellipse2D.Double(-w * 0.35, -h * 0.15, w * 0.7, h * 0.35));
+        g.setColor(new Color(205, 215, 225, (int) (70 * oil * sheen)));
+        g.setStroke(new BasicStroke(0.014f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(new QuadCurve2D.Double(-w * 0.25, h * 0.1, 0, h * 0.2, w * 0.2, h * 0.06));
+        // 4) 갈라진 금: 긴 쪽을 따라 지그재그 + 가지 (밝은 테두리를 살짝 비껴 그려 깊이감)
+        Path2D main = new Path2D.Double();
+        double x = -w / 2, y = (r.nextDouble() - 0.5) * h * 0.3;
+        main.moveTo(x, y);
+        int seg = Math.max(6, (int) (w / 0.16));
+        g.setColor(new Color(10, 8, 8, 210));
+        g.setStroke(new BasicStroke(0.012f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        for (int i = 1; i <= seg; i++) {
+            x = -w / 2 + w * i / seg;
+            y = Math.max(-h * 0.45, Math.min(h * 0.45, y + (r.nextDouble() - 0.5) * h * 0.5));
+            main.lineTo(x, y);
+            if (r.nextInt(3) == 0) {
+                double a = (r.nextBoolean() ? 1 : -1) * (0.5 + r.nextDouble() * 0.8);
+                double len = h * (0.5 + r.nextDouble() * 0.9);
+                Path2D br = new Path2D.Double();
+                br.moveTo(x, y);
+                br.lineTo(x + Math.cos(a) * len * 0.35, y + Math.sin(a) * len * 0.5 + (r.nextDouble() - 0.5) * 0.03);
+                br.lineTo(x + Math.cos(a) * len * 0.6, y + Math.sin(a) * len);
+                g.draw(br);
+            }
+        }
+        g.setColor(new Color(200, 190, 170, onSurface ? 45 : 60));
+        g.setStroke(new BasicStroke(0.034f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        Graphics2D gl = (Graphics2D) g.create();
+        gl.translate(0.012, -0.014);
+        gl.draw(main);
+        gl.dispose();
+        g.setColor(new Color(8, 6, 6, 240));
+        g.setStroke(new BasicStroke(0.03f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.draw(main);
+    }
+
+    // ------------------------------------------------------------------
+    // 지형 위 자국 (지형과 겹치는 crack)
+    // ------------------------------------------------------------------
+
+    private static MapData marksMap;
+    private static Map<MapData.Decor, Area> marks = Map.of();
+
+    /**
+     * 지형과 20% 넘게 겹치는 crack 장식 → 그 둘레 지형 모양(clip). 맵마다 한 번 계산한다.
+     * (장식은 지형 뒤에 그려서, 이런 자국은 지형에 가려 안 보이기 때문)
+     */
+    static synchronized Map<MapData.Decor, Area> surfaceMarks(MapData map) {
+        if (map == marksMap) return marks;
+        Map<MapData.Decor, Area> out = new HashMap<>();
+        for (MapData.Decor d : map.decor()) {
+            if (!"crack".equals(d.kind())) continue;
+            double c = Math.cos(d.angle()), sn = Math.sin(d.angle());
+            int n = 0, in = 0;
+            for (int i = 0; i <= 20; i++) {
+                for (int k = 0; k <= 8; k++) {
+                    double u = -d.w() / 2 + d.w() * i / 20, v = -d.h() / 2 + d.h() * k / 8;
+                    double x = d.x() + u * c - v * sn, y = d.y() + u * sn + v * c;
+                    n++;
+                    for (Shape t : map.terrain()) {
+                        if (t.contains(x, y)) {
+                            in++;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (in < n * 0.2) continue;
+            double rr = Math.max(d.w(), d.h()) * 0.75 + 0.3;
+            Rectangle2D near = new Rectangle2D.Double(d.x() - rr, d.y() - rr, rr * 2, rr * 2);
+            Area clip = new Area();
+            for (Shape t : map.terrain()) {
+                if (t.getBounds2D().intersects(near)) clip.add(new Area(t));
+            }
+            out.put(d, clip);
+        }
+        marksMap = map;
+        marks = out;
+        return out;
+    }
+
+    /**
+     * 지형 위에 그리는 자국 (월드 변환이 걸린 Graphics2D). TerrainPainter.paintTerrain 이 지형을 다 칠한 뒤 부른다.
+     * 그 둘레 지형 모양 안에서만 그려서, 비탈·바닥 면에 기름이 번들거리고 금이 간 것처럼 보인다.
+     */
+    static void paintSurfaceMarks(Graphics2D g, MapData map, CameraView cam, int w, int h) {
+        if (map == null || cam == null || map.decor().isEmpty()) return;
+        Map<MapData.Decor, Area> m = surfaceMarks(map);
+        if (m.isEmpty()) return;
+        Rectangle2D view = TerrainPainter.viewRect(cam, w, h, 0.5);
+        for (Map.Entry<MapData.Decor, Area> e : m.entrySet()) {
+            MapData.Decor d = e.getKey();
+            double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;
+            if (d.x() + r < view.getMinX() || d.x() - r > view.getMaxX()
+                    || d.y() + r < view.getMinY() || d.y() - r > view.getMaxY()) continue;
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.clip(e.getValue());
+                g2.translate(d.x(), d.y());
+                g2.rotate(d.angle());
+                long seed = Double.doubleToLongBits(d.x() * 31.7 + d.y() * 7.3);
+                crack(g2, Math.max(0.05, d.w()), Math.max(0.05, d.h()), seed, d.angle(), true);
+            } finally {
+                g2.dispose();
+            }
+        }
+    }
+
     /** 모르는 kind: 어둠 속 둥근 덩어리 (무엇인지 모를 잡동사니) */
     private static void unknown(Graphics2D g, double w, double h) {
         RoundRectangle2D blob = new RoundRectangle2D.Double(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.5, Math.min(w, h) * 0.5);
@@ -1027,5 +1295,5 @@ final class DecorPainter {
     /** 그림 확인용: 장식 kind 목록 (테스트·미리보기에서 씀) */
     static final String[] KNOWN_KINDS = {"pizza_box", "pipe", "sign", "lamp", "curtain", "chair", "table", "arcade",
             "poster", "chain", "crate", "mushroom", "plant", "window", "fan", "vent", "balloon", "cable", "cobweb",
-            "valve", "ladder", "fence"};
+            "valve", "ladder", "fence", "hazard", "crack"};
 }

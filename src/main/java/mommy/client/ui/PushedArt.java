@@ -92,12 +92,13 @@ final class PushedArt {
         // 뒤의 다른 인형들 눈빛
         CreepyDollArt.drawEyes(g, Kind.SLICE, 190, 380, 520, 1.0, Pose.lunge(1));
         CreepyDollArt.drawEyes(g, Kind.PORCELAIN, 1100, 420, 460, 1.0, Pose.lunge(1));
-        // 흔들린 잔상 + 토끼 얼굴
+        // 흔들린 잔상 + 토끼 얼굴 (얼굴 가운데가 화면 y 340 에 오게)
+        double size = 1300, cy = 340 - CreepyDollArt.faceY(Kind.RABBIT) * size;
         Graphics2D ghost = (Graphics2D) g.create();
         ghost.setComposite(AlphaComposite.SrcOver.derive(0.28f));
-        CreepyDollArt.draw(ghost, Kind.RABBIT, 672, 478, 1400, 0.9, 1.0, Pose.lunge(1));
+        CreepyDollArt.draw(ghost, Kind.RABBIT, 672, cy + 8, size, 0.9, 1.0, Pose.lunge(1));
         ghost.dispose();
-        CreepyDollArt.draw(g, Kind.RABBIT, 640, 470, 1400, 0.85, 1.0, Pose.lunge(1));
+        CreepyDollArt.draw(g, Kind.RABBIT, 640, cy, size, 0.85, 1.0, Pose.lunge(1));
         g.setColor(new Color(150, 0, 0, 45));
         g.fill(new Rectangle2D.Double(0, 0, 1280, 720));
         // 긁힌 자국
