@@ -5,9 +5,11 @@ import mommy.common.Role;
 /**
  * 항아리 등반 게임 본체 (구현: 게임플레이팀, mommy.client.game.PotClimbGame).
  *
- * - 60Hz 게임 루프(자기 스레드)에서 dyn4j 로 "내 캐릭터만" 물리 계산한다.
- *   상대 캐릭터는 물리 계산하지 않는다(받은 STATE 로 그리기만, 서로 부딪히지 않음).
- * - 마우스 위치로 망치를 움직여 지형을 짚고 몸을 끌어올린다(Getting Over It 식).
+ * - 60Hz 게임 루프(자기 스레드)에서 "내 캐릭터만" 움직임을 계산한다.
+ *   조작·중력은 griffpatch 의 Scratch "Getting Over It v1.4" 블록을 옮긴 것이고(초당 30번, 사이는 보간),
+ *   지형 충돌 검사에 dyn4j 를 쓴다(docs/gameplay.md).
+ *   상대 캐릭터는 계산하지 않는다(받은 STATE 로 그리기만, 서로 부딪히지 않음).
+ * - 마우스 위치(화면 가운데 기준)로 망치를 움직여 지형을 짚고 몸을 끌어올린다.
  * - 그리기는 연출·UI팀의 GamePanel 이 ClimbView 의 값을 읽어서 한다.
  *
  * 호출 순서: setup(role) → resume() → (컷신이면 pause() → resume()) → ... → shutdown()

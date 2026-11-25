@@ -7,11 +7,11 @@ package mommy.common;
  *   - 단위는 미터(m), 원점은 맵 왼쪽 아래, y 는 위쪽이 + (dyn4j 와 같은 방향).
  *   - 화면(Java2D)은 y 가 아래쪽이 + 이므로 그릴 때 카메라(CameraView)가 뒤집어 준다.
  *
- * @param x           항아리 중심 x (m)
- * @param y           항아리 중심 y (m)
- * @param bodyAngle   항아리 몸통 회전각 (라디안, 0 = 똑바로 선 상태, 반시계 +)
- * @param hammerAngle 항아리 중심에서 망치 머리 쪽을 향하는 월드 기준 각도 (라디안, 0 = +x 방향, 반시계 +)
- * @param hammerLen   항아리 중심에서 망치 머리까지 거리 (m)
+ * @param x           몸 기준점 x (m). 몸 충돌 상자는 GameConfig.BODY_* 만큼 이 점에서 떨어져 있다(원본 PLAYER X / 40)
+ * @param y           몸 기준점 y (m). 상자 위쪽(가슴쯤)이고 아래로 항아리가 이어진다
+ * @param bodyAngle   몸 회전각 (라디안). 12주차 원본 조작 이식 뒤로는 몸이 돌지 않아서 항상 0
+ * @param hammerAngle 몸 기준점에서 망치 머리 쪽을 향하는 월드 기준 각도 (라디안, 0 = +x 방향, 반시계 +)
+ * @param hammerLen   몸 기준점에서 망치 머리까지 거리 (m). 보통 HAMMER_MIN_LEN~MAX_LEN, 빨리 떨어질 때 한 프레임 넘을 수 있음
  * @param vx          x 속도 (m/s)
  * @param vy          y 속도 (m/s)
  *
