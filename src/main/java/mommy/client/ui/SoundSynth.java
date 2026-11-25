@@ -153,6 +153,136 @@ public final class SoundSynth {
     }
 
     // ------------------------------------------------------------------
+    // 조작 소리 (망치·항아리). 진짜 녹음(sound/<이름>.wav)이 오기 전까지 쓰는 임시 소리
+    // ------------------------------------------------------------------
+
+    /**
+     * 조작 소리 하나를 합성한다. 이름은 게임플레이의 ClimbSounds 와 같다.
+     * variant(0~3)마다 높낮이를 조금씩 바꿔서 같은 소리가 연달아 나도 덜 단조롭게 한다.
+     */
+    public static byte[] game(String name, int variant) {
+        Random rnd = new Random(name.hashCode() * 31L + variant);
+        double pitch = 1 + (variant - 1.5) * 0.07;
+        return switch (name) {
+            case "hit" -> knock(0.09, 520 * pitch, rnd, 0.55);
+            case "hardhit" -> hardKnock(pitch, rnd);
+            case "clunk" -> potClunk(pitch, rnd);
+            case "scrape" -> scrape(0.32, rnd, 0.35);
+            case "impact" -> scrape(0.14, rnd, 0.40);
+            case "whoosh" -> whoosh(rnd);
+            case "jump" -> grunt(pitch);
+            case "fall" -> fallCry();
+            case "splash" -> splash(rnd);
+            default -> knock(0.08, 400 * pitch, rnd, 0.45);
+        };
+    }
+
+    /** 톡: 짧게 꺾이며 사라지는 음 + 처음 몇 ms 딸깍하는 잡음 (망치가 바위에 가볍게 닿음) */
+    private static byte[] knock(double dur, double f, Random rnd, double peak) {
+        int n = samples(dur);
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double click = t < 0.008 ? (rnd.nextDouble() * 2 - 1) * (1 - t / 0.008) : 0;
+            out[i] = Math.exp(-t * 45) * Math.sin(TAU * f * t * (1 - 0.3 * t)) + 0.6 * click;
+        }
+        return toBytes(out, peak);
+    }
+
+    /** 쿵·깡: 낮은 쿵 + 쇠붙이가 울리는 소리 (망치가 세게 부딪힘) */
+    private static byte[] hardKnock(double pitch, Random rnd) {
+        int n = samples(0.32);
+        double[] out = new double[n];
+        addThump(out, 0, 1.0);
+        double[] ring = {760 * pitch, 1310 * pitch, 2050 * pitch};
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double metal = 0;
+            for (int k = 0; k < ring.length; k++) metal += Math.sin(TAU * ring[k] * t) / (k + 1);
+            double noise = t < 0.015 ? (rnd.nextDouble() * 2 - 1) * (1 - t / 0.015) : 0;
+            out[i] += 0.5 * metal * Math.exp(-t * 14) + 0.5 * noise;
+        }
+        return toBytes(out, 0.8);
+    }
+
+    /** 둔탁한 도자기 소리: 낮게 떨어지는 음 + 항아리 몸통 울림 (착지) */
+    private static byte[] potClunk(double pitch, Random rnd) {
+        int n = samples(0.26);
+        double[] out = new double[n];
+        double phase = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double f = (70 + 40 * Math.exp(-t * 30)) * pitch;
+            phase += f / SAMPLE_RATE;
+            double body = Math.sin(TAU * 265 * pitch * t) * Math.exp(-t * 32);
+            double noise = t < 0.02 ? (rnd.nextDouble() * 2 - 1) * (1 - t / 0.02) : 0;
+            out[i] = Math.sin(TAU * phase) * Math.exp(-t * 17) + 0.45 * body + 0.35 * noise;
+        }
+        return toBytes(out, 0.75);
+    }
+
+    /** 긁힘: 높은 잡음을 거칠게 끊어서(알갱이) 도자기가 바닥을 긁는 느낌 */
+    private static byte[] scrape(double dur, Random rnd, double peak) {
+        int n = samples(dur);
+        double[] out = new double[n];
+        double lo = 0, hi = 0, grain = 1;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            lo += 0.35 * (x - lo);
+            hi += 0.06 * (x - hi);
+            if (i % samples(0.012) == 0) grain = 0.4 + 0.6 * rnd.nextDouble();
+            double env = Math.min(1, t / 0.015) * Math.min(1, (dur - t) / 0.08);
+            out[i] = (lo - hi) * grain * env;
+        }
+        return toBytes(out, peak);
+    }
+
+    /** 휙: 잡음의 밝기가 올라갔다 내려감 (세게 밀어 날아감) */
+    private static byte[] whoosh(Random rnd) {
+        double dur = 0.38;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double v = 0;
+        for (int i = 0; i < n; i++) {
+            double k = i / (double) n;
+            double smooth = 0.02 + 0.25 * Math.sin(Math.PI * k);
+            v += smooth * ((rnd.nextDouble() * 2 - 1) - v);
+            out[i] = v * Math.sin(Math.PI * k);
+        }
+        return toBytes(out, 0.4);
+    }
+
+    /** 짧은 기합 "흡" (가까이 짚고 뛰어오름) */
+    private static byte[] grunt(double pitch) {
+        int n = samples(0.2);
+        double[] out = new double[n];
+        addVoice(out, 0, 0.18, 210 * pitch, 290 * pitch, 1.0);
+        return toBytes(out, 0.35);
+    }
+
+    /** 길게 떨어질 때의 "으아아" (메아리) */
+    private static byte[] fallCry() {
+        int n = samples(1.9);
+        double[] out = new double[n];
+        addVoice(out, 0, 1.2, 520, 170, 1.0);
+        return toBytes(echo(out, 0.23, 0.35, 3), 0.55);
+    }
+
+    /** 첨벙 (원본의 물에 빠짐. 지금 맵에는 물이 없지만 이름은 남겨 둔다) */
+    private static byte[] splash(Random rnd) {
+        int n = samples(0.5);
+        double[] out = new double[n];
+        double v = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            v += 0.2 * ((rnd.nextDouble() * 2 - 1) - v);
+            out[i] = v * Math.exp(-t * 7) * Math.min(1, t / 0.01);
+        }
+        return toBytes(out, 0.5);
+    }
+
+    // ------------------------------------------------------------------
     // 부품
     // ------------------------------------------------------------------
 

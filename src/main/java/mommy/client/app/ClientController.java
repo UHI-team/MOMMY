@@ -80,6 +80,8 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         this.auto = auto;
         net.setListener(this);
         game.setListener(this);
+        // 망치가 닿거나 착지할 때 게임에서 오는 소리 신호를 화면 쪽 소리로 바로 넘긴다 (게임 루프 스레드)
+        game.setSoundHook((name, strength) -> ui.playGameSound(name, strength));
     }
 
     /** 창을 띄운다 (EDT 에서 호출) */

@@ -75,4 +75,11 @@ public interface ClientUi {
 
     /** 상대가 나감 */
     void showPlayerLeft(String nickname);
+
+    /**
+     * 조작 소리 재생 (망치가 닿음, 착지 등). 예외적으로 게임 루프 스레드에서 바로 불린다
+     * (초당 수십 번 올 수 있어서 EDT 를 거치지 않는다). 구현은 오래 막히면 안 된다.
+     */
+    default void playGameSound(String name, double strength) {
+    }
 }

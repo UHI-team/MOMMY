@@ -53,7 +53,7 @@ public class SwingClientUi implements ClientUi {
     private JFrame frame;
     private final CardLayout cards = new CardLayout();
     private JPanel root;
-    private String current = CONNECT;
+    private volatile String current = CONNECT; // 게임 루프 스레드(playGameSound)도 읽는다
 
     private SoundManager sound;
     private ToastOverlay toast;
@@ -215,6 +215,12 @@ public class SwingClientUi implements ClientUi {
     public void showClear(long elapsedMs) {
         if (CLIMB.equals(current)) gamePanel.showClear(elapsedMs);
         else toast.show("CLEAR! 걸린 시간 " + HudPainter.clock(elapsedMs), false);
+    }
+
+    @Override
+    public void playGameSound(String name, double strength) {
+        // 등반 화면에서만 (컷신·대기실에서 늦게 온 신호는 무시). SoundManager 는 큐에 넣고 바로 돌아온다
+        if (sound != null && CLIMB.equals(current)) sound.playGame(name, strength);
     }
 
     @Override

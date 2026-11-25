@@ -3,9 +3,13 @@ package mommy.client.ui;
 import java.io.BufferedInputStream;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,6 +18,7 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
+import javax.sound.sampled.FloatControl;
 import javax.sound.sampled.LineEvent;
 
 /**
@@ -24,6 +29,9 @@ import javax.sound.sampled.LineEvent;
  * - 재생 준비(Clip 열기)는 수십 ms 걸릴 수 있어서 "sound" 스레드 하나에서 처리한다. 그래서 EDT 가 멈추지 않는다.
  * - 오디오 장치가 없거나 실패해도 예외를 밖으로 던지지 않는다(게임은 소리 없이 계속).
  * - [M] 음소거: 반복 소리는 멈추되 "틀어야 하는 반복 소리" 목록은 기억했다가 음소거를 풀면 다시 튼다.
+ * - 조작 소리(playGame): 망치가 닿거나 항아리가 착지할 때 게임에서 오는 소리 신호(hit, clunk 등).
+ *   sound/<이름>1~4.wav 가 있으면 그중 하나를 무작위로, 없으면 sound/<이름>.wav, 그것도 없으면 합성 소리 4가지 중 하나.
+ *   세기(0~1)에 따라 크기를 줄이고, 한꺼번에 너무 많이 울리면(8개 넘게) 건너뛴다.
  *
  * 담당: 연출·UI팀
  */
@@ -57,6 +65,12 @@ public class SoundManager {
     private final Map<Sfx, Sound> cache = new EnumMap<>(Sfx.class);
     private final Map<Sfx, Clip> loops = new EnumMap<>(Sfx.class);
     private final Set<Sfx> wantedLoops = EnumSet.noneOf(Sfx.class);
+    // 조작 소리 (sound 스레드에서만)
+    private final Map<String, List<Sound>> gameCache = new HashMap<>();
+    private int activeGameClips;
+    private final Random random = new Random();
+    /** 동시에 울릴 수 있는 조작 소리 수 */
+    private static final int MAX_GAME_CLIPS = 8;
 
     private volatile boolean muted;
     private volatile boolean broken;   // 오디오 장치를 못 쓰는 환경이면 true (다시 시도하지 않음)
@@ -86,6 +100,17 @@ public class SoundManager {
     /** 한 번 재생 */
     public void play(Sfx sfx) {
         run(() -> startClip(sfx, false));
+    }
+
+    /**
+     * 조작 소리 한 번 (게임 루프 스레드에서 바로 불러도 된다. 실제 재생은 sound 스레드).
+     * @param name     ClimbSounds 의 이름 (hit, hardhit, clunk, scrape, impact, whoosh, jump, fall, splash)
+     * @param strength 세기 0~1 (클수록 크게)
+     */
+    public void playGame(String name, double strength) {
+        if (name == null || name.isBlank()) return;
+        double s = Math.max(0, Math.min(1, strength));
+        run(() -> startGameClip(name, s));
     }
 
     /** 반복 재생 시작 (이미 돌고 있으면 그대로) */
@@ -176,6 +201,66 @@ public class SoundManager {
             // 장치가 잠깐 바쁨 등 → 이번 소리만 건너뜀
             System.err.println("[UI] 소리 재생 실패 (" + sfx + "): " + e.getMessage());
             return null;
+        }
+    }
+
+    /** sound 스레드에서: 조작 소리 하나 재생 */
+    private void startGameClip(String name, double strength) {
+        if (muted || broken || activeGameClips >= MAX_GAME_CLIPS) return;
+        try {
+            List<Sound> variants = loadGame(name);
+            Sound s = variants.get(random.nextInt(variants.size()));
+            Clip clip = AudioSystem.getClip();
+            clip.open(s.format(), s.data(), 0, s.data().length);
+            if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+                FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
+                // 세기 0 → 약 -12 dB, 세기 1 → 0 dB
+                float db = (float) (20 * Math.log10(0.25 + 0.75 * strength));
+                gain.setValue(Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), db)));
+            }
+            activeGameClips++;
+            clip.addLineListener(e -> {
+                if (e.getType() == LineEvent.Type.STOP) run(() -> {
+                    close(clip);
+                    activeGameClips--;
+                });
+            });
+            clip.start();
+        } catch (IllegalArgumentException | SecurityException | LinkageError e) {
+            broken = true;
+            System.err.println("[UI] 소리를 낼 수 없어 소리 없이 진행합니다: " + e);
+        } catch (Exception e) {
+            System.err.println("[UI] 조작 소리 재생 실패 (" + name + "): " + e.getMessage());
+        }
+    }
+
+    /** 조작 소리 데이터: <이름>1~4.wav → <이름>.wav → 합성 4가지. 한 번 만들면 저장해 둔다 */
+    private List<Sound> loadGame(String name) throws Exception {
+        List<Sound> list = gameCache.get(name);
+        if (list != null) return list;
+        list = new ArrayList<>();
+        for (int k = 1; k <= 4; k++) {
+            Sound s = loadWav("sound/" + name + k + ".wav");
+            if (s != null) list.add(s);
+        }
+        if (list.isEmpty()) {
+            Sound s = loadWav("sound/" + name + ".wav");
+            if (s != null) list.add(s);
+        }
+        if (list.isEmpty()) {
+            for (int v = 0; v < 4; v++) list.add(new Sound(SoundSynth.FORMAT, SoundSynth.game(name, v)));
+        }
+        gameCache.put(name, list);
+        return list;
+    }
+
+    /** 리소스 wav 를 읽는다. 없으면 null */
+    private static Sound loadWav(String path) throws Exception {
+        URL url = SoundManager.class.getResource(path);
+        if (url == null) return null;
+        try (InputStream in = new BufferedInputStream(url.openStream());
+             AudioInputStream ais = AudioSystem.getAudioInputStream(in)) {
+            return new Sound(ais.getFormat(), ais.readAllBytes());
         }
     }
 

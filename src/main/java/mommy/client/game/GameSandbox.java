@@ -96,7 +96,10 @@ public class GameSandbox {
         });
 
         game.setListener(index -> System.out.println("체크포인트 도착: " + index));
+        // 조작 소리: 실제 게임과 같은 SoundManager 로 낸다 (손맛을 소리까지 같이 확인하려고 개발용 창에서만 ui 패키지를 씀)
+        mommy.client.ui.SoundManager sfx = new mommy.client.ui.SoundManager();
         game.setSoundHook((name, strength) -> {
+            sfx.playGame(name, strength);
             if (ClimbSounds.FALL.equals(name)) System.out.printf("떨어짐! (세기 %.2f)%n", strength);
         });
         game.setRepaintHook(panel::repaint);

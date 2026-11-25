@@ -46,4 +46,12 @@ public interface ClimbGame extends ClimbView {
 
     /** 순간이동 (속도 0). 끌어올려주기 결과(HELP_RESULT)나 디버그용. 아무 스레드에서 불러도 됨 */
     void teleport(double x, double y);
+
+    /**
+     * 조작 소리 신호를 받을 곳 (망치가 닿음, 착지, 긁힘, 떨어짐 …). 게임 루프 스레드에서 불린다.
+     * 첫 값은 소리 이름(hit, hardhit, clunk, scrape, impact, whoosh, jump, fall, splash), 둘째는 세기(0~1).
+     * 원본 Scratch 프로젝트가 소리를 내던 순간과 같다(docs/gameplay.md 소리 사건 표).
+     */
+    default void setSoundHook(java.util.function.BiConsumer<String, Double> hook) {
+    }
 }
