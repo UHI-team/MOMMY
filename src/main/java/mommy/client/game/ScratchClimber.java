@@ -163,6 +163,7 @@ final class ScratchClimber {
         frameNo += 1;
         double mx = Math.max(-STAGE_HALF_W, Math.min(STAGE_HALF_W, mouseX));
         double my = Math.max(-STAGE_HALF_H, Math.min(STAGE_HALF_H, mouseY));
+        if (heavy) my -= HEAVY_SAG; // 사람이 매달린 무게로 망치가 아래로 처진다
         centre();
         fixCollisions();
         tickPlayer(mx, my);
@@ -172,7 +173,7 @@ final class ScratchClimber {
         double[] v = tuning.snapshot();
         follow = v[Tuning.Param.FOLLOW.ordinal()] * (heavy ? HEAVY_FOLLOW : 1); // 누가 매달려 있으면 망치가 무겁게
         maxChange = v[Tuning.Param.MAX_CHANGE.ordinal()];
-        maxSpeed = v[Tuning.Param.MAX_SPEED.ordinal()];
+        maxSpeed = v[Tuning.Param.MAX_SPEED.ordinal()] * (heavy ? HEAVY_MAX_SPEED : 1);
         maxLen = v[Tuning.Param.MAX_LEN.ordinal()] * reachScale; // 망치 내밀기 중이면 길게 (12주차 후반)
         pushBack = v[Tuning.Param.PUSH_BACK.ordinal()];
         momentumKeep = v[Tuning.Param.MOMENTUM.ordinal()];
@@ -721,8 +722,12 @@ final class ScratchClimber {
     private double reachScale = 1;
     /** 누가 내 망치에 매달려 있는가 (망치가 마우스를 느리게 따라옴) */
     private boolean heavy;
-    /** 매달려 있을 때 망치가 마우스를 따라오는 빠르기 배율 */
-    static final double HEAVY_FOLLOW = 0.55;
+    /** 매달려 있을 때 망치가 마우스를 따라오는 빠르기 배율 (사람 하나 무게: 아주 느리게) */
+    static final double HEAVY_FOLLOW = 0.3;
+    /** 매달려 있을 때 망치 한 프레임 최대 이동 배율 */
+    static final double HEAVY_MAX_SPEED = 0.45;
+    /** 매달려 있을 때 무게로 망치 목표가 처지는 양 (무대 px). 들어 올리려면 마우스를 이만큼 더 올려야 한다 */
+    static final double HEAVY_SAG = 34;
     /** 매달려 끌려갈 때 한 프레임에 몸이 가는 최대 거리 (px). 30fps 에서 초당 약 10 m */
     static final double HANG_MAX_STEP = 14;
     /** 매달려 끌려갈 때 남은 거리 중 한 프레임에 가는 비율 (부드럽게 따라붙기) */

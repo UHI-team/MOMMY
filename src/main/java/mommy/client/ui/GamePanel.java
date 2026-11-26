@@ -47,6 +47,7 @@ import mommy.client.api.UserActions;
 import mommy.client.ui.SoundManager.Sfx;
 import mommy.common.GameConfig;
 import mommy.common.PlayerState;
+import mommy.common.Protocol;
 import mommy.common.Role;
 
 /**
@@ -945,6 +946,12 @@ public class GamePanel extends JPanel {
         // 애니메이션 시간: 지난 그리기부터 흐른 시간 (60Hz 면 약 1/60초, 너무 길면 0.1초로 자름)
         double dt = lastRenderAt < 0 ? 0 : Math.max(0, Math.min(0.1, (now - lastRenderAt) / 1000.0));
         lastRenderAt = now;
+        // 매달림 (HELP_STATE HOLD): 매달린 사람의 두 손이 위 사람 망치 머리를 잡게 (팔이 넷으로 보이지 않게 원래 팔을 옮김)
+        PlayerState holdHelper = Protocol.HELP_HOLD.equals(helpState) ? (helpMeHelper ? me : opp) : null;
+        CharacterAnimator hanger = helpMeHelper ? oppAnim : myAnim;
+        (hanger == myAnim ? oppAnim : myAnim).clearGrip();
+        if (holdHelper != null) hanger.setGrip(holdHelper.hammerHeadX(), holdHelper.hammerHeadY());
+        else hanger.clearGrip();
         if (me != null) myAnim.update(me, myRole, dt);
         if (opp != null) oppAnim.update(opp, oppRole, dt);
         chase.step(now);

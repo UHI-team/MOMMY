@@ -328,6 +328,22 @@ final class CharacterAnimator {
     // CharacterRig·CharacterPainter 가 읽는 값
     // ------------------------------------------------------------------
 
+    /** 매달려 두 손이 잡은 곳 (월드 m, 상대 망치 머리). null 이면 평소처럼 자기 망치를 쥔다 (12주차 후반) */
+    private Point2D.Double grip;
+
+    void setGrip(double x, double y) {
+        if (grip == null) grip = new Point2D.Double();
+        grip.setLocation(x, y);
+    }
+
+    void clearGrip() {
+        grip = null;
+    }
+
+    Point2D.Double grip() {
+        return grip;
+    }
+
     CharacterRig.Pose pose() {
         return pose;
     }

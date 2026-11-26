@@ -93,6 +93,8 @@ final class CharacterRig {
         double hammerX, hammerY, buttX, buttY;
         /** 기준점에서 각 손이 쥔 자리까지 거리 (망치 방향) */
         double gripL, gripR;
+        /** 매달려 있어 자기 망치를 숨기고 두 손이 상대 망치 머리를 잡고 있는지 (12주차 후반) */
+        boolean hanging;
 
         /** 몸 좌표 한 점을 변환 t 로 월드 좌표로 */
         static Point2D.Double at(AffineTransform t, double x, double y) {
@@ -158,6 +160,17 @@ final class CharacterRig {
         out.handLY = s.y() + dy * out.gripL;
         out.handRX = s.x() + dx * out.gripR;
         out.handRY = s.y() + dy * out.gripR;
+
+        // ---- 매달림 (12주차 후반): 두 손이 상대 망치 머리를 나란히 꽉 쥔다, 자기 망치는 숨김 ----
+        Point2D.Double hold = a.grip();
+        out.hanging = hold != null;
+        if (hold != null) {
+            double fist = 0.055; // 두 주먹 사이 반 간격 (m)
+            out.handLX = hold.x - fist;
+            out.handLY = hold.y - 0.02;
+            out.handRX = hold.x + fist;
+            out.handRY = hold.y - 0.02;
+        }
 
         // ---- 팔꿈치 (두 마디 IK) ----
         double[] e = new double[2];

@@ -22,8 +22,8 @@ import mommy.common.Role;
  *
  *   OFFER (위 사람이 E): 망치 머리가 따뜻하게 빛나고, 둘레에 "여기 잡아" 점선 원(잡을 수 있는 반경 HELP_GRAB_RADIUS)이 숨 쉬듯 커졌다 작아진다.
  *          아래 사람 손이 원 안에 들어오면 원이 초록으로 바뀌고 굵어진다(지금 F 를 누르면 잡힘). 가까우면 손 → 망치 머리 점선.
- *   HOLD  (아래 사람이 F): 아래 사람의 두 팔이 위로 뻗어 망치 머리를 붙잡는다(소매는 역할 색, 손은 살색).
- *          망치 머리 둘레에 손가락이 감기고, 팽팽하게 당기는 떨림 선이 생긴다.
+ *   HOLD  (아래 사람이 F): 아래 사람의 원래 두 팔이 위로 뻗어 망치 머리를 붙잡는다(CharacterRig.hanging — 자기 망치는 숨김).
+ *          여기서는 망치 머리 빛과 팽팽하게 당기는 떨림 선만 그린다.
  * 좌표는 화면(px). 글자(잡아!, [F] 잡기 …)는 paintLabels 로 HUD 쪽에서 또렷하게 그린다.
  *
  * 담당: 허윤(클라이언트·화면)
@@ -68,7 +68,7 @@ final class HelpGrabArt {
             g.fill(new Ellipse2D.Double(head.x - gr, head.y - gr, gr * 2, gr * 2));
 
             if (Protocol_HOLD.equals(state) && target != null) {
-                paintArms(g, cam, w, h, head, target, targetRole, ppm, now);
+                paintStrain(g, head, ppm, now); // 팔은 CharacterPainter 가 원래 팔로 그린다 (손 넷 방지)
                 return;
             }
             // OFFER: 잡을 수 있는 반경 점선 원
@@ -94,42 +94,14 @@ final class HelpGrabArt {
         }
     }
 
-    /** 매달린 사람의 두 팔: 어깨 → 망치 머리 (소매 역할 색, 손 살색), 팽팽한 떨림 */
-    private static void paintArms(Graphics2D g, CameraView cam, int w, int h, Point2D.Double head, PlayerState target,
-                                  Role targetRole, double ppm, long now) {
-        Point2D.Double pivot = cam.toScreen(target.x(), target.y() + GameConfig.HAMMER_PIVOT_DY - 0.08, w, h);
-        Color sleeve = targetRole == Role.DAD ? new Color(0x2f3f63) : new Color(0xb4566e);
-        double shoulder = ppm * 0.13;
-        double jitter = Math.sin(now / 37.0) * ppm * 0.012;
-        for (int s = -1; s <= 1; s += 2) {
-            double sx = pivot.x + s * shoulder, sy = pivot.y;
-            double hx = head.x + s * ppm * 0.05 + jitter, hy = head.y + ppm * 0.03;
-            // 팔꿈치: 가운데에서 바깥쪽으로 살짝 굽힘
-            double mx = (sx + hx) / 2 + s * ppm * 0.06, my = (sy + hy) / 2;
-            Path2D arm = new Path2D.Double();
-            arm.moveTo(sx, sy);
-            arm.quadTo(mx, my, hx, hy);
-            g.setStroke(new BasicStroke((float) Math.max(3, ppm * 0.11), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.setColor(new Color(0x1a1412));
-            g.draw(arm);
-            g.setStroke(new BasicStroke((float) Math.max(2, ppm * 0.08), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.setColor(sleeve);
-            g.draw(arm);
-            // 손 (망치 머리를 감싼 주먹)
-            double hr = Math.max(2.5, ppm * 0.055);
-            g.setColor(SKIN);
-            g.fill(new Ellipse2D.Double(hx - hr, hy - hr, hr * 2, hr * 2));
-            g.setStroke(new BasicStroke(1.2f));
-            g.setColor(SKIN_LINE);
-            g.draw(new Ellipse2D.Double(hx - hr, hy - hr, hr * 2, hr * 2));
-        }
-        // 팽팽함: 망치 머리 둘레 짧은 떨림 선
-        g.setStroke(new BasicStroke(1.4f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-        g.setComposite(AlphaComposite.SrcOver.derive(0.6f));
+    /** 팽팽하게 당기는 느낌: 망치 머리 둘레 짧은 떨림 선 */
+    private static void paintStrain(Graphics2D g, Point2D.Double head, double ppm, long now) {
+        g.setStroke(new BasicStroke(1.6f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setComposite(AlphaComposite.SrcOver.derive(0.65f));
         g.setColor(GLOW);
-        for (int i = 0; i < 4; i++) {
-            double a = now / 90.0 + i * Math.PI / 2;
-            double r0 = ppm * 0.16, r1 = ppm * (0.24 + 0.03 * Math.sin(now / 60.0 + i));
+        for (int i = 0; i < 5; i++) {
+            double a = now / 90.0 + i * Math.PI * 2 / 5;
+            double r0 = ppm * 0.2, r1 = ppm * (0.3 + 0.04 * Math.sin(now / 60.0 + i));
             g.draw(new Line2D.Double(head.x + Math.cos(a) * r0, head.y + Math.sin(a) * r0,
                     head.x + Math.cos(a) * r1, head.y + Math.sin(a) * r1));
         }

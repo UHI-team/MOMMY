@@ -119,8 +119,8 @@ public final class CharacterPainter {
             if (alpha < 1f) g2.setComposite(AlphaComposite.SrcOver.derive(alpha));
             AffineTransform world = g2.getTransform();
 
-            // 1) 망치 손잡이 전체
-            paintHandle(g2, p, p.buttX, p.buttY, p.hammerX, p.hammerY, true);
+            // 1) 망치 손잡이 전체 (매달려 있으면 자기 망치는 안 그린다: 두 손이 상대 망치 머리를 잡고 있음)
+            if (!p.hanging) paintHandle(g2, p, p.buttX, p.buttY, p.hammerX, p.hammerY, true);
 
             // 2) 몸 뒤에서 휘날리는 것들
             paintScarfTail(g2, a.scarf(), c, dad);
@@ -155,9 +155,11 @@ public final class CharacterPainter {
             paintArm(g2, p.shoulderRX, p.shoulderRY, p.elbowRX, p.elbowRY, p.handRX, p.handRY, c);
 
             // 9) 손잡이 앞부분 + 망치 머리
-            double from = Math.min(p.gripL, p.gripR) - 0.06;
-            paintHandle(g2, p, s.x() + p.dirX * from, s.y() + p.dirY * from, p.hammerX, p.hammerY, false);
-            paintHammerHead(g2, p);
+            if (!p.hanging) {
+                double from = Math.min(p.gripL, p.gripR) - 0.06;
+                paintHandle(g2, p, s.x() + p.dirX * from, s.y() + p.dirY * from, p.hammerX, p.hammerY, false);
+                paintHammerHead(g2, p);
+            }
 
             // 10) 손
             paintHand(g2, p.handLX, p.handLY, p);
