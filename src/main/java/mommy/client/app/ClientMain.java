@@ -34,6 +34,7 @@ import mommy.common.Role;
  *   --snap-every 2000    등반 중 2초마다 화면 저장 (인형 위협·채팅 연출 확인)
  *   --chat 여기!         등반이 시작되면 이 채팅을 한 번 보냄
  *   --no-mash            인형에게 붙잡혀도 연타하지 않음 (실패 → 맨 처음으로 흐름 확인)
+ *   --test               테스트 모드: 서버 없이 바로 진짜 맵에서 혼자 오르기, 불 환하게(F7 로 켜고 끔). TestMode 참고
  *
  * 담당: 팀장
  */
@@ -54,6 +55,7 @@ public class ClientMain {
         int snapEvery = 0;
         String chat = null;
         boolean noMash = false;
+        boolean testMode = false;
 
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
@@ -73,8 +75,14 @@ public class ClientMain {
                 case "--snap-every" -> { snapEvery = Integer.parseInt(v); i++; }
                 case "--chat" -> { chat = v; i++; }
                 case "--no-mash" -> noMash = true;
+                case "--test" -> testMode = true;
                 default -> System.err.println("모르는 옵션 무시: " + a);
             }
+        }
+
+        if (testMode) { // 서버 없이 바로 맵으로 (불 환하게)
+            TestMode.open(role);
+            return;
         }
 
         final String fHost = host, fNick = nick, fPos = pos;
