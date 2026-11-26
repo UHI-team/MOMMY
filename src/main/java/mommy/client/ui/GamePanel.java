@@ -10,7 +10,9 @@ import java.awt.Graphics2D;
 import java.awt.GraphicsEnvironment;
 import java.awt.Point;
 import java.awt.RadialGradientPaint;
+import java.awt.RenderingHints;
 import java.awt.Toolkit;
+import java.awt.Transparency;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.event.KeyEvent;
@@ -133,6 +135,20 @@ public class GamePanel extends JPanel {
     private final DarkButton acceptButton = new DarkButton("손 잡기  [F]", 15);
     private final JTextField chatField = UiStyle.field("", 30);
     private final Timer frameTimer = new Timer(33, e -> onFrame());
+    /** 지형·움직이지 않는 장식을 미리 그린 조각으로 붙일지 (-Dmommy.noTiles=true 면 예전처럼 매 프레임 칠함) */
+    static final boolean USE_TILES = !Boolean.getBoolean("mommy.noTiles");
+    /** 레티나 화면에서 세상을 1배로 그려 늘려 붙일지 (-Dmommy.fullRes=true 면 2배 그대로) */
+    static final boolean LOW_RES_WORLD = !Boolean.getBoolean("mommy.fullRes");
+    /** 테스트 모드 (서버 없이 혼자, TestMode). F7 로 불 켜기/끄기를 쓸 수 있다 */
+    private boolean testMode;
+    /** 불을 환하게 켰는지 (어둠 없음). 테스트 모드에서만 */
+    private boolean bright;
+    /** 마지막으로 그린 시각 (System.nanoTime) */
+    private long lastPaintNanos;
+    /** 세상을 1배로 그려 두는 그림 (창 크기가 바뀔 때만 새로 만듦) */
+    private BufferedImage worldBuf;
+    /** 미리 그린 세상 조각 (잔랙 해결) */
+    private final WorldTileCache worldTiles = new WorldTileCache();
     private final Set<Integer> heldKeys = new HashSet<>();
     /** 키마다 마지막으로 뗀 시각 (KeyEvent.getWhen). 리눅스 자동 반복은 같은 시각에 뗌/누름이 붙어 온다 */
     private final Map<Integer, Long> releasedWhen = new HashMap<>();
@@ -476,6 +492,17 @@ public class GamePanel extends JPanel {
     }
 
     /** 테스트용 시계 */
+    /** 테스트 모드 켜기: 불을 환하게 켠 채로 시작하고, F7 로 불을 켜고 끌 수 있다 */
+    public void setTestMode(boolean on) {
+        testMode = on;
+        bright = on;
+        repaint();
+    }
+
+    boolean isBright() {
+        return bright;
+    }
+
     void setClock(LongSupplier clock) {
         this.clock = clock;
     }
@@ -571,6 +598,13 @@ public class GamePanel extends JPanel {
             }
             return true;
         }
+        if (testMode && code == KeyEvent.VK_F7) {
+            if (!repeat) {
+                bright = !bright;
+                addNotice(bright ? "불을 켰다 (F7)" : "불을 껐다 (F7)", false);
+            }
+            return true;
+        }
         if (!repeat && game != null) game.keyPressed(code); // F9 디버그 순간이동 등
         return false;
     }
@@ -645,7 +679,8 @@ public class GamePanel extends JPanel {
         if (threat != null && !threat.isActive(now)) threat = null;
         syncHeartbeat();
         if (helpFrom != null && now - helpShownAt > GameConfig.HELP_TIMEOUT_MS) hideHelp();
-        repaint();
+        // 게임 루프가 초당 60번 repaint 하고 있으면 겹쳐 그리지 않는다 (EDT 를 비워 둬야 마우스가 밀리지 않음)
+        if (System.nanoTime() - lastPaintNanos > 30_000_000L) repaint();
     }
 
     private void resetStats(long now) {
@@ -673,9 +708,34 @@ public class GamePanel extends JPanel {
 
     @Override
     protected void paintComponent(Graphics g0) {
+        lastPaintNanos = System.nanoTime();
         Graphics2D g = (Graphics2D) g0.create();
         try {
-            render(g, getWidth(), getHeight(), clock.getAsLong());
+            int w = getWidth(), h = getHeight();
+            long now = clock.getAsLong();
+            double ds = g.getTransform().getScaleX();
+            if (LOW_RES_WORLD && ds > 1.01 && w > 0 && h > 0) {
+                // 레티나(2배) 화면: 세상(배경·지형·캐릭터·어둠)은 1배 그림에 그려 늘려 붙이고, 글자·HUD 만 2배로 또렷하게.
+                // 2배로 다 그리면 칠할 픽셀이 4배라 한 장에 50 ms 넘게 걸려 끊겼다(잔랙). 1배면 약 1/4.
+                if (worldBuf == null || worldBuf.getWidth() != w || worldBuf.getHeight() != h) {
+                    worldBuf = g.getDeviceConfiguration().createCompatibleImage(w, h, Transparency.OPAQUE);
+                }
+                Graphics2D bg = worldBuf.createGraphics();
+                try {
+                    render(bg, w, h, now, true, false);
+                } finally {
+                    bg.dispose();
+                }
+                // 정수 배율(2배)이면 가장 가까운 픽셀로 늘린다: 1배 화면과 똑같이 보이고, 부드럽게(BILINEAR) 늘리면
+                // 매 프레임 바뀌는 그림이라 Java2D 가 소프트웨어로 늘려서 30 ms 넘게 걸렸다.
+                boolean integral = Math.abs(ds - Math.rint(ds)) < 1e-6;
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, integral
+                        ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(worldBuf, 0, 0, w, h, null);
+                render(g, w, h, now, false, true);
+            } else {
+                render(g, w, h, now);
+            }
         } finally {
             g.dispose();
         }
@@ -683,6 +743,14 @@ public class GamePanel extends JPanel {
 
     /** 등반 화면 한 장 (테스트에서도 이 메서드로 BufferedImage 에 그린다) */
     void render(Graphics2D g, int w, int h, long now) {
+        render(g, w, h, now, true, true);
+    }
+
+    /**
+     * 등반 화면 그리기. world = 세상(1~7: 배경·장식·지형·캐릭터·어둠·이름표·위협), hud = 8~11(위·아래 띠, 알림, 채팅, 연타·게임오버, 커서).
+     * 레티나 화면에서는 세상을 1배 그림에, HUD 를 화면에 따로 그린다(paintComponent).
+     */
+    void render(Graphics2D g, int w, int h, long now, boolean world, boolean hud) {
         UiStyle.smooth(g);
         MapData map = game != null ? game.getMap() : null;
         CameraView cam = game != null ? game.getCamera() : null;
@@ -690,6 +758,12 @@ public class GamePanel extends JPanel {
         PlayerState opp = opponent != null ? opponent.sample() : null;
         Role oppRole = opponent != null && opponent.role() != null ? opponent.role() : myRole.other();
         int reached = game != null ? game.getReachedCheckpoint() : 0;
+        if (world) renderWorld(g, w, h, now, map, cam, me, opp, oppRole, reached);
+        if (hud) renderHud(g, w, h, now, map, cam, me, opp, oppRole, reached);
+    }
+
+    private void renderWorld(Graphics2D g, int w, int h, long now, MapData map, CameraView cam, PlayerState me,
+                             PlayerState opp, Role oppRole, int reached) {
         updateStall(me, now);
 
         // 애니메이션 시간: 지난 그리기부터 흐른 시간 (60Hz 면 약 1/60초, 너무 길면 0.1초로 자름)
@@ -714,9 +788,10 @@ public class GamePanel extends JPanel {
             // 2) 장식 → 지형 (모양만 월드→화면으로 바꿔 화면 좌표로 칠함) → 나머지는 월드 좌표로 그리기
             AffineTransform screen = g.getTransform();
             g.transform(cam.worldToScreen(w, h));
-            DecorPainter.paint(g, map, cam, w, h, now);
+            DecorPainter.paint(g, map, cam, w, h, now, USE_TILES); // 조각을 쓰면 움직이는 장식만
             g.setTransform(screen);
-            TerrainPainter.paintTerrain(g, map, cam, w, h);
+            if (USE_TILES) worldTiles.paint(g, map, cam, w, h); // 지형 + 움직이지 않는 장식 (미리 그린 조각)
+            else TerrainPainter.paintTerrain(g, map, cam, w, h);
             g.transform(cam.worldToScreen(w, h));
             devices.paint(g, map, game, me, opp, TerrainPainter.viewRect(cam, w, h, 1.0), now);
             TerrainPainter.paintCheckpoints(g, map, reached, now);
@@ -746,6 +821,7 @@ public class GamePanel extends JPanel {
             if (op != null) lights.add(DarknessPainter.Light.meters(op.x, op.y, OPP_LIGHT_RADIUS_M, ppm, 0.55f));
             float dark = DARKNESS * (1 - DAWN_LIFT * (float) BackdropPainter.outsideAmount(cam, map));
             if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0)); // 동이 트듯 밝아짐
+            if (bright) dark = 0f; // 테스트 모드: 불을 환하게 (맵 전체 확인용)
             darkness.paint(g, w, h, lights, dark);
 
             // 5) 어둠 위: 장치 표시등·연결선 빛, 인형 눈·표·화면 밖 경고·붉은 맥동·박사 안경
@@ -775,7 +851,10 @@ public class GamePanel extends JPanel {
             g.drawString(s, (w - g.getFontMetrics().stringWidth(s)) / 2, h / 2);
         }
         g.setTransform(unshaken);
+    }
 
+    private void renderHud(Graphics2D g, int w, int h, long now, MapData map, CameraView cam, PlayerState me,
+                           PlayerState opp, Role oppRole, int reached) {
         // 8) HUD
         double base = map != null ? map.spawnY() : 0;
         double summitY = summitY(map);
@@ -801,6 +880,17 @@ public class GamePanel extends JPanel {
         // 10) 연타 화면 → 게임오버·리스폰 안내 (맨 위)
         mash.paint(g, w, h, now);
         gameOver.paint(g, w, h, now);
+
+        // 테스트 모드 표시
+        if (testMode) {
+            g.setFont(UiFonts.bold(13));
+            String t = "테스트 모드 · " + (bright ? "불 켬" : "불 끔") + " (F7) · F9 다음 체크포인트 · T 장치 켜기";
+            int tw = g.getFontMetrics().stringWidth(t);
+            g.setColor(new Color(0, 0, 0, 150));
+            g.fillRoundRect(w - tw - 28, HudPainter.TOP_BAR_H + 8, tw + 16, 24, 10, 10);
+            g.setColor(new Color(255, 214, 120));
+            g.drawString(t, w - tw - 20, HudPainter.TOP_BAR_H + 25);
+        }
 
         // 11) 링 커서 (채팅 입력 중에는 글자 커서를 쓰므로 숨김)
         if (pointerInside && cam != null && !isChatOpen()) HudPainter.paintAimRing(g, pointerX, pointerY, now);

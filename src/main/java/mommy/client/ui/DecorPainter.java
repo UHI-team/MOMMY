@@ -75,12 +75,21 @@ final class DecorPainter {
 
     /** 화면에 걸친 장식을 모두 그린다 (월드 변환이 걸린 Graphics2D) */
     static void paint(Graphics2D g, MapData map, CameraView cam, int w, int h, long now) {
+        paint(g, map, cam, w, h, now, false);
+    }
+
+    /**
+     * 장식 그리기. animatedOnly 면 움직이는 장식(isAnimated)만 그린다 —
+     * 움직이지 않는 장식은 WorldTileCache 가 지형과 함께 미리 그려 둔 조각에 들어 있다(잔랙 해결).
+     */
+    static void paint(Graphics2D g, MapData map, CameraView cam, int w, int h, long now, boolean animatedOnly) {
         if (map == null || cam == null || map.decor().isEmpty()) return;
         Rectangle2D view = TerrainPainter.viewRect(cam, w, h, 0.5);
         Set<MapData.Decor> onSurface = surfaceMarks(map).keySet();
         Map<MapData.Decor, String> signs = signTexts(map);
         for (MapData.Decor d : map.decor()) {
             if (onSurface.contains(d)) continue; // 지형 위에 따로 그림 (paintSurfaceMarks)
+            if (animatedOnly && !isAnimated(d.kind())) continue;
             double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;
             if (d.x() + r < view.getMinX() || d.x() - r > view.getMaxX()
                     || d.y() + r < view.getMinY() || d.y() - r > view.getMaxY()) continue;
@@ -89,6 +98,33 @@ final class DecorPainter {
     }
 
     /** 장식 하나 */
+    /** 시간(now)에 따라 모양이 바뀌는 장식 종류 (깜빡임·흔들림·회전). 나머지는 미리 그려 둘 수 있다 */
+    static boolean isAnimated(String kind) {
+        if (kind == null) return false;
+        return switch (kind) {
+            // chain 은 흔들림이 아주 작은데 고리마다 선을 두 번 그어 비싸서(프로파일러로 그리기의 19%) 멈춘 채 미리 그린다
+            case "sign", "lamp", "curtain", "arcade", "mushroom", "fan", "balloon", "cable" -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * 움직이지 않는 장식만 그린다 (월드 변환이 걸린 Graphics2D, view = 그릴 월드 사각형).
+     * WorldTileCache 가 조각(타일)을 미리 그릴 때 부른다. 지형 위 자국(crack)은 paintSurfaceMarks 가 따로 그린다.
+     */
+    static void paintStatic(Graphics2D g, MapData map, Rectangle2D view) {
+        if (map == null || map.decor().isEmpty()) return;
+        Set<MapData.Decor> onSurface = surfaceMarks(map).keySet();
+        Map<MapData.Decor, String> signs = signTexts(map);
+        for (MapData.Decor d : map.decor()) {
+            if (onSurface.contains(d) || isAnimated(d.kind())) continue;
+            double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;
+            if (d.x() + r < view.getMinX() || d.x() - r > view.getMaxX()
+                    || d.y() + r < view.getMinY() || d.y() - r > view.getMaxY()) continue;
+            paintOne(g, d, 0L, signs.get(d));
+        }
+    }
+
     static void paintOne(Graphics2D g, MapData.Decor d, long now) {
         paintOne(g, d, now, null);
     }
@@ -1323,10 +1359,15 @@ final class DecorPainter {
      * 그 둘레 지형 모양 안에서만 그려서, 비탈·바닥 면에 기름이 번들거리고 금이 간 것처럼 보인다.
      */
     static void paintSurfaceMarks(Graphics2D g, MapData map, CameraView cam, int w, int h) {
-        if (map == null || cam == null || map.decor().isEmpty()) return;
+        if (map == null || cam == null) return;
+        paintSurfaceMarks(g, map, TerrainPainter.viewRect(cam, w, h, 0.5));
+    }
+
+    /** 지형 위 자국 (view = 그릴 월드 사각형). WorldTileCache 가 조각마다 부른다 */
+    static void paintSurfaceMarks(Graphics2D g, MapData map, Rectangle2D view) {
+        if (map == null || map.decor().isEmpty()) return;
         Map<MapData.Decor, Area> m = surfaceMarks(map);
         if (m.isEmpty()) return;
-        Rectangle2D view = TerrainPainter.viewRect(cam, w, h, 0.5);
         for (Map.Entry<MapData.Decor, Area> e : m.entrySet()) {
             MapData.Decor d = e.getKey();
             double r = Math.max(d.w(), d.h()) * 0.75 + 0.3;

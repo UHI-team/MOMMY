@@ -100,11 +100,21 @@ final class TerrainPainter {
      */
     static void paintTerrain(Graphics2D g, MapData map, CameraView cam, int w, int h) {
         if (map == null || cam == null) return;
+        paintTerrain(g, map, cam.worldToScreen(w, h), cam.pixelsPerMeter(), viewRect(cam, w, h, 0.6));
+    }
+
+    /**
+     * 지형 그리기 (변환을 직접 받는 판). WorldTileCache 가 조각(타일)마다 부른다.
+     *
+     * @param g    변환 없는(픽셀 좌표) Graphics2D
+     * @param wt   월드(m) → g 픽셀 변환 (확대·뒤집기·이동만)
+     * @param ppm  1 m 가 g 에서 몇 픽셀인가
+     * @param view 그릴 월드 사각형 (이 밖의 지형은 건너뜀)
+     */
+    static void paintTerrain(Graphics2D g, MapData map, AffineTransform wt, double ppm, Rectangle2D view) {
+        if (map == null) return;
         MapCache mc = cacheFor(map);
-        double ppm = cam.pixelsPerMeter();
-        AffineTransform wt = cam.worldToScreen(w, h);
-        Rectangle2D view = viewRect(cam, w, h, 0.6);
-        Point2D.Double origin = cam.toScreen(0, 0, w, h);
+        Point2D origin = wt.transform(new Point2D.Double(0, 0), null);
 
         // 화면에 걸친 지형만 (월드 경계 상자로 먼저 거른다)
         List<Integer> shown = new ArrayList<>();
@@ -125,7 +135,7 @@ final class TerrainPainter {
                 String kind = mc.kinds.get(shown.get(k));
                 int tile = (int) Math.round(MaterialTextures.tileMeters(kind) * ppm);
                 g2.setPaint(new TexturePaint(MaterialTextures.tile(kind, ppm),
-                        new Rectangle2D.Double(Math.floor(origin.x), Math.floor(origin.y), Math.max(16, tile), Math.max(16, tile))));
+                        new Rectangle2D.Double(Math.floor(origin.getX()), Math.floor(origin.getY()), Math.max(16, tile), Math.max(16, tile))));
                 g2.fill(screen.get(k));
             }
             // 3) 안쪽 가장자리 그늘 (모양 안쪽으로만 보이게 반투명 굵은 선)
@@ -158,7 +168,8 @@ final class TerrainPainter {
                 double[] pts = mc.rivets.get(idx);
                 for (int i = 0; i + 1 < pts.length; i += 2) {
                     if (!view.contains(pts[i], pts[i + 1])) continue;
-                    Point2D.Double p = cam.toScreen(pts[i], pts[i + 1], w, h);
+                    Point2D p0 = wt.transform(new Point2D.Double(pts[i], pts[i + 1]), null);
+                    Point2D.Double p = new Point2D.Double(p0.getX(), p0.getY());
                     g2.setColor(new Color(0x15181c));
                     g2.fill(new Ellipse2D.Double(p.x - rr, p.y - rr + rr * 0.35, rr * 2, rr * 2));
                     g2.setColor(new Color(0x8a939c));
@@ -169,7 +180,7 @@ final class TerrainPainter {
             }
             // 7) 지형 위 자국: 지형과 겹치는 crack 장식(기름 비탈 등)은 지형 모양 안에서만, 지형 위에 그린다
             g2.transform(wt);
-            DecorPainter.paintSurfaceMarks(g2, map, cam, w, h);
+            DecorPainter.paintSurfaceMarks(g2, map, view);
         } finally {
             g2.dispose();
         }
