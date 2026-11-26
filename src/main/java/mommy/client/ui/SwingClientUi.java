@@ -149,6 +149,7 @@ public class SwingClientUi implements ClientUi {
     @Override
     public void showConnectScreen(String message) {
         gamePanel.resetForNewGame();
+        roomPanel.leftRoom();
         connectPanel.reset(message);
         showCard(CONNECT, "접속");
     }
@@ -157,6 +158,7 @@ public class SwingClientUi implements ClientUi {
     public void showLobby(int myPlayerId, String myNickname) {
         this.myPlayerId = myPlayerId;
         gamePanel.resetForNewGame();
+        roomPanel.leftRoom(); // 방을 나왔으니 대기실 채팅 기록을 비운다
         lobbyPanel.setMe(myNickname);
         showCard(LOBBY, "로비");
     }
@@ -220,6 +222,7 @@ public class SwingClientUi implements ClientUi {
     @Override
     public void showChat(String nickname, String text) {
         if (CLIMB.equals(current)) gamePanel.addChat(nickname, text);
+        else if (ROOM.equals(current)) roomPanel.addChat(nickname, text); // 대기실: 카드 아래 채팅 칸에 쌓는다
         else toast.show(nickname + ": " + text, false);
     }
 
