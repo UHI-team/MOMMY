@@ -329,6 +329,8 @@ public class GamePanel extends JPanel {
         if (chase.update(dollId, kind, x, y, targetIsMe, name, color, now)) {
             // 새로 나타남: 소름 끼치는 소리(doll_spawn.wav, 없으면 긁는 소리) + 알림 (어둠 속 박사 안경은 DollChase 가 그림)
             sound.playGame("doll_spawn", 0.9);
+            // 인형이 아들 목소리로 "마미~" (sound/mommy.wav = 영상팀 3판의 mommy_cold, 없으면 합성 모티프)
+            sound.play(Sfx.MOMMY);
             addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 위로 도망쳐!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
         }
         syncHeartbeat();
