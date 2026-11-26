@@ -391,8 +391,16 @@ public class PotClimbGame implements ClimbGame {
         if (phase == 0 && !atSummit) {
             // ② 원본 프레임 하나
             prevSnap = curSnap;
-            double[] m = currentStageMouse();
-            climber.frame(m[0], m[1]);
+            climber.setReach(helpReach, helpHeavy);
+            java.util.function.Supplier<double[]> hang = hangAnchor;
+            double[] a = hang != null ? hang.get() : null;
+            if (a != null) {
+                // 12주차 후반: 상대 망치 머리에 매달려 끌려감 (내 마우스는 망치를 못 움직임)
+                climber.hang(a[0] * ScratchClimber.PX_PER_M, a[1] * ScratchClimber.PX_PER_M);
+            } else {
+                double[] m = currentStageMouse();
+                climber.frame(m[0], m[1]);
+            }
             climber.drainEvents((name, s) -> sounds.add(new SoundEvent(name, s)));
             curSnap = climber.snapshot();
             tagMaterials(sounds, curSnap);
@@ -405,6 +413,27 @@ public class PotClimbGame implements ClimbGame {
         // ④ 두 원본 프레임 사이를 보간해서 내놓기 (phase 0 → 가운데, 1 → 지금 프레임)
         publishLocked((phase + 1) / (double) LOOP_TICKS_PER_FRAME);
         return new TickResult(checkpoints, sounds, fellOut);
+    }
+
+    // ---- 12주차 후반: 망치 내밀어 끌어올리기 ----
+    private volatile double helpReach = 1;
+    private volatile boolean helpHeavy;
+    private volatile java.util.function.Supplier<double[]> hangAnchor;
+
+    @Override
+    public void setHelpReach(double reachScale, boolean heavy) {
+        helpReach = reachScale > 0 ? reachScale : 1;
+        helpHeavy = heavy;
+    }
+
+    @Override
+    public void setHangAnchor(java.util.function.Supplier<double[]> anchor) {
+        hangAnchor = anchor;
+    }
+
+    /** 지금 매달려 끌려가는 중인지 (그림·테스트용) */
+    public boolean isHanging() {
+        return hangAnchor != null;
     }
 
     /** 재질을 살필 반경 (m): 망치 머리·몸 바닥 둘레 이만큼 안의 지형 */

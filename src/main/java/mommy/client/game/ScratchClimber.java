@@ -170,10 +170,10 @@ final class ScratchClimber {
 
     private void readTuning() {
         double[] v = tuning.snapshot();
-        follow = v[Tuning.Param.FOLLOW.ordinal()];
+        follow = v[Tuning.Param.FOLLOW.ordinal()] * (heavy ? HEAVY_FOLLOW : 1); // 누가 매달려 있으면 망치가 무겁게
         maxChange = v[Tuning.Param.MAX_CHANGE.ordinal()];
         maxSpeed = v[Tuning.Param.MAX_SPEED.ordinal()];
-        maxLen = v[Tuning.Param.MAX_LEN.ordinal()];
+        maxLen = v[Tuning.Param.MAX_LEN.ordinal()] * reachScale; // 망치 내밀기 중이면 길게 (12주차 후반)
         pushBack = v[Tuning.Param.PUSH_BACK.ordinal()];
         momentumKeep = v[Tuning.Param.MOMENTUM.ordinal()];
         blend = v[Tuning.Param.MOMENTUM_BLEND.ordinal()];
@@ -711,6 +711,65 @@ final class ScratchClimber {
     /** 몸 상자를 (x, y) px 에 두면 지형과 겹치는가 (반올림해서 검사) */
     boolean bodyBlockedAt(double x, double y) {
         return collider.bodyTouches(round(x), round(y));
+    }
+
+    // ==================================================================
+    // 12주차 후반: 망치 내밀어 끌어올리기 (원본에 없음 — 우리가 더한 것)
+    // ==================================================================
+
+    /** 망치 최대 길이 배율 (내밀기 중 GameConfig.HELP_REACH_SCALE, 평소 1) */
+    private double reachScale = 1;
+    /** 누가 내 망치에 매달려 있는가 (망치가 마우스를 느리게 따라옴) */
+    private boolean heavy;
+    /** 매달려 있을 때 망치가 마우스를 따라오는 빠르기 배율 */
+    static final double HEAVY_FOLLOW = 0.55;
+    /** 매달려 끌려갈 때 한 프레임에 몸이 가는 최대 거리 (px). 30fps 에서 초당 약 10 m */
+    static final double HANG_MAX_STEP = 14;
+    /** 매달려 끌려갈 때 남은 거리 중 한 프레임에 가는 비율 (부드럽게 따라붙기) */
+    static final double HANG_FOLLOW = 0.45;
+
+    void setReach(double scale, boolean heavy) {
+        this.reachScale = scale > 0 ? scale : 1;
+        this.heavy = heavy;
+    }
+
+    /**
+     * 매달리기 한 프레임 (원본 frame 대신): 몸 기준점이 (tx, ty) px 쪽으로 따라간다.
+     * 남은 거리의 HANG_FOLLOW 만큼, 최대 HANG_MAX_STEP px. 그 자리가 지형이면 x 만 / y 만 움직여 보고 안 되면 멈춘다(벽은 못 뚫음).
+     * 속도는 움직인 만큼의 절반을 남긴다(놓으면 그 기세로 조금 날아감). 망치는 몸 아래로 늘어뜨린다.
+     */
+    void hang(double tx, double ty) {
+        readTuning();
+        events.clear();
+        frameNo += 1;
+        double dx = tx - playerX, dy = ty - playerY;
+        double d = dist(dx, dy);
+        double ox = playerX, oy = playerY;
+        if (d > 1e-6) {
+            double step = Math.min(HANG_MAX_STEP, d * HANG_FOLLOW);
+            double nx = playerX + dx / d * step, ny = playerY + dy / d * step;
+            if (!bodyBlockedAt(nx, ny)) {
+                playerX = nx;
+                playerY = ny;
+            } else if (!bodyBlockedAt(nx, playerY)) {
+                playerX = nx;
+            } else if (!bodyBlockedAt(playerX, ny)) {
+                playerY = ny;
+            }
+        }
+        playerSX = (playerX - ox) * 0.5;
+        playerSY = (playerY - oy) * 0.5;
+        hammerX = playerX + 8;
+        hammerY = playerY - 34;
+        if (touchingHammer()) {
+            hammerX = playerX;
+            hammerY = playerY;
+        }
+        lastTx = lastTy = 0;
+        lastHDist = 99;
+        hammerAir = 1;
+        contactY = playerY; // 매달린 채로는 "떨어짐" 높이를 새로 잰다
+        camera.follow(playerX + COX, playerY + COY);
     }
 
     /** 카메라를 지금 몸 기준점으로 바로 옮긴다 (원본 Game Loop 처음과 같음. 세이브 포인트로 되돌릴 때) */

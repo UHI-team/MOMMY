@@ -334,4 +334,53 @@ class PotClimbGameTest {
         assertEquals(g.getMap().spawnX(Role.DAD), g.getLocalState().x(), 1e-9);
         assertEquals(0, g.climber().frameNo());
     }
+
+    /** 12주차 후반: 상대 망치 머리에 매달리면 몸이 그쪽으로 끌려가고(벽은 못 뚫음), 놓으면 다시 떨어진다 */
+    @Test
+    void hangingFollowsAnchorAndFallsWhenReleased() {
+        PotClimbGame g = newGame(Role.MOM, TestTerrain.ledgeMap());
+        double x0 = g.getLocalState().x(), y0 = g.getLocalState().y();
+        double[] anchor = {x0 + 1.0, y0 + 2.5}; // 1 m 옆, 2.5 m 위 (허공)
+        g.setHangAnchor(() -> anchor);
+        assertTrue(g.isHanging());
+        frames(g, 45); // 1.5초
+        PlayerState held = g.getLocalState();
+        assertEquals(anchor[0], held.x(), 0.15, "매달린 몸이 망치 머리 쪽으로 끌려감 (x)");
+        assertEquals(anchor[1], held.y(), 0.15, "매달린 몸이 망치 머리 쪽으로 끌려감 (y)");
+        // 위 사람이 망치를 더 들어 올리면 따라 올라감
+        anchor[1] += 1.0;
+        frames(g, 30);
+        assertEquals(anchor[1], g.getLocalState().y(), 0.15, "망치를 들면 따라 올라감");
+        // 놓으면 떨어진다
+        g.setHangAnchor(null);
+        assertFalse(g.isHanging());
+        frames(g, 90);
+        assertTrue(g.getLocalState().y() < anchor[1] - 1.5, "놓으면 떨어짐: " + g.getLocalState().y());
+    }
+
+    /** 매달려 끌려가도 지형(바닥)은 뚫지 못한다 */
+    @Test
+    void hangingCannotPassThroughTerrain() {
+        PotClimbGame g = newGame(Role.MOM, TestTerrain.ledgeMap());
+        double x0 = g.getLocalState().x(), y0 = g.getLocalState().y();
+        g.setHangAnchor(() -> new double[]{x0, y0 - 3.0}); // 바닥 아래로 끌어 내리려 함
+        frames(g, 45);
+        assertTrue(g.getLocalState().y() > y0 - 0.2, "바닥을 뚫고 내려가지 않음: " + g.getLocalState().y());
+    }
+
+    /** 망치 내밀기 중에는 망치가 평소보다 길게 닿는다 */
+    @Test
+    void helpReachMakesHammerLonger() {
+        PotClimbGame g = newGame(Role.MOM, TestTerrain.ledgeMap());
+        g.setStageMouse(200, 170); // 멀리 오른쪽 위로 뻗기
+        frames(g, 60);
+        double normal = g.getLocalState().hammerLen();
+        g.setHelpReach(GameConfig.HELP_REACH_SCALE, false);
+        frames(g, 60);
+        double longer = g.getLocalState().hammerLen();
+        assertTrue(longer > normal * 1.2, "내밀면 길어짐: " + normal + " → " + longer);
+        g.setHelpReach(1, false);
+        frames(g, 60);
+        assertEquals(normal, g.getLocalState().hammerLen(), 0.05, "거두면 원래 길이");
+    }
 }

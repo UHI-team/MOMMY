@@ -306,6 +306,13 @@ public class ServerConnection implements NetworkClient {
                 String fromNickname = m.argOr(1, "");
                 post(s, l -> l.onHelpRequest(fromId, fromNickname));
             }
+            case Protocol.HELP_STATE -> {
+                int helperId = m.intArg(0);
+                int targetId = m.intArg(1);
+                String state = m.argOr(2, Protocol.HELP_NONE);
+                String reason = m.argOr(3, "");
+                post(s, l -> l.onHelpState(helperId, targetId, state, reason));
+            }
             case Protocol.HELP_RESULT -> {
                 int targetId = m.intArg(0);
                 boolean ok = m.boolArg(1);

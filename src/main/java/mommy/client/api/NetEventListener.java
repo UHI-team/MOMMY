@@ -65,7 +65,11 @@ public interface NetEventListener {
     default void onHelpRequest(int fromPlayerId, String fromNickname) {
     }
 
-    /** HELP_RESULT|대상|성공|x|y|이유 */
+    /** HELP_STATE|도와주는playerId|도움받는playerId|OFFER/HOLD/NONE|이유 (12주차 후반: 망치 내밀어 끌어올리기) */
+    default void onHelpState(int helperId, int targetId, String state, String reason) {
+    }
+
+    /** HELP_RESULT|대상|성공|x|y|이유 (12주차 후반부터 서버가 보내지 않음) */
     default void onHelpResult(int targetPlayerId, boolean ok, double x, double y, String reason) {
     }
 

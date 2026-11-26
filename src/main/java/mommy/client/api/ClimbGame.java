@@ -44,7 +44,7 @@ public interface ClimbGame extends ClimbView {
     /** UI 가 쓰지 않는 키 입력을 넘겨준다 (KeyEvent.VK_*). 디버그 키 등 */
     void keyPressed(int keyCode);
 
-    /** 순간이동 (속도 0). 끌어올려주기 결과(HELP_RESULT)나 디버그용. 아무 스레드에서 불러도 됨 */
+    /** 순간이동 (속도 0). 디버그 키·되돌리기용. 아무 스레드에서 불러도 됨 */
     void teleport(double x, double y);
 
     /**
@@ -68,5 +68,20 @@ public interface ClimbGame extends ClimbView {
      * 정상 고정도 풀린다. 아무 스레드에서 불러도 된다 (12주차).
      */
     default void respawnAt(int checkpointIndex) {
+    }
+
+    /**
+     * 망치 내밀기 (12주차 후반, HELP_STATE). reachScale 배만큼 망치가 길게 닿고(1 이면 평소),
+     * heavy 면 누가 매달려 있어 망치가 무겁게(느리게) 따라온다. 아무 스레드에서 불러도 된다.
+     */
+    default void setHelpReach(double reachScale, boolean heavy) {
+    }
+
+    /**
+     * 매달리기 (12주차 후반, HELP_STATE HOLD 의 도움받는 사람). anchor 가 주는 월드 좌표(m, 몸 기준점이 가야 할 곳)로
+     * 몸이 프레임마다 따라간다(지형은 못 뚫음). 내 마우스로는 망치를 못 움직이고 망치는 아래로 늘어진다.
+     * anchor 가 null 이거나 null 을 돌려주면 평소 조작으로 돌아간다(놓으면 그 기세로 떨어진다). 게임 루프 스레드에서 anchor 를 부른다.
+     */
+    default void setHangAnchor(java.util.function.Supplier<double[]> anchor) {
     }
 }

@@ -137,6 +137,11 @@ public class GamePanel extends JPanel {
     private final Timer frameTimer = new Timer(33, e -> onFrame());
     /** 지형·움직이지 않는 장식을 미리 그린 조각으로 붙일지 (-Dmommy.noTiles=true 면 예전처럼 매 프레임 칠함) */
     static final boolean USE_TILES = !Boolean.getBoolean("mommy.noTiles");
+    /** 망치 내밀어 끌어올리기 상태 (12주차 후반, HELP_STATE): null(없음) / OFFER / HOLD */
+    private String helpState;
+    /** 내가 망치를 내민 사람인지 (아니면 내가 잡는 사람) */
+    private boolean helpMeHelper;
+
     /** 붙잡힌 순간 점프스케어 */
     private final CatchScare scare = new CatchScare();
     /** 레티나 화면에서 세상을 1배로 그려 늘려 붙일지 (-Dmommy.fullRes=true 면 2배 그대로) */
@@ -259,6 +264,7 @@ public class GamePanel extends JPanel {
         myNickname = nickname != null ? nickname : "";
         myBubble = null;
         oppBubble = null;
+        helpState = null;
         myRole = role != null ? role : Role.MOM;
         if (game != null) {
             game.setRepaintHook(this::repaint);
@@ -592,6 +598,32 @@ public class GamePanel extends JPanel {
         return out;
     }
 
+    /** 망치 내밀어 끌어올리기 상태 (서버 HELP_STATE). 알림 글도 여기서 띄운다 */
+    public void setHelpState(boolean meHelper, boolean meTarget, String state, String reason) {
+        String other = opponent != null ? opponent.nickname() : "상대";
+        switch (state) {
+            case mommy.common.Protocol.HELP_OFFER -> {
+                helpState = state;
+                helpMeHelper = meHelper;
+                addNotice(meHelper ? "망치를 길게 내밀었다! " + other + " 손 가까이 망치 머리를 대 줘  ([E] 거두기)"
+                        : other + "이(가) 망치를 내밀었다! 망치 머리에 손이 닿으면 [F]로 잡아", false);
+            }
+            case mommy.common.Protocol.HELP_HOLD -> {
+                helpState = state;
+                helpMeHelper = meHelper;
+                sound.playGame("btn_press", 0.7); // 탁 잡는 소리
+                addNotice(meHelper ? other + "이(가) 망치를 잡았다! 마우스로 망치를 들어 끌어올려  ([E] 놓기)"
+                        : "망치를 잡았다! 매달려 올라간다  ([F] 놓기)", false);
+            }
+            default -> {
+                boolean was = helpState != null;
+                helpState = null;
+                if (was && reason != null && !reason.isBlank()) addNotice("끌어올리기 끝 — " + reason, false);
+            }
+        }
+        repaint();
+    }
+
     public void showHelpRequest(String fromNickname) {
         helpFrom = fromNickname != null ? fromNickname : "상대";
         helpShownAt = clock.getAsLong();
@@ -710,10 +742,12 @@ public class GamePanel extends JPanel {
             return false;
         }
         if (code == KeyEvent.VK_E) {
-            if (!repeat) {
-                actions.requestHelp();
-                addNotice("손을 내밀었다! 상대가 [F]로 잡으면 끌어올린다", false);
-            }
+            // 12주차 후반: 망치를 길게 내밀기 / 거두기 / (누가 매달려 있으면) 놓기. 알림은 서버 HELP_STATE 가 오면
+            if (!repeat) actions.requestHelp();
+            return true;
+        }
+        if (code == KeyEvent.VK_F && helpState != null && !helpMeHelper) {
+            if (!repeat) actions.acceptHelp(); // 상대가 내민 망치 잡기 / 놓기
             return true;
         }
         if (code == KeyEvent.VK_F && helpFrom != null) {
@@ -758,6 +792,7 @@ public class GamePanel extends JPanel {
 
     private void hideHelp() {
         helpFrom = null;
+        helpState = null;
         acceptButton.setVisible(false);
     }
 
@@ -952,11 +987,23 @@ public class GamePanel extends JPanel {
             }
             // 쫓아오는 인형 몸 (어둠에 덮여 빛 안에서만 보이고, 눈은 어둠 위에 다시 그린다)
             chase.paintBodies(g, cam, w, h, now);
+            // 망치 내밀어 끌어올리기: 망치 머리 빛·잡는 원·매달린 팔
+            if (helpState != null) {
+                PlayerState helper = helpMeHelper ? me : opp, target = helpMeHelper ? opp : me;
+                HelpGrabArt.paint(g, cam, w, h, helpState, helper, target, helpMeHelper ? oppRole : myRole, now);
+            }
 
             // 4) 어둠
             List<DarknessPainter.Light> lights = new ArrayList<>(TerrainPainter.lanternLights(map, cam, w, h, reached, now));
             lights.addAll(DecorPainter.lights(map, cam, w, h, now));
             lights.addAll(chase.lights(cam, w, h, now)); // 인형 실루엣이 어렴풋이 보이게
+            if (helpState != null) { // 내민 망치 머리가 어둠 속에서도 보이게
+                PlayerState helper = helpMeHelper ? me : opp;
+                if (helper != null) {
+                    Point2D.Double hp = cam.toScreen(helper.hammerHeadX(), helper.hammerHeadY(), w, h);
+                    lights.add(DarknessPainter.Light.meters(hp.x, hp.y, 1.6, ppm, 0.75f));
+                }
+            }
             if (me != null) lights.add(new DarknessPainter.Light(mp.x, mp.y, myR, 1f));
             Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.1, w, h) : null;
             if (op != null) lights.add(DarknessPainter.Light.meters(op.x, op.y, OPP_LIGHT_RADIUS_M, ppm, 0.55f));
@@ -1004,6 +1051,12 @@ public class GamePanel extends JPanel {
             if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
             if (oppOnScreen) paintBubble(g, cam, w, h, opp, oppBubble, UiStyle.roleColor(oppRole), now);
             if (me != null) paintBubble(g, cam, w, h, me, myBubble, UiStyle.roleColor(myRole), now);
+        }
+
+        // 망치 내밀어 끌어올리기 글자 (잡아! / [F] 잡기 / [F] 놓기 …)
+        if (helpState != null && cam != null) {
+            PlayerState helper = helpMeHelper ? me : opp, target = helpMeHelper ? opp : me;
+            HelpGrabArt.paintLabels(g, cam, w, h, helpState, helper, target, helpMeHelper, now);
         }
 
         // 8) HUD

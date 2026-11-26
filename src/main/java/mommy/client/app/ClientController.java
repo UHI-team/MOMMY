@@ -15,6 +15,7 @@ import mommy.client.api.OpponentView;
 import mommy.client.api.UserActions;
 import mommy.common.GameConfig;
 import mommy.common.PlayerState;
+import mommy.common.Protocol;
 import mommy.common.Role;
 import mommy.common.RoomState;
 import mommy.common.RoomSummary;
@@ -325,6 +326,35 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         if (climbing) ui.showHelpRequest(fromNickname);
     }
 
+    /** 12주차 후반: 망치 내밀어 끌어올리기 (OFFER → HOLD → NONE) */
+    @Override
+    public void onHelpState(int helperId, int targetId, String state, String reason) {
+        if (!inGame) return;
+        boolean meHelper = helperId == myId, meTarget = targetId == myId;
+        switch (state) {
+            case Protocol.HELP_OFFER -> {
+                game.setHelpReach(meHelper ? GameConfig.HELP_REACH_SCALE : 1, false); // 내 망치가 길게 닿는다
+                game.setHangAnchor(null);
+            }
+            case Protocol.HELP_HOLD -> {
+                if (meHelper) game.setHelpReach(GameConfig.HELP_REACH_SCALE, true); // 누가 매달려 무겁다
+                if (meTarget) game.setHangAnchor(this::hangAnchor);                // 상대 망치 머리에 매달려 따라감
+            }
+            default -> {
+                game.setHelpReach(1, false);
+                game.setHangAnchor(null);
+            }
+        }
+        ui.showHelpState(meHelper, meTarget, state, reason);
+    }
+
+    /** 매달린 내 몸 기준점이 가야 할 곳 (m): 상대 망치 머리에 손(망치 쥔 점)을 댄 자리. 게임 루프 스레드에서 불림 */
+    private double[] hangAnchor() {
+        PlayerState o = net.sampleOpponent(System.nanoTime());
+        if (o == null) return null;
+        return new double[]{o.hammerHeadX(), o.hammerHeadY() - GameConfig.HAMMER_PIVOT_DY - 0.05};
+    }
+
     @Override
     public void onHelpResult(int targetPlayerId, boolean ok, double x, double y, String reason) {
         if (!ok) {
@@ -471,6 +501,8 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     /** 게임을 이 클라이언트에서 정리한다 (서버에는 아무것도 보내지 않음) */
     private void endGameLocally() {
         deviceStates.clear();
+        game.setHelpReach(1, false);
+        game.setHangAnchor(null);
         inGame = false;
         climbing = false;
         mashActive = false;

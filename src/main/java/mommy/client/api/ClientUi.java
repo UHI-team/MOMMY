@@ -64,6 +64,13 @@ public interface ClientUi {
     /** 상대가 손을 내밂 → [수락] 버튼(또는 키) → UserActions.acceptHelp() (P2) */
     void showHelpRequest(String fromNickname);
 
+    /**
+     * 망치 내밀어 끌어올리기 상태 (12주차 후반, HELP_STATE). state 는 OFFER / HOLD / NONE.
+     * meHelper = 내가 망치를 내민 사람, meTarget = 내가 잡는(매달리는) 사람.
+     */
+    default void showHelpState(boolean meHelper, boolean meTarget, String state, String reason) {
+    }
+
     /** 인형 등장 연출 (월드 좌표 x, y 근처, durationMs 동안) (P2) */
     void showThreat(String kind, double x, double y, int durationMs);
 

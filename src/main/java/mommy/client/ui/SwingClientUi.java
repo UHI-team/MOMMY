@@ -210,6 +210,11 @@ public class SwingClientUi implements ClientUi {
     }
 
     @Override
+    public void showHelpState(boolean meHelper, boolean meTarget, String state, String reason) {
+        if (CLIMB.equals(current)) gamePanel.setHelpState(meHelper, meTarget, state, reason);
+    }
+
+    @Override
     public void showHelpRequest(String fromNickname) {
         if (CLIMB.equals(current)) gamePanel.showHelpRequest(fromNickname);
     }
