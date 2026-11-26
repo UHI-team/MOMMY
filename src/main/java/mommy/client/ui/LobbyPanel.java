@@ -1,120 +1,135 @@
 package mommy.client.ui;
 
-import java.awt.BorderLayout;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Component;
-import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.awt.geom.Line2D;
+import java.awt.geom.RoundRectangle2D;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.JLabel;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTable;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
-import javax.swing.SwingConstants;
 import javax.swing.table.AbstractTableModel;
-import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellRenderer;
 
 import mommy.client.api.UserActions;
 import mommy.common.GameConfig;
 import mommy.common.RoomSummary;
 
 /**
- * 로비 화면: 방 목록(번호·이름·인원·상태), [새로고침], 방 이름 + [방 만들기], [입장](더블클릭도 됨).
- * 꽉 찼거나 게임 중인 방은 흐리게 표시하고 들어갈 수 없게 막는다.
+ * 로비 화면 (Grok 초안 lobby_mock_2 배치).
+ * 배경: 인형들이 웅크린 피자 가게 창고(bg/lobby.jpg). 왼쪽 위 MOMMY 로고,
+ * 가운데 "방 목록" 판(방 번호·이름·인원·상태 알약, [입장] [새로고침]),
+ * 오른쪽 판(초안의 채팅 자리)에는 내 이름 + 새 방 이름 + [방 만들기] + 안내.
+ * 꽉 찼거나 게임 중인 방은 흐리게 표시하고 들어갈 수 없게 막는다. 방을 두 번 누르면 바로 입장.
  *
  * 담당: 연출·UI팀
  */
 public class LobbyPanel extends JPanel {
 
     private final UserActions actions;
-    private final JLabel welcome = UiStyle.label(" ", 16);
+    private String welcomeName = "";
     private final RoomTableModel model = new RoomTableModel();
     private final JTable table;
-    private final JTextField roomNameField = UiStyle.field("", 18);
-    private final DarkButton refreshButton = new DarkButton("새로고침", 15);
-    private final DarkButton createButton = new DarkButton("방 만들기", 15);
-    private final DarkButton joinButton = new DarkButton("입장", 18);
+    private final JScrollPane scroll;
+    private final JTextField roomNameField = new ScreenArt.LabeledField("", ScreenArt.Glyph.PLUS, "새 방 이름 (비우면 자동)", 0, true);
+    private final DarkButton refreshButton = new DarkButton("새로고침", 19);
+    private final DarkButton createButton = new DarkButton("방 만들기", 19);
+    private final DarkButton joinButton = new DarkButton("입장", 19);
+    private final ScreenArt.Cover background = new ScreenArt.Cover("lobby", 0.25, 0.45f);
+
+    /** doLayout 이 정한 판 자리 */
+    private int listX, listY, listW, listH, sideX, sideY, sideW, sideH, logoW;
 
     public LobbyPanel(UserActions actions) {
-        super(new BorderLayout(0, 16));
+        super(null);
         this.actions = actions;
+        setOpaque(true);
         setBackground(UiStyle.BG);
-        setBorder(BorderFactory.createEmptyBorder(24, 32, 24, 32));
 
-        // 위: 제목 + 환영 + 새로고침
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        JPanel titles = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        titles.setOpaque(false);
-        titles.add(UiStyle.title("로비", 30));
-        titles.add(Box.createHorizontalStrut(18));
-        welcome.setForeground(UiStyle.TEXT_DIM);
-        titles.add(welcome);
-        top.add(titles, BorderLayout.WEST);
-        top.add(refreshButton, BorderLayout.EAST);
-        add(top, BorderLayout.NORTH);
-
-        // 가운데: 방 목록 표
+        // 가운데: 방 목록 표 (머리줄 없이, 판 위에 비쳐 보이게)
         table = new JTable(model) {
             @Override
             protected void paintComponent(Graphics g0) {
+                Graphics2D g = (Graphics2D) g0.create();
+                UiStyle.smooth(g);
+                int rh = getRowHeight();
+                for (int i = 0; i < getRowCount(); i++) {
+                    if (isRowSelected(i)) {
+                        g.setColor(new Color(156, 79, 90, 95));
+                        g.fill(new RoundRectangle2D.Double(1, i * rh + 2, getWidth() - 2, rh - 4, 8, 8));
+                        g.setColor(new Color(0xc98a8f));
+                        g.draw(new RoundRectangle2D.Double(1, i * rh + 2, getWidth() - 3, rh - 5, 8, 8));
+                    }
+                    g.setColor(new Color(ScreenArt.FRAME.getRed(), ScreenArt.FRAME.getGreen(), ScreenArt.FRAME.getBlue(), 110));
+                    g.draw(new Line2D.Double(6, (i + 1) * rh - 0.5, getWidth() - 6, (i + 1) * rh - 0.5));
+                }
+                g.dispose();
                 super.paintComponent(g0);
                 if (getRowCount() == 0) {
-                    Graphics2D g = (Graphics2D) g0.create();
+                    g = (Graphics2D) g0.create();
                     UiStyle.smooth(g);
                     g.setFont(UiFonts.plain(16));
-                    g.setColor(UiStyle.TEXT_DIM);
-                    String s = "아직 방이 없어요. 아래에서 방을 만들어 보세요.";
+                    g.setColor(ScreenArt.BONE_DIM);
+                    String msg = "아직 방이 없어요. 오른쪽에서 방을 만들어 보세요.";
                     FontMetrics fm = g.getFontMetrics();
-                    g.drawString(s, (getWidth() - fm.stringWidth(s)) / 2, Math.max(60, getHeight() / 2));
+                    g.drawString(msg, (getWidth() - fm.stringWidth(msg)) / 2, Math.max(60, getHeight() / 3));
                     g.dispose();
                 }
             }
         };
+        table.setOpaque(false);
         table.setFillsViewportHeight(true);
-        table.setRowHeight(34);
+        table.setRowHeight(46);
         table.setFont(UiFonts.plain(16));
-        table.getTableHeader().setFont(UiFonts.bold(14));
-        table.getTableHeader().setReorderingAllowed(false);
+        table.setTableHeader(null);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setShowVerticalLines(false);
+        table.setShowGrid(false);
+        table.setIntercellSpacing(new java.awt.Dimension(0, 0));
         table.setDefaultRenderer(Object.class, new RoomRenderer());
-        int[] widths = {70, 560, 90, 130}; // 번호, 방 이름, 인원, 상태 (남는 폭은 방 이름이 가져감)
+        int[] widths = {56, 300, 64, 104}; // 번호, 방 이름, 인원, 상태 (남는 폭은 방 이름이 가져감)
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
-            if (i != 1) table.getColumnModel().getColumn(i).setMinWidth(widths[i]);
+            if (i != 1) {
+                table.getColumnModel().getColumn(i).setMinWidth(widths[i]);
+                table.getColumnModel().getColumn(i).setMaxWidth(widths[i]);
+            }
         }
-        JScrollPane scroll = new JScrollPane(table);
-        scroll.setColumnHeaderView(table.getTableHeader()); // 화면에 붙기 전(미리보기 PNG)에도 머리줄이 보이게
-        scroll.setBorder(BorderFactory.createLineBorder(UiStyle.BORDER));
-        scroll.getViewport().setBackground(UiStyle.FIELD);
-        add(scroll, BorderLayout.CENTER);
+        scroll = new JScrollPane(table);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setViewportBorder(null);
+        add(scroll);
 
-        // 아래: 방 만들기 + 입장
-        JPanel bottom = new JPanel(new BorderLayout(12, 0));
-        bottom.setOpaque(false);
-        JPanel create = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        create.setOpaque(false);
-        JLabel nameLabel = UiStyle.label("새 방 이름", 15);
-        nameLabel.setForeground(UiStyle.TEXT_DIM);
-        create.add(nameLabel);
-        create.add(roomNameField);
-        create.add(createButton);
-        bottom.add(create, BorderLayout.WEST);
+        joinButton.setIcon(ScreenArt.icon(ScreenArt.Glyph.ENTER, 22, ScreenArt.BONE));
+        joinButton.setBaseFill(new Color(0x3a2a24));
         joinButton.setAccent(UiStyle.ACCENT_LIGHT);
+        joinButton.setForeground(ScreenArt.BONE);
         joinButton.setEnabled(false);
-        bottom.add(joinButton, BorderLayout.EAST);
-        add(bottom, BorderLayout.SOUTH);
+        refreshButton.setIcon(ScreenArt.icon(ScreenArt.Glyph.REFRESH, 22, ScreenArt.BONE));
+        refreshButton.setBaseFill(new Color(0x3a2a24));
+        refreshButton.setForeground(ScreenArt.BONE);
+        createButton.setIcon(ScreenArt.icon(ScreenArt.Glyph.PLUS, 20, ScreenArt.BONE));
+        createButton.setBaseFill(ScreenArt.ROSE);
+        createButton.setForeground(ScreenArt.BONE);
+        add(joinButton);
+        add(refreshButton);
+        add(roomNameField);
+        add(createButton);
 
         refreshButton.addActionListener(e -> actions.refreshRooms());
         createButton.addActionListener(e -> createRoom());
@@ -129,9 +144,98 @@ public class LobbyPanel extends JPanel {
         });
     }
 
+    /** 초안 비율대로 자리 잡기 */
+    @Override
+    public void doLayout() {
+        int w = getWidth(), h = getHeight();
+        logoW = (int) Math.max(220, Math.min(w * 0.25, h * 0.42));
+        listX = (int) (w * 0.225);
+        listW = (int) (w * 0.42);
+        listY = (int) Math.max(h * 0.215, 120);
+        listH = (int) (h * 0.875) - listY;
+        sideX = listX + listW + (int) Math.max(18, w * 0.03);
+        sideW = w - sideX - (int) Math.max(18, w * 0.02);
+        sideY = listY + (int) (h * 0.03);
+        sideH = listH - (int) (h * 0.015);
+
+        int pad = 20, buttonH = 54;
+        scroll.setBounds(listX + pad, listY + 66, listW - pad * 2, listH - 66 - buttonH - pad * 2);
+        int bw = (listW - pad * 2 - 16) / 2;
+        int by = listY + listH - pad - buttonH;
+        joinButton.setBounds(listX + pad, by, bw, buttonH);
+        refreshButton.setBounds(listX + pad + bw + 16, by, bw, buttonH);
+
+        int fy = sideY + 150;
+        roomNameField.setBounds(sideX + pad, fy, sideW - pad * 2, 44);
+        createButton.setBounds(sideX + pad, fy + 56, sideW - pad * 2, 50);
+    }
+
+    /** 배경 + 로고 + 두 판 + 글자 (부품은 그 위에 그려진다) */
+    @Override
+    protected void paintComponent(Graphics g0) {
+        Graphics2D g = (Graphics2D) g0.create();
+        UiStyle.smooth(g);
+        int w = getWidth(), h = getHeight();
+        background.paint(g, w, h);
+
+        BufferedImage logo = ScreenArt.logo(logoW);
+        int lx = (int) Math.max(8, w * 0.02), ly = (int) Math.max(4, h * 0.02);
+        g.drawImage(logo, lx, ly, null);
+        Font sub = UiFonts.bold(13);
+        g.setFont(sub);
+        String subText = "2인 협동 공포 등반";
+        int sw = g.getFontMetrics().stringWidth(subText);
+        int subY = Math.min(listY - 10, ly + logo.getHeight() + 6);
+        ScreenArt.text(g, subText, lx + (logo.getWidth() - sw) / 2.0, subY, sub, ScreenArt.BONE_DIM);
+
+        // 가운데 방 목록 판
+        ScreenArt.panel(g, listX, listY, listW, listH, 12);
+        ScreenArt.ornamentTitle(g, "방 목록", listX + listW / 2.0, listY + 46, UiFonts.bold(28), Math.min(90, listW * 0.18));
+
+        // 오른쪽 판: 내 이름 + 새 방 만들기 + 안내
+        ScreenArt.panel(g, sideX, sideY, sideW, sideH, 12);
+        int pad = 20;
+        g.translate(sideX + pad, sideY + 20);
+        ScreenArt.drawGlyph(g, ScreenArt.Glyph.CHAT, 22, ScreenArt.BONE_DIM);
+        g.translate(-(sideX + pad), -(sideY + 20));
+        ScreenArt.text(g, "새 방 만들기", sideX + pad + 32, sideY + 39, UiFonts.bold(20), ScreenArt.BONE);
+        g.setColor(new Color(ScreenArt.FRAME.getRed(), ScreenArt.FRAME.getGreen(), ScreenArt.FRAME.getBlue(), 160));
+        g.setStroke(new BasicStroke(1.2f));
+        g.draw(new Line2D.Double(sideX + 12, sideY + 56, sideX + sideW - 12, sideY + 56));
+
+        Font nameFont = UiFonts.bold(18);
+        g.setFont(nameFont);
+        FontMetrics fm = g.getFontMetrics();
+        String who = welcomeName.isEmpty() ? "어서 오세요" : ScreenArt.ellipsize(welcomeName, fm, sideW - pad * 2 - 30) + " 님,";
+        ScreenArt.text(g, who, sideX + pad, sideY + 92, nameFont, new Color(0xd98b8b));
+        ScreenArt.text(g, "함께할 방을 고르거나 새로 만드세요.", sideX + pad, sideY + 120, UiFonts.plain(14), ScreenArt.BONE_DIM);
+
+        int ty = sideY + 150 + 56 + 50 + 36;
+        g.setColor(new Color(ScreenArt.FRAME.getRed(), ScreenArt.FRAME.getGreen(), ScreenArt.FRAME.getBlue(), 120));
+        g.draw(new Line2D.Double(sideX + 12, ty - 18, sideX + sideW - 12, ty - 18));
+        String[] tips = {
+                "방을 두 번 누르면 바로 들어가요.",
+                "한 방에 두 사람: 엄마와 아빠.",
+                "꽉 찼거나 게임 중인 방은 못 들어가요.",
+                "어둠 속에서는 서로를 놓치지 마세요."};
+        Font tipFont = UiFonts.plain(14);
+        g.setFont(tipFont);
+        fm = g.getFontMetrics();
+        for (int i = 0; i < tips.length; i++) {
+            int y = ty + 8 + i * 26;
+            if (y > sideY + sideH - 14) break;
+            g.setColor(i == tips.length - 1 ? new Color(0xc0565e) : ScreenArt.FRAME);
+            g.fillOval(sideX + pad, y - 9, 6, 6);
+            ScreenArt.text(g, ScreenArt.ellipsize(tips[i], fm, sideW - pad * 2 - 14), sideX + pad + 14, y,
+                    tipFont, i == tips.length - 1 ? new Color(0xc0565e) : new Color(0xbdb19b));
+        }
+        g.dispose();
+    }
+
     /** 내 닉네임 표시 */
     public void setMe(String nickname) {
-        welcome.setText(nickname + " 님, 함께할 방을 고르거나 새로 만드세요.");
+        welcomeName = nickname != null ? nickname : "";
+        repaint();
     }
 
     /** 방 목록 갱신 (선택해 둔 방은 그대로 선택 유지) */
@@ -218,26 +322,50 @@ public class LobbyPanel extends JPanel {
             return switch (col) {
                 case 0 -> "#" + r.roomId();
                 case 1 -> r.name();
-                case 2 -> r.playerCount() + " / " + GameConfig.MAX_PLAYERS;
+                case 2 -> r.playerCount() + "/" + GameConfig.MAX_PLAYERS;
                 default -> statusText(r);
             };
         }
     }
 
-    /** 표 칸 그리기: 못 들어가는 방은 흐리게, 상태는 색으로 */
-    private class RoomRenderer extends DefaultTableCellRenderer {
+    /** 표 칸 그리기: 못 들어가는 방은 흐리게, 상태는 색 알약으로 */
+    private class RoomRenderer extends JComponent implements TableCellRenderer {
+        private RoomSummary room;
+        private int col;
+        private String text = "";
+
+        RoomRenderer() {
+            setOpaque(false);
+        }
+
         @Override
         public Component getTableCellRendererComponent(JTable t, Object value, boolean selected, boolean focus, int row, int col) {
-            super.getTableCellRendererComponent(t, value, selected, false, row, col);
-            RoomSummary r = model.rooms.get(row);
-            setBorder(BorderFactory.createEmptyBorder(0, 12, 0, 12));
-            setHorizontalAlignment(col == 1 ? SwingConstants.LEFT : SwingConstants.CENTER);
-            setBackground(selected ? new Color(0x4a2430) : (row % 2 == 0 ? UiStyle.FIELD : new Color(0x1b1720)));
-            Color fg = r.joinable() ? UiStyle.TEXT : new Color(0x6a6270);
-            if (col == 3) fg = r.playing() ? UiStyle.ACCENT_LIGHT : r.joinable() ? UiStyle.OK : new Color(0x7a7280);
-            setForeground(fg);
-            setFont(col == 1 ? UiFonts.bold(16) : UiFonts.plain(15));
+            this.room = model.rooms.get(row);
+            this.col = col;
+            this.text = value != null ? value.toString() : "";
             return this;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            if (room == null) return;
+            Graphics2D g = (Graphics2D) g0.create();
+            UiStyle.smooth(g);
+            int w = getWidth(), h = getHeight();
+            boolean ok = room.joinable();
+            if (col == 3) {
+                Color base = room.playing() ? new Color(0xa8323c) : ok ? new Color(0x6f8a4f) : new Color(0x6a625a);
+                ScreenArt.pill(g, text, 6, (h - 28) / 2.0, w - 12, 28, base, UiFonts.bold(14));
+            } else {
+                Font f = col == 1 ? UiFonts.bold(17) : col == 2 ? UiFonts.plain(17) : UiFonts.plain(14);
+                g.setFont(f);
+                FontMetrics fm = g.getFontMetrics();
+                Color fg = col == 0 ? new Color(0x8f8473) : ok ? ScreenArt.BONE : new Color(0x7a7064);
+                String s = col == 1 ? ScreenArt.ellipsize(text, fm, w - 16) : text;
+                int x = col == 1 ? 8 : (w - fm.stringWidth(s)) / 2;
+                ScreenArt.text(g, s, x, (h - fm.getHeight()) / 2.0 + fm.getAscent(), f, fg);
+            }
+            g.dispose();
         }
     }
 }
