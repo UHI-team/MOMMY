@@ -91,6 +91,7 @@ public class ClientMain {
                 : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
                         role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash);
 
+        installInputLog(nick);
         SwingUtilities.invokeLater(() -> {
             ServerConnection net = new ServerConnection();
             PotClimbGame game = new PotClimbGame();
@@ -111,5 +112,26 @@ public class ClientMain {
         if (w.getWidth() > half) {
             w.setSize(half, Math.min(w.getHeight(), screen.height));
         }
+    }
+
+    /** 마우스 누름·뗌과 창 활성화를 콘솔에 남긴다 (12주차: 두 창 중 한 창 버튼이 안 눌린다는 보고 확인용) */
+    private static void installInputLog(String nick) {
+        java.awt.Toolkit.getDefaultToolkit().addAWTEventListener(e -> {
+            String what;
+            if (e instanceof java.awt.event.MouseEvent me) {
+                if (me.getID() != java.awt.event.MouseEvent.MOUSE_PRESSED && me.getID() != java.awt.event.MouseEvent.MOUSE_RELEASED
+                        && me.getID() != java.awt.event.MouseEvent.MOUSE_CLICKED) return;
+                what = (me.getID() == java.awt.event.MouseEvent.MOUSE_PRESSED ? "누름" : me.getID() == java.awt.event.MouseEvent.MOUSE_RELEASED ? "뗌" : "클릭")
+                        + " " + me.getComponent().getClass().getSimpleName()
+                        + (me.getComponent() instanceof javax.swing.AbstractButton b ? "[" + b.getText() + (b.isEnabled() ? "" : ",꺼짐") + "]" : "")
+                        + " (" + me.getX() + "," + me.getY() + ")" + (me.isConsumed() ? " 소비됨" : "");
+            } else if (e instanceof java.awt.event.WindowEvent we) {
+                if (we.getID() != java.awt.event.WindowEvent.WINDOW_ACTIVATED && we.getID() != java.awt.event.WindowEvent.WINDOW_DEACTIVATED) return;
+                what = we.getID() == java.awt.event.WindowEvent.WINDOW_ACTIVATED ? "창 활성" : "창 비활성";
+            } else {
+                return;
+            }
+            System.out.println("[input " + nick + "] " + what);
+        }, java.awt.AWTEvent.MOUSE_EVENT_MASK | java.awt.AWTEvent.WINDOW_EVENT_MASK);
     }
 }

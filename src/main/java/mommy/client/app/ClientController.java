@@ -117,6 +117,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void connect(String host, int port, String nickname) {
+        uiLog("접속 " + host + ":" + port + " " + nickname);
         myNickname = nickname;
         // connect() 는 블로킹이므로 EDT 가 멈추지 않게 별도 스레드에서
         Thread t = new Thread(() -> {
