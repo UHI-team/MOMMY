@@ -19,6 +19,7 @@ import javax.swing.JButton;
  * - highlighted : 켜진 상태(예: 내가 고른 역할)면 accent 색으로 채운다
  * - subText : 두 번째 줄 작은 글자 (예: "(나)", "(이성수)")
  * - icon    : 글자 왼쪽 그림 (예: 역할 캐릭터)
+ * - baseFill : 평소 바탕색 (표지·대기실의 장밋빛/양피지/핏빛 버튼처럼 색이 찬 버튼)
  *
  * 담당: 연출·UI팀
  */
@@ -28,6 +29,7 @@ public class DarkButton extends JButton {
     private boolean highlighted;
     private String subText;
     private float fontSize = 16f;
+    private Color baseFill;
 
     public DarkButton(String text) {
         super(text);
@@ -67,6 +69,12 @@ public class DarkButton extends JButton {
         return highlighted;
     }
 
+    /** 평소 바탕색을 정한다 (null 이면 기본 어두운 바탕) */
+    public void setBaseFill(Color baseFill) {
+        this.baseFill = baseFill;
+        repaint();
+    }
+
     public void setSubText(String subText) {
         this.subText = subText;
         repaint();
@@ -95,12 +103,13 @@ public class DarkButton extends JButton {
         boolean enabled = isEnabled();
 
         // 바탕
+        Color base = baseFill != null ? baseFill : UiStyle.PANEL_LIGHT;
         Color fill;
-        if (!enabled) fill = new Color(0x15121a);
-        else if (highlighted) fill = UiStyle.mix(UiStyle.PANEL_LIGHT, accent, m.isPressed() ? 0.75 : 0.55);
-        else if (m.isPressed()) fill = UiStyle.mix(UiStyle.PANEL_LIGHT, accent, 0.35);
-        else if (m.isRollover()) fill = UiStyle.mix(UiStyle.PANEL_LIGHT, accent, 0.18);
-        else fill = UiStyle.PANEL_LIGHT;
+        if (!enabled) fill = baseFill != null ? UiStyle.mix(new Color(0x15121a), baseFill, 0.25) : new Color(0x15121a);
+        else if (highlighted) fill = UiStyle.mix(base, accent, m.isPressed() ? 0.75 : 0.55);
+        else if (m.isPressed()) fill = UiStyle.mix(base, accent, 0.35);
+        else if (m.isRollover()) fill = baseFill != null ? UiStyle.mix(base, Color.WHITE, 0.10) : UiStyle.mix(base, accent, 0.18);
+        else fill = base;
         RoundRectangle2D box = new RoundRectangle2D.Double(1, 1, w - 3, h - 3, 10, 10);
         g.setColor(fill);
         g.fill(box);
@@ -108,6 +117,7 @@ public class DarkButton extends JButton {
         // 테두리
         Color border = !enabled ? new Color(0x2a2430)
                 : highlighted ? UiStyle.mix(accent, Color.WHITE, 0.25)
+                : baseFill != null ? UiStyle.mix(baseFill, Color.WHITE, m.isRollover() ? 0.45 : 0.28)
                 : m.isRollover() ? accent : UiStyle.BORDER;
         g.setStroke(new BasicStroke(highlighted ? 2.4f : 1.4f));
         g.setColor(border);
