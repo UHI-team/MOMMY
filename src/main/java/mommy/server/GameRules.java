@@ -41,35 +41,41 @@ public final class GameRules {
     }
 
     // ------------------------------------------------------------------
-    // 끌어올려주기
+    // 끌어올려주기 (12주차 후반: 순간이동 대신 망치 내밀어 잡기)
     // ------------------------------------------------------------------
 
     /**
-     * 두 사람의 위치로 끌어올려주기가 되는지 본다.
-     *   - 도와주는 사람이 HELP_MIN_HEIGHT_DIFF(1.0m) 이상 위에 있어야 하고
-     *   - 두 사람(항아리 중심) 거리가 HELP_RANGE(8.0m) 이하여야 한다.
-     * (등반 중인지, 정상 전인지는 Room 이 따로 본다)
-     *
-     * @return 되면 null, 안 되면 이유
+     * 아래 사람 "손"(망치 쥔 점 = 몸 기준점에서 위로 HAMMER_PIVOT_DY)과
+     * 위 사람 망치 머리 사이 거리 (m). 위치를 모르면 NaN.
      */
-    public static String helpPositionProblem(PlayerState helper, PlayerState target) {
-        if (helper == null || target == null) {
-            return "아직 위치 정보가 없습니다";
+    public static double handToHeadDistance(PlayerState target, PlayerState helper) {
+        if (target == null || helper == null) {
+            return Double.NaN;
         }
-        double heightDiff = helper.y() - target.y();
-        if (heightDiff + EPSILON < GameConfig.HELP_MIN_HEIGHT_DIFF) {
-            return "손을 내미는 사람이 " + GameConfig.HELP_MIN_HEIGHT_DIFF + "m 이상 위에 있어야 합니다";
-        }
-        double distance = Math.hypot(helper.x() - target.x(), helper.y() - target.y());
-        if (distance - EPSILON > GameConfig.HELP_RANGE) {
-            return "두 사람이 너무 멉니다 (" + GameConfig.HELP_RANGE + "m 이내)";
-        }
-        return null;
+        double handX = target.x();
+        double handY = target.y() + GameConfig.HAMMER_PIVOT_DY;
+        return Math.hypot(handX - helper.hammerHeadX(), handY - helper.hammerHeadY());
     }
 
-    /** 손을 내민 지 HELP_TIMEOUT_MS(10초)가 지났는지 */
-    public static boolean helpExpired(long offeredAtMs, long nowMs) {
-        return nowMs - offeredAtMs > GameConfig.HELP_TIMEOUT_MS;
+    /** F 로 잡을 수 있는 거리인지: HELP_GRAB_RADIUS(0.8m) + 서버 여유 HELP_GRAB_TOLERANCE(0.5m) 이내 */
+    public static boolean canGrab(double distance) {
+        return !Double.isNaN(distance)
+                && distance <= GameConfig.HELP_GRAB_RADIUS + GameConfig.HELP_GRAB_TOLERANCE + EPSILON;
+    }
+
+    /** 매달린 손이 망치 머리에서 HELP_HOLD_BREAK_M(2.5m) 넘게 벌어졌는지 (위치를 모르면 false) */
+    public static boolean holdBroken(double distance) {
+        return !Double.isNaN(distance) && distance > GameConfig.HELP_HOLD_BREAK_M + EPSILON;
+    }
+
+    /** 망치를 내민 지(OFFER) HELP_OFFER_MS(12초)가 지났는지 */
+    public static boolean helpOfferExpired(long offeredAtMs, long nowMs) {
+        return nowMs - offeredAtMs >= GameConfig.HELP_OFFER_MS;
+    }
+
+    /** 매달린 지(HOLD) HELP_HOLD_MAX_MS(15초)가 지났는지 */
+    public static boolean helpHoldTooLong(long heldAtMs, long nowMs) {
+        return nowMs - heldAtMs >= GameConfig.HELP_HOLD_MAX_MS;
     }
 
     // ------------------------------------------------------------------

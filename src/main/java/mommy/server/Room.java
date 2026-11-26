@@ -51,8 +51,23 @@ public class Room {
         GAMEOVER
     }
 
-    /** 끌어올려주기 요청 하나 (위 사람 helper 가 아래 사람 target 에게 손을 내밂) */
-    private record HelpOffer(RoomPlayer helper, RoomPlayer target, long offeredAt) {
+    /**
+     * 끌어올려주기 한 건 (12주차 후반): helper 가 E 로 망치를 길게 내밀고(OFFER),
+     * target 이 손을 망치 머리에 대고 F 로 잡으면 매달린다(HOLD). 한 번에 한 건만 (둘이 동시에 내밀기 없음).
+     */
+    private static final class Help {
+        final RoomPlayer helper;
+        final RoomPlayer target;
+        /** false = OFFER(내밀기만), true = HOLD(잡혀서 매달림) */
+        boolean holding;
+        /** OFFER 를 시작한 시각, HOLD 가 되면 잡은 시각 (시간 끝 판정 기준) */
+        long since;
+
+        Help(RoomPlayer helper, RoomPlayer target, long since) {
+            this.helper = helper;
+            this.target = target;
+            this.since = since;
+        }
     }
 
     /** 바로 앞에 나온 인형 종류 (같은 인형이 연달아 나오지 않게) */
@@ -137,7 +152,8 @@ public class Room {
     private int respawnCheckpoint;
 
     // ---- 끌어올려주기 ----
-    private HelpOffer helpOffer;
+    /** 지금 진행 중인 끌어올리기 (없으면 null). 등반 중에만 있다 */
+    private Help help;
 
     // ---- STATE 로그 요약 ----
     private int stateCount;
@@ -223,6 +239,7 @@ public class Room {
             if (doll != null) {
                 removeDoll(Protocol.GONE_RESET, now()); // 나간 사람은 이미 목록에서 빠져서 남은 사람에게만 감
             }
+            endHelp("나감"); // 끌어올리기 중이었으면 남은 사람 화면에서도 망치·매달림을 풀게
             backToWaiting();
         }
         if (players.isEmpty()) {
@@ -314,7 +331,7 @@ public class Room {
         doll = null;
         mash = null;
         devices.clear();
-        helpOffer = null;
+        help = null;
         stateCount = 0;
         sendAll(Protocol.start(id));
         playScene(SceneId.PROLOGUE);
@@ -329,9 +346,9 @@ public class Room {
         if (doll != null) {
             removeDoll(Protocol.GONE_ESCAPED, now());
         }
+        endHelp("컷신"); // 끌어올리기 중이었으면 놓는다 (보통 체크포인트 스토리)
         phase = Phase.CUTSCENE; // 컷신 동안은 인형 타이머가 멈춘다 (tick 이 CLIMBING 만 봄)
         currentScene = scene;
-        helpOffer = null;
         for (RoomPlayer p : players) {
             p.sceneDone = false;
         }
@@ -439,6 +456,10 @@ public class Room {
         me.checkpoint = index;
         sendAll(Protocol.checkpointReached(me.id(), index));
 
+        // 정상에 닿으면 끌어올리기는 끝 (정상 도착자는 내밀지도 잡지도 않는다)
+        if (me.reachedSummit()) {
+            endHelp("정상");
+        }
         // 쫓기던 사람이 정상에 닿으면 인형은 물러간다 (정상 도착자는 쫓지 않음)
         if (doll != null && mash == null && doll.target == me && me.reachedSummit()) {
             removeDoll(Protocol.GONE_ESCAPED, now());
@@ -501,7 +522,7 @@ public class Room {
         currentScene = null;
         climbStartedAt = -1;
         cleared = false;
-        helpOffer = null;
+        help = null;
         doll = null;
         mash = null;
         devices.clear();
@@ -528,7 +549,7 @@ public class Room {
             removeDoll(Protocol.GONE_RESET, now()); // 보통은 이미 치웠다 (혹시 남았을 때만)
         }
         mash = null;
-        helpOffer = null;
+        endHelp("다시 시작"); // 보통은 게임오버·컷신 때 이미 끝났다 (혹시 남았을 때만)
         for (RoomPlayer p : players) {
             p.resetForRespawn(checkpointIndex);
         }
@@ -562,6 +583,8 @@ public class Room {
                 p.user.send(relay);
             }
         }
+        // 매달린 동안 손과 망치 머리가 너무 벌어지면 놓친다 (중계한 뒤에 판정)
+        checkHoldBroken();
     }
 
     // ==================================================================
@@ -652,7 +675,7 @@ public class Room {
         PlayerState s = doll.target.lastState;
         doll.holdAt(s.x(), s.y(), now); // 붙잡은 뒤에는 목표에 붙어 있다
         mash = new Mash(now + GameConfig.CATCH_SCARE_MS, GameRules.mashRequired(doll.section)); // 점프스케어 뒤부터
-        helpOffer = null;
+        endHelp("인형"); // MASH_START 보다 먼저: 매달림을 풀고 나서 붙잡힌다
         for (RoomPlayer p : players) {
             p.resetMash();
         }
@@ -714,7 +737,7 @@ public class Room {
         if (doll != null) {
             removeDoll(Protocol.GONE_RESET, now); // 연타 중이었으면 연타도 같이 취소
         }
-        helpOffer = null;
+        endHelp("게임오버"); // FALL_GAMEOVER 보다 먼저
         // 두 사람이 모두 도착한 가장 높은 체크포인트 = 둘 중 작은 도착 번호 (정상 4 는 세이브 포인트가 아니라 3까지)
         int cp = GameRules.section(lowestCheckpoint());
         phase = Phase.GAMEOVER;
@@ -726,66 +749,83 @@ public class Room {
     }
 
     // ==================================================================
-    // 등반 중: 끌어올려주기 (P2)
+    // 등반 중: 끌어올려주기 (P2, 12주차 후반: 망치 내밀어 잡기)
+    //   E(HELP_REQ) = 위 사람이 망치를 길게 내밂/거둠·놓음, F(HELP_ACCEPT) = 아래 사람이 망치 머리를 잡음/놓음.
+    //   바뀔 때마다 둘에게 HELP_STATE|helper|target|OFFER/HOLD/NONE|이유. 위치는 서버가 옮기지 않는다
+    //   (매달린 사람 위치는 그 사람 클라이언트가 계산해서 STATE 로 보냄).
     // ==================================================================
 
     /**
-     * HELP_REQ (위 사람이 손 내밀기). 조건이 맞으면 아래 사람에게 HELP_REQ|id|닉네임,
-     * 아니면 요청한 사람에게 ERROR|HELP_INVALID|이유.
+     * HELP_REQ (E). 보낸 사람이 도와주는 사람(helper).
+     *   - 내가 내밀고 있으면 → 거둠(NONE|거둠), 내가 잡아 주고 있으면 → 놓음(NONE|놓음)
+     *   - 상대가 내밀고 있거나 잡아 주는 중이면 → ERROR|HELP_INVALID (둘이 동시에 내밀 수 없음)
+     *   - 아니면 조건(등반 중, 연타 중 아님, 둘 다 정상 전, 상대 있음)을 보고 OFFER 시작.
+     *     높이·거리는 보지 않는다(망치를 내미는 건 언제든). 안 되면 ERROR|HELP_INVALID|이유.
      */
     public synchronized void helpRequest(UserService user) {
-        RoomPlayer helper = find(user);
-        if (helper == null) {
+        RoomPlayer me = find(user);
+        if (me == null) {
             return;
         }
-        RoomPlayer target = otherThan(helper);
-        String problem = helpProblem(helper, target);
+        if (help != null && help.helper == me) {
+            endHelp(help.holding ? "놓음" : "거둠");
+            return;
+        }
+        if (help != null) {
+            user.sendError(Protocol.ERR_HELP_INVALID, "상대가 망치를 내밀고 있습니다");
+            return;
+        }
+        RoomPlayer target = otherThan(me);
+        String problem = helpProblem(me, target);
         if (problem != null) {
             user.sendError(Protocol.ERR_HELP_INVALID, problem);
             return;
         }
-        helpOffer = new HelpOffer(helper, target, now());
-        log(helper.nickname() + " → " + target.nickname() + " 손 내밀기");
-        target.user.send(Protocol.helpOffered(helper.id(), helper.nickname()));
+        help = new Help(me, target, now());
+        log(who(me) + " 망치 내밂 → " + who(target) + " 이(가) 잡을 수 있음 ("
+                + (GameConfig.HELP_OFFER_MS / 1000) + "초)");
+        sendAll(Protocol.helpState(me.id(), target.id(), Protocol.HELP_OFFER, ""));
     }
 
     /**
-     * HELP_ACCEPT (아래 사람이 수락). 10초 안인지 보고, 최신 위치로 다시 판정해서
-     * HELP_RESULT 를 둘에게 보낸다. 성공하면 도와준 사람 위치에서 1.3m 위로.
+     * HELP_ACCEPT (F). 보낸 사람이 도움받는 사람(target)이어야 한다.
+     *   - 매달려 있으면 → 놓음(NONE|놓음)
+     *   - 내민 망치가 있으면 → 내 손(x, y+HAMMER_PIVOT_DY)과 상대 망치 머리(최신 STATE) 거리를 본다.
+     *     HELP_GRAB_RADIUS + HELP_GRAB_TOLERANCE 이내면 HOLD, 멀면 나에게만 ERROR|HELP_INVALID (OFFER 는 그대로)
+     *   - 받은 망치가 없으면 ERROR|HELP_INVALID
      */
     public synchronized void helpAccept(UserService user) {
         RoomPlayer me = find(user);
         if (me == null) {
             return;
         }
-        HelpOffer offer = helpOffer;
-        if (offer == null || offer.target() != me) {
-            user.sendError(Protocol.ERR_HELP_INVALID, "받은 끌어올리기 요청이 없습니다");
+        if (help == null || help.target != me) {
+            user.sendError(Protocol.ERR_HELP_INVALID, "잡을 망치가 없습니다");
             return;
         }
-        helpOffer = null; // 수락은 한 번만
-
-        if (GameRules.helpExpired(offer.offeredAt(), now())) {
-            user.sendError(Protocol.ERR_HELP_EXPIRED,
-                    "손을 내민 지 " + (GameConfig.HELP_TIMEOUT_MS / 1000) + "초가 지났습니다");
+        if (help.holding) {
+            endHelp("놓음");
             return;
         }
-
-        RoomPlayer helper = offer.helper();
-        String problem = helpProblem(helper, me); // 그 사이에 움직였을 수 있으니 최신 위치로 다시
-        if (problem != null) {
-            log("끌어올리기 실패: " + problem);
-            sendAll(Protocol.helpResult(me.id(), false, 0, 0, problem));
+        double d = GameRules.handToHeadDistance(me.lastState, help.helper.lastState);
+        if (Double.isNaN(d)) {
+            user.sendError(Protocol.ERR_HELP_INVALID, "아직 위치 정보가 없습니다");
             return;
         }
-        double x = helper.lastState.x();
-        double y = helper.lastState.y() + GameConfig.HELP_LIFT_OFFSET_Y;
-        me.recordState(me.lastState.movedTo(x, y)); // 클라이언트가 순간이동한 위치를 미리 반영
-        log(helper.nickname() + " 이(가) " + me.nickname() + " 을(를) 끌어올림");
-        sendAll(Protocol.helpResult(me.id(), true, x, y, ""));
+        if (!GameRules.canGrab(d)) {
+            log(String.format(Locale.ROOT, "%s 이(가) 망치를 잡으려 했지만 멂 (%.2fm)", who(me), d));
+            user.sendError(Protocol.ERR_HELP_INVALID,
+                    String.format(Locale.ROOT, "망치 머리에 손이 닿지 않습니다 (%.1f m)", d));
+            return;
+        }
+        help.holding = true;
+        help.since = now();
+        log(String.format(Locale.ROOT, "%s 이(가) 망치를 잡음 (%.2fm) → %s 이(가) 끌어올림, 최대 %d초",
+                who(me), d, who(help.helper), GameConfig.HELP_HOLD_MAX_MS / 1000));
+        sendAll(Protocol.helpState(help.helper.id(), me.id(), Protocol.HELP_HOLD, ""));
     }
 
-    /** 끌어올려주기 조건 (protocol.md 4장). 되면 null, 안 되면 이유. */
+    /** 망치를 내밀 수 있는 조건 (protocol.md 4장). 되면 null, 안 되면 이유. */
     private String helpProblem(RoomPlayer helper, RoomPlayer target) {
         if (phase != Phase.CLIMBING) {
             return "등반 중이 아닙니다";
@@ -799,7 +839,53 @@ public class Room {
         if (helper.reachedSummit() || target.reachedSummit()) {
             return "정상에 도착한 뒤에는 끌어올릴 수 없습니다";
         }
-        return GameRules.helpPositionProblem(helper.lastState, target.lastState);
+        return null;
+    }
+
+    /**
+     * 진행 중인 끌어올리기를 끝내고 둘에게 HELP_STATE|helper|target|NONE|이유. 없으면 아무것도 안 한다.
+     * 이유: 거둠, 놓음, 시간 끝, 오래 매달림, 놓침, 인형, 게임오버, 다시 시작, 컷신, 정상, 나감
+     */
+    private void endHelp(String reason) {
+        if (help == null) {
+            return;
+        }
+        Help h = help;
+        help = null;
+        log("끌어올리기 끝(" + reason + "): " + who(h.helper) + " → " + who(h.target)
+                + (h.holding ? " (매달려 있었음)" : " (잡기 전)"));
+        sendAll(Protocol.helpState(h.helper.id(), h.target.id(), Protocol.HELP_NONE, reason));
+    }
+
+    /** 타이머: 내민 채 HELP_OFFER_MS 가 지나면 "시간 끝", 매달린 채 HELP_HOLD_MAX_MS 가 지나면 "오래 매달림", 벌어지면 "놓침" */
+    private void tickHelp(long now) {
+        if (help == null) {
+            return;
+        }
+        if (!help.holding && GameRules.helpOfferExpired(help.since, now)) {
+            endHelp("시간 끝");
+        } else if (help.holding && GameRules.helpHoldTooLong(help.since, now)) {
+            endHelp("오래 매달림");
+        } else {
+            checkHoldBroken();
+        }
+    }
+
+    /** 매달린 사람 손과 망치 머리가 HELP_HOLD_BREAK_M 넘게 벌어졌으면 "놓침" */
+    private void checkHoldBroken() {
+        if (help == null || !help.holding) {
+            return;
+        }
+        double d = GameRules.handToHeadDistance(help.target.lastState, help.helper.lastState);
+        if (GameRules.holdBroken(d)) {
+            log(String.format(Locale.ROOT, "손과 망치 머리가 %.2fm 벌어짐", d));
+            endHelp("놓침");
+        }
+    }
+
+    /** 로그용 "허윤(엄마)" */
+    private static String who(RoomPlayer p) {
+        return p.role == null ? p.nickname() : p.nickname() + "(" + p.role.label() + ")";
     }
 
     // ==================================================================
@@ -817,7 +903,7 @@ public class Room {
     }
 
     // ==================================================================
-    // 서버 타이머 (0.1초마다): 박사의 인형·연타 시간·게임오버 화면 시간, STATE 로그 요약
+    // 서버 타이머 (0.1초마다): 끌어올리기 시간, 박사의 인형·연타 시간·게임오버 화면 시간, STATE 로그 요약
     // ==================================================================
 
     synchronized void tick(long now) {
@@ -842,11 +928,13 @@ public class Room {
     /**
      * 등반 중 한 번의 tick.
      *   1. 정체 시간 확인 (누가 1m 이상 올라갔으면 다시 잼)
+     *   (먼저 끌어올리기 시간 끝·벌어짐 확인)
      *   2. 연타 중이면 → 시간 확인, 인형은 붙잡은 사람에게 붙어 있음
      *      인형이 쫓는 중이면 → 한 걸음 다가감, 붙잡음·도망 판정
      *      인형이 없으면 → 나올 때인지 판정 (한 번에 하나)
      */
     private void tickClimbing(long now) {
+        tickHelp(now);
         RoomPlayer lowest = checkIdle(now);
         if (mash != null) {
             tickMash(now);

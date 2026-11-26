@@ -75,13 +75,14 @@ public final class GameConfig {
     public static final double POT_RADIUS = (BODY_RIGHT - BODY_LEFT) / 2 + 0.06;
 
     // ---------------- 끌어올려주기 (P2, 서버 판정) ----------------
-    /** 도와주는 사람과 도움받는 사람의 최대 거리 (m) */
+    // 아래 네 값은 예전 순간이동 끌어올리기용이다. 12주차 후반부터 안 씀 (서버는 아래 "망치 내밀어 끌어올리기" 값을 씀)
+    /** 도와주는 사람과 도움받는 사람의 최대 거리 (m). 12주차 후반부터 안 씀 */
     public static final double HELP_RANGE = 8.0;
-    /** 도와주는 사람이 최소 이만큼 위에 있어야 한다 (m) */
+    /** 도와주는 사람이 최소 이만큼 위에 있어야 한다 (m). 12주차 후반부터 안 씀 */
     public static final double HELP_MIN_HEIGHT_DIFF = 1.0;
-    /** 손을 내민 뒤 이 시간 안에 수락해야 한다 (ms) */
+    /** 손을 내민 뒤 이 시간 안에 수락해야 한다 (ms). 12주차 후반부터 안 씀 (대신 HELP_OFFER_MS) */
     public static final int HELP_TIMEOUT_MS = 10_000;
-    /** 끌어올린 사람을 도와준 사람 위치에서 이만큼 위에 놓는다 (m) */
+    /** 끌어올린 사람을 도와준 사람 위치에서 이만큼 위에 놓는다 (m). 12주차 후반부터 안 씀 (순간이동 없음) */
     public static final double HELP_LIFT_OFFSET_Y = 1.3;
 
     // ---------------- 망치 내밀어 끌어올리기 (12주차 후반, 사용자 의견: 순간이동 대신) ----------------
