@@ -136,6 +136,14 @@ public class LobbyPanel extends JPanel {
         roomNameField.addActionListener(e -> createRoom());
         joinButton.addActionListener(e -> joinSelected());
         table.getSelectionModel().addListSelectionListener(e -> updateJoinButton());
+        // 방을 고른 채 Enter 로도 입장 (버튼·두 번 누르기와 같은 동작)
+        table.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).put(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "joinRoom");
+        table.getActionMap().put("joinRoom", new javax.swing.AbstractAction() {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent e) {
+                joinSelected();
+            }
+        });
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
