@@ -84,6 +84,23 @@ public final class GameConfig {
     /** 끌어올린 사람을 도와준 사람 위치에서 이만큼 위에 놓는다 (m) */
     public static final double HELP_LIFT_OFFSET_Y = 1.3;
 
+    // ---------------- 망치 내밀어 끌어올리기 (12주차 후반, 사용자 의견: 순간이동 대신) ----------------
+    // E: 위 사람이 망치를 평소보다 길게 내민다(OFFER). 아래 사람 손이 그 망치 머리에 닿으면 F 로 잡는다(HOLD).
+    // 잡혀 있는 동안 아래 사람 몸은 위 사람 망치 머리에 매달려 따라가고, 위 사람이 마우스로 망치를 들어 자기 쪽으로 끌어온다.
+    // 놓기: 아래 사람 F 다시 / 위 사람 E 다시 / 너무 벌어짐 / 시간 끝 / 인형·게임오버·컷신. (서버가 HELP_STATE 로 둘에게 알림)
+    /** 망치를 내민 동안 망치 최대 길이 배율 (77 px → 약 104 px, 2.6 m) */
+    public static final double HELP_REACH_SCALE = 1.35;
+    /** 아래 사람 손(망치 쥔 점)과 위 사람 망치 머리 사이가 이만큼 안이면 잡을 수 있다 (m). 통신 지연을 생각해 넉넉히 */
+    public static final double HELP_GRAB_RADIUS = 0.8;
+    /** 서버 판정 여유 (m): 두 사람 STATE 가 조금 늦게 와도 잡히게 */
+    public static final double HELP_GRAB_TOLERANCE = 0.5;
+    /** 매달린 사람 손이 망치 머리에서 이만큼 넘게 벌어지면 놓친다 (m, 서버가 STATE 로 판정) */
+    public static final double HELP_HOLD_BREAK_M = 2.5;
+    /** 망치를 내민 채 아무도 안 잡으면 이 시간 뒤 거둔다 (ms) */
+    public static final int HELP_OFFER_MS = 12_000;
+    /** 매달린 채 이 시간이 지나면 저절로 놓는다 (ms) */
+    public static final int HELP_HOLD_MAX_MS = 15_000;
+
     // ---------------- 인형 위협 (P2, 서버 판정) ----------------
     /** 이 시간(초) 동안 둘 다 높이를 못 올리면 인형 등장 */
     public static final int THREAT_IDLE_SECONDS = 45;

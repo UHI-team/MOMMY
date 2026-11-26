@@ -79,8 +79,17 @@ public final class Protocol {
     public static final String HELP_REQ = "HELP_REQ";
     /** C→S HELP_ACCEPT (아래 사람이 수락) */
     public static final String HELP_ACCEPT = "HELP_ACCEPT";
-    /** S→C HELP_RESULT|대상playerId|성공(1/0)|x|y|이유 */
+    /** S→C HELP_RESULT|대상playerId|성공(1/0)|x|y|이유 (12주차 후반부터 쓰지 않음: 순간이동 대신 HELP_STATE) */
     public static final String HELP_RESULT = "HELP_RESULT";
+    /**
+     * S→C HELP_STATE|도와주는playerId|도움받는playerId|상태|이유 (12주차 후반, 망치 내밀어 끌어올리기).
+     * 상태: OFFER(위 사람이 E 로 망치를 길게 내밂) / HOLD(아래 사람이 F 로 망치 머리를 잡음, 매달림) / NONE(거둠·놓음, 이유 붙음).
+     * C→S 는 그대로 HELP_REQ(E: 내밀기 켜기/거두기) · HELP_ACCEPT(F: 잡기/놓기).
+     */
+    public static final String HELP_STATE = "HELP_STATE";
+    public static final String HELP_OFFER = "OFFER";
+    public static final String HELP_HOLD = "HOLD";
+    public static final String HELP_NONE = "NONE";
     /** S→C THREAT|종류|x|y|지속ms  (인형 등장) */
     public static final String THREAT = "THREAT";
     /** C→S CHAT|내용  /  S→C CHAT|playerId|닉네임|내용 */
@@ -327,6 +336,11 @@ public final class Protocol {
     /** S→C HELP_REQ|playerId|닉네임 */
     public static String helpOffered(int fromPlayerId, String fromNickname) {
         return build(HELP_REQ, fromPlayerId, fromNickname);
+    }
+
+    /** S→C HELP_STATE|도와주는playerId|도움받는playerId|OFFER/HOLD/NONE|이유 */
+    public static String helpState(int helperId, int targetId, String state, String reason) {
+        return build(HELP_STATE, helperId, targetId, state, reason == null ? "" : reason);
     }
 
     public static String helpResult(int targetPlayerId, boolean ok, double x, double y, String reason) {
