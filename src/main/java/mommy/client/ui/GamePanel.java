@@ -143,6 +143,10 @@ public class GamePanel extends JPanel {
     private boolean testMode;
     /** 불을 환하게 켰는지 (어둠 없음). 테스트 모드에서만 */
     private boolean bright;
+    /** 지난 세상 그리기에서 잰 알림 상자 자리 (HUD 쪽 화면 밖 화살표가 피함) */
+    private List<Rectangle2D> lastToastBoxes = List.of();
+    /** 내·상대 말풍선 (EDT 에서만) */
+    private Bubble myBubble, oppBubble;
     /** 마지막으로 그린 시각 (System.nanoTime) */
     private long lastPaintNanos;
     /** 세상을 1배로 그려 두는 그림 (창 크기가 바뀔 때만 새로 만듦) */
@@ -251,6 +255,8 @@ public class GamePanel extends JPanel {
         game = newGame;
         opponent = opp;
         myNickname = nickname != null ? nickname : "";
+        myBubble = null;
+        oppBubble = null;
         myRole = role != null ? role : Role.MOM;
         if (game != null) {
             game.setRepaintHook(this::repaint);
@@ -448,8 +454,125 @@ public class GamePanel extends JPanel {
 
     public void addChat(String nickname, String text) {
         boolean mine = nickname != null && nickname.equals(myNickname);
-        chatLog.add(nickname + ": " + text, mine ? FadingMessages.Kind.CHAT_ME : FadingMessages.Kind.CHAT_OTHER, clock.getAsLong());
+        long now = clock.getAsLong();
+        chatLog.add(nickname + ": " + text, mine ? FadingMessages.Kind.CHAT_ME : FadingMessages.Kind.CHAT_OTHER, now);
+        // 말풍선: 친 사람 캐릭터 머리 위에 (방에는 두 사람뿐이라 내가 아니면 상대)
+        Bubble b = new Bubble(text == null ? "" : text, now);
+        if (mine) myBubble = b;
+        else oppBubble = b;
         repaint();
+    }
+
+    // ==================================================================
+    // 말풍선 (12주차): 채팅을 치면 그 캐릭터 머리 위에 BUBBLE_MS 동안 띄운다
+    // ==================================================================
+
+    /** 말풍선 하나 (보낸 시각부터 BUBBLE_MS 동안) */
+    private record Bubble(String text, long at) {
+    }
+
+    /** 말풍선이 떠 있는 시간 (ms) */
+    static final int BUBBLE_MS = 5000;
+    /** 말풍선 글 한 줄 최대 폭 (px) */
+    private static final int BUBBLE_TEXT_W = 230;
+
+    /** 캐릭터 머리 위(이름표 위)에 말풍선. 꼬리가 캐릭터를 가리킨다. 처음엔 톡 튀어나오고 끝에 흐려진다 */
+    private void paintBubble(Graphics2D g0, CameraView cam, int w, int h, PlayerState s, Bubble b, Color color, long now) {
+        if (b == null || s == null || cam == null) return;
+        long age = now - b.at();
+        if (age < 0 || age > BUBBLE_MS || b.text().isBlank()) return;
+        double pop = Math.min(1, age / 170.0);
+        double scale = 0.6 + 0.4 * (1 - Math.pow(1 - pop, 3)) + 0.06 * Math.sin(Math.PI * pop); // 살짝 커졌다 자리 잡음
+        float alpha = (float) Math.min(1, Math.min(age / 120.0, (BUBBLE_MS - age) / 600.0));
+        if (alpha <= 0) return;
+
+        Graphics2D g = (Graphics2D) g0.create();
+        try {
+            UiStyle.smooth(g);
+            g.setFont(UiFonts.bold(15));
+            FontMetrics fm = g.getFontMetrics();
+            List<String> lines = wrapBubble(b.text(), fm, BUBBLE_TEXT_W, 3);
+            int tw = 0;
+            for (String l : lines) tw = Math.max(tw, fm.stringWidth(l));
+            int padX = 12, padY = 8, lineH = fm.getHeight();
+            int bw = tw + padX * 2, bh = lineH * lines.size() + padY * 2;
+            // 꼬리 끝 = 이름표 위
+            Point2D.Double head = cam.toScreen(s.x(), s.y() + CharacterRig.HEAD_Y + CharacterRig.HEAD_RY + 0.32, w, h);
+            double tipX = head.x, tipY = head.y - 22 - 4;
+            double bx = tipX - bw / 2.0, by = tipY - 12 - bh;
+            // 화면 밖으로 나가지 않게 (꼬리는 캐릭터 쪽에 그대로)
+            bx = Math.max(8, Math.min(w - bw - 8, bx));
+            by = Math.max(HudPainter.TOP_BAR_H + 6, by);
+            g.setComposite(AlphaComposite.SrcOver.derive(alpha));
+            g.translate(tipX, tipY);
+            g.scale(scale, scale);
+            g.translate(-tipX, -tipY);
+
+            Path2D shape = new Path2D.Double();
+            shape.append(new java.awt.geom.RoundRectangle2D.Double(bx, by, bw, bh, 16, 16), false);
+            double tx = Math.max(bx + 14, Math.min(bx + bw - 14, tipX));
+            Path2D tail = new Path2D.Double();
+            tail.moveTo(tx - 9, by + bh - 1);
+            tail.lineTo(tipX, Math.max(by + bh + 4, tipY));
+            tail.lineTo(tx + 9, by + bh - 1);
+            tail.closePath();
+            java.awt.geom.Area area = new java.awt.geom.Area(shape);
+            area.add(new java.awt.geom.Area(tail));
+
+            // 그림자 → 종이 → 역할 색 테두리 → 글
+            g.translate(2, 3);
+            g.setColor(new Color(0, 0, 0, 110));
+            g.fill(area);
+            g.translate(-2, -3);
+            g.setPaint(new java.awt.GradientPaint(0, (float) by, new Color(0xfaf4e8), 0, (float) (by + bh), new Color(0xe9dfcc)));
+            g.fill(area);
+            g.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setColor(UiStyle.mix(color, new Color(0x2a1f18), 0.25));
+            g.draw(area);
+            g.setColor(new Color(0x2a1f18));
+            int y = (int) Math.round(by + padY + fm.getAscent());
+            for (String l : lines) {
+                g.drawString(l, (int) Math.round(bx + (bw - fm.stringWidth(l)) / 2.0), y);
+                y += lineH;
+            }
+        } finally {
+            g.dispose();
+        }
+    }
+
+    /** 말풍선 글을 폭에 맞춰 줄바꿈 (띄어쓰기에서 먼저 끊고, 한 낱말이 너무 길면 글자 단위로. 넘치면 마지막 줄 끝을 …) */
+    static List<String> wrapBubble(String text, FontMetrics fm, int maxW, int maxLines) {
+        List<String> out = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : text.trim().split("\\s+")) {
+            String cand = line.length() == 0 ? word : line + " " + word;
+            if (fm.stringWidth(cand) <= maxW) {
+                line.setLength(0);
+                line.append(cand);
+                continue;
+            }
+            if (line.length() > 0) {
+                out.add(line.toString());
+                line.setLength(0);
+            }
+            for (int i = 0; i < word.length(); i++) { // 낱말 하나가 줄보다 길면 글자 단위로
+                char c = word.charAt(i);
+                if (line.length() > 0 && fm.stringWidth(line.toString() + c) > maxW) {
+                    out.add(line.toString());
+                    line.setLength(0);
+                }
+                line.append(c);
+            }
+        }
+        if (line.length() > 0) out.add(line.toString());
+        if (out.size() > maxLines) {
+            List<String> cut = new ArrayList<>(out.subList(0, maxLines));
+            String last = cut.get(maxLines - 1);
+            while (!last.isEmpty() && fm.stringWidth(last + "…") > maxW) last = last.substring(0, last.length() - 1);
+            cut.set(maxLines - 1, last + "…");
+            return cut;
+        }
+        return out;
     }
 
     public void showHelpRequest(String fromNickname) {
@@ -828,17 +951,8 @@ public class GamePanel extends JPanel {
             devices.paintLamps(g, cam, w, h, now);
             chase.paintOverDark(g, cam, w, h, now, me, opp, toastBoxes);
 
-            // 6) 글자들 (변환 없이 화면 좌표로)
-            TerrainPainter.paintCheckpointLabels(g, map, cam, w, h, reached);
-            if (opp != null) {
-                String oppName = (opponent != null ? opponent.nickname() : "상대") + " (" + oppRole.label() + ")";
-                if (op.x < 0 || op.x > w || op.y < HudPainter.TOP_BAR_H || op.y > h - HudPainter.BOTTOM_BAR_H) {
-                    paintOffscreenArrow(g, w, h, op, oppName, UiStyle.roleColor(oppRole), me != null ? opp.y() - me.y() : 0, toastBoxes);
-                } else {
-                    CharacterPainter.paintNameTag(g, cam, w, h, opp, oppName, UiStyle.roleColor(oppRole), 0.95f);
-                }
-            }
-            if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
+            // 6) 글자들(이름표·체크포인트 이름·화면 밖 화살표)과 말풍선은 HUD 쪽에서 그린다 (레티나에서도 또렷하게)
+            lastToastBoxes = toastBoxes;
 
             // 7) 인형 위협
             if (threat != null) threat.paint(g, cam, w, h, now);
@@ -855,6 +969,25 @@ public class GamePanel extends JPanel {
 
     private void renderHud(Graphics2D g, int w, int h, long now, MapData map, CameraView cam, PlayerState me,
                            PlayerState opp, Role oppRole, int reached) {
+        // 6) 글자들 (변환 없이 화면 좌표로) + 말풍선
+        if (cam != null) {
+            TerrainPainter.paintCheckpointLabels(g, map, cam, w, h, reached);
+            boolean oppOnScreen = false;
+            if (opp != null) {
+                Point2D.Double op = cam.toScreen(opp.x(), opp.y() + 0.1, w, h);
+                String oppName = (opponent != null ? opponent.nickname() : "상대") + " (" + oppRole.label() + ")";
+                if (op.x < 0 || op.x > w || op.y < HudPainter.TOP_BAR_H || op.y > h - HudPainter.BOTTOM_BAR_H) {
+                    paintOffscreenArrow(g, w, h, op, oppName, UiStyle.roleColor(oppRole), me != null ? opp.y() - me.y() : 0, lastToastBoxes);
+                } else {
+                    CharacterPainter.paintNameTag(g, cam, w, h, opp, oppName, UiStyle.roleColor(oppRole), 0.95f);
+                    oppOnScreen = true;
+                }
+            }
+            if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
+            if (oppOnScreen) paintBubble(g, cam, w, h, opp, oppBubble, UiStyle.roleColor(oppRole), now);
+            if (me != null) paintBubble(g, cam, w, h, me, myBubble, UiStyle.roleColor(myRole), now);
+        }
+
         // 8) HUD
         double base = map != null ? map.spawnY() : 0;
         double summitY = summitY(map);

@@ -135,17 +135,20 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void refreshRooms() {
+        uiLog("새로고침");
         net.requestRoomList();
     }
 
     @Override
     public void createRoom(String roomName) {
+        uiLog("방 만들기 " + roomName);
         String name = (roomName == null || roomName.isBlank()) ? myNickname + "의 방" : roomName;
         net.createRoom(name);
     }
 
     @Override
     public void joinRoom(int roomId) {
+        uiLog("입장 " + roomId);
         net.joinRoom(roomId);
     }
 
@@ -161,11 +164,13 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void selectRole(Role role) {
+        uiLog("역할 " + role);
         net.selectRole(role);
     }
 
     @Override
     public void setReady(boolean ready) {
+        uiLog("준비 " + ready);
         net.setReady(ready);
     }
 
@@ -193,6 +198,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void sendChat(String text) {
+        uiLog("채팅 " + text);
         if (text != null && !text.isBlank()) net.sendChat(text);
     }
 
@@ -460,5 +466,10 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         MapData map = game.getMap();
         MapData.Checkpoint cp = map != null ? map.checkpoint(index) : null;
         return cp != null ? cp.label() : "체크포인트 " + index;
+    }
+
+    /** 화면에서 누른 것을 콘솔에 남긴다 (12주차: "로비 버튼이 안 눌린다" 보고를 확인하려고) */
+    private static void uiLog(String what) {
+        System.out.println("[ui] 누름: " + what);
     }
 }
