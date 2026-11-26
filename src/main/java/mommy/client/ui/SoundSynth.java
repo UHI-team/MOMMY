@@ -200,6 +200,11 @@ public final class SoundSynth {
      * variant(0~3)마다 높낮이를 조금씩 바꿔서 같은 소리가 연달아 나도 덜 단조롭게 한다.
      */
     public static byte[] game(String name, int variant) {
+        if ("catch".equals(name)) return jumpscare(); // 붙잡힘 비명 파일(catch1~3.wav)이 없을 때
+        int us = name.indexOf('_');
+        if (us > 0 && !name.startsWith("btn") && !name.startsWith("gate") && !name.startsWith("lift") && !name.startsWith("bridge")) {
+            name = name.substring(0, us); // 재질 소리 파일이 없으면 원래 소리 (hit_metal → hit)
+        }
         Random rnd = new Random(name.hashCode() * 31L + variant);
         double pitch = 1 + (variant - 1.5) * 0.07;
         return switch (name) {

@@ -57,4 +57,31 @@ Pro 플랜으로 만든 곡은 만든 사람이 곡을 소유하고 상업적 �
 
 ## 효과음
 
-`gameover.wav` 말고 지금 효과음(망치·항아리·심장 박동·"마미~" 등)은 모두 코드로 합성한다(`client/ui/SoundSynth`).
+`gameover.wav` 와 아래 파일을 빼면 효과음(심장 박동·"마미~" 등)은 코드로 합성한다(`client/ui/SoundSynth`). 파일이 없으면 합성 소리로 대신한다.
+
+### Epidemic Sound (허윤 계정 구독, 2026-11-26 내려받아 잘라 씀)
+
+| 파일 | 쓰는 곳 | 원본 제목 |
+|---|---|---|
+| `catch1~3.wav` | 인형에게 붙잡힌 순간 (인형별 비명 파일이 없을 때) | Designed, Stinger, Shocking Fat Jump Scare, Screaming / Metal Scare, Impact, Jumpscare, Horror, Variations / Jump Scare, Horror, Cinematic, Screech, Scream, Creepy (+ Doors, Metal, Garage, Aggressive, Slam) |
+| `hit_metal1~3.wav` | 망치가 철판·철골·협동 장치에 닿음 | Tools, Hand, Hammer, Hit On Metal Plate |
+| `hit_wood1~3.wav` | 망치가 나무에 닿음 | Tools, Hand, Hammer, Hitting, Wood 01 |
+| `hit_rock1~3.wav` | 망치가 바위·콘크리트에 닿음 | Rocks, Impact, Hammer Against Rock 01 |
+| `hit_box1~3.wav` | 망치가 종이 상자에 닿음 | Tools, Hand, Sledgehammer, Impact On Cardboard Box, Hard 01 |
+| `btn_press.wav`, `btn_release.wav` | 버튼·발판을 누름/뗌 | Mechanical, Click, Push Button, Large |
+| `gate_open.wav` | 셔터·철문 열림 | Doors, Metal, Garage Gate, Open & Close, Squeak, Rattle, Variations 03 |
+| `gate_close.wav` | 셔터·철문 닫힘 | Doors, Metal, Garage, Aggressive, Slam |
+| `lift_move.wav` | 화물 승강판 | Machines, Elevator, Old Service Elevator Moving 02 |
+| `bridge_move.wav` | 접이식 다리 | Mechanical, Gears, Mechanical Movement, Heavy, Impact, Metallic, Steampunk 02 |
+| `doll_spawn.wav` | 박사의 인형 등장 | Creatures, Ethereal, Ghost, Evil Child Laugh, Reversed, Reverb |
+
+재질별 소리: 망치·몸이 닿은 곳의 지형 재질(MapData.terrainKinds)에 따라 `hit_재질` 을 고른다(`PotClimbGame.tagMaterials`). 세게 친 소리·튕김 소리도 같은 재질 파일을 쓴다.
+
+### 점프스케어 (Grok Imagine, 2026-11-26, 허윤 계정)
+
+| 파일 | 내용 |
+|---|---|
+| `scare/{RABBIT,PORCELAIN,SLICE,ROLYPOLY}.jpg` | 인형 4종 점프스케어 영상의 마지막 프레임 (얼굴이 화면 가득) |
+| `sound/scare_{종류}.wav` | 같은 영상의 소리 (앞 0.35초 무음 → 비명·금속성 스크리치) |
+
+원본 영상(2.1초 mp4)은 `팀프로젝트/제작/점프스케어/` 에 있다. 게임에서는 그림 + 소리를 `CatchScare` 가 암전 → 덮침 → 떨림으로 움직인다.

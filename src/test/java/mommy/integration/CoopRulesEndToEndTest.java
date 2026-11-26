@@ -56,6 +56,7 @@ class CoopRulesEndToEndTest {
         t.mom.await("DEVICE:gate1:1");
         t.dad.await("DEVICE:gate1:1");
         t.dad.net.sendSwitch("gate1", true);
+        Thread.sleep(200); // 두 사람은 다른 연결이라, 아빠의 누름이 엄마의 뗌보다 먼저 서버에 닿게 (부하가 클 때 순서가 바뀌던 것)
         t.mom.net.sendSwitch("gate1", false); // 아빠가 아직 누르고 있음 → 계속 열림
         t.dad.net.sendSwitch("gate1", false);
         t.mom.await("DEVICE:gate1:0");
@@ -66,9 +67,10 @@ class CoopRulesEndToEndTest {
     @Test
     void dollChasesLowerPlayerAndMashingTogetherPushesItAway() throws Exception {
         String doll = t.mom.awaitLong(e -> e.startsWith("DOLL:"), "인형 등장", 6000);
-        assertEquals("DOLL:RABBIT:" + t.mom.myId, doll, "구간 0 인형(토끼)이 더 낮은 엄마를 쫓아야 함");
+        assertTrue(doll.matches("DOLL:(RABBIT|PORCELAIN|SLICE|ROLYPOLY):" + t.mom.myId), "인형(넷 중 무작위)이 더 낮은 엄마를 쫓아야 함: " + doll);
         t.mom.awaitLong(e -> e.startsWith("MASH_START"), "붙잡힘", 15000);
         t.dad.awaitLong(e -> e.startsWith("MASH_START"), "붙잡힘(아빠 화면)", 2000);
+        Thread.sleep(mommy.common.GameConfig.CATCH_SCARE_MS + 200); // 점프스케어가 끝나야 센다
         // 둘이 연타 (사람당 초당 14번 제한이라 70 ms 간격으로)
         for (int i = 0; i < 20; i++) {
             t.mom.net.sendMash();

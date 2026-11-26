@@ -91,10 +91,13 @@ public class AutoPilot {
             return;
         }
         stopMash();
-        long end = System.currentTimeMillis() + durationMs;
+        // 붙잡힌 뒤 점프스케어(CATCH_SCARE_MS)가 끝나야 서버가 세기 시작한다
+        long begin = System.currentTimeMillis() + GameConfig.CATCH_SCARE_MS;
+        long end = begin + durationMs;
         mashTimer = new Timer(80, e -> {
-            if (System.currentTimeMillis() > end) stopMash();
-            else c.mash();
+            long t = System.currentTimeMillis();
+            if (t > end) stopMash();
+            else if (t >= begin) c.mash();
         });
         mashTimer.start();
     }

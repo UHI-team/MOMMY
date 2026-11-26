@@ -214,14 +214,20 @@ class ChaseMashDeviceTest {
             s.panel.updateDoll(5, "RABBIT", 16.2, 2.9, true);
             s.draw(T0 + 16);
             s.panel.showMash("허윤", true, 34, GameConfig.MASH_DURATION_MS);
+            // 12주차: 먼저 점프스케어(암전 → 인형 얼굴), CATCH_SCARE_MS 뒤에 연타 화면
+            assertFalse(s.panel.isMashing(), "점프스케어 중에는 아직 연타를 받지 않음");
+            save(s.draw(T0 + 16 + 200), "game_catch_dark");
+            save(s.draw(T0 + 16 + 600), "game_catch_scare");
+            long m = T0 + 16 + GameConfig.CATCH_SCARE_MS; // 연타 시작
+            s.now.set(m);
             assertTrue(s.panel.isMashing());
-            save(s.draw(T0 + 16 + 130), "game_mash_intro");
+            save(s.draw(m + 130), "game_mash_intro");
             s.panel.updateMash(21, 34);
-            BufferedImage gauge = s.draw(T0 + 2100);
+            BufferedImage gauge = s.draw(m + 2100);
             save(gauge, "game_mash");
             s.panel.endMash(true);
             assertFalse(s.panel.isMashing());
-            save(s.draw(T0 + 2100 + 350), "game_mash_success");
+            save(s.draw(m + 2100 + 350), "game_mash_success");
             s.panel.removeDoll(5, "PUSHED");
             s.panel.stop();
 
@@ -229,9 +235,10 @@ class ChaseMashDeviceTest {
             f.draw(T0);
             f.panel.showMash("이성수", false, 44, GameConfig.MASH_DURATION_MS); // 인형 위치가 안 와도 구간에 맞는 인형(슬라이스)
             f.panel.updateMash(30, 44);
-            save(f.draw(T0 + 3000), "game_mash_other");
-            f.panel.endMash(false); // 끝난 시각 = T0 + 3000
-            save(f.draw(T0 + 3000 + 700), "game_mash_fail");
+            long fm = T0 + GameConfig.CATCH_SCARE_MS;
+            save(f.draw(fm + 3000), "game_mash_other");
+            f.panel.endMash(false); // 끝난 시각 = fm + 3000
+            save(f.draw(fm + 3000 + 700), "game_mash_fail");
             f.panel.stop();
         });
     }
@@ -242,6 +249,7 @@ class ChaseMashDeviceTest {
         onEdt(() -> {
             Scene s = new Scene(ME, OPP, 1);
             s.panel.showMash("허윤", true, 34, GameConfig.MASH_DURATION_MS);
+            s.now.set(T0 + GameConfig.CATCH_SCARE_MS); // 점프스케어가 끝나야 연타 화면
             assertTrue(s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1000)), "연타 중 스페이스는 이 화면이 씀");
             s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1033)); // 꾹 누름 반복 (뗌 없음)
             s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_SPACE, 1066));

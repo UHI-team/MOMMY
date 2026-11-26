@@ -364,7 +364,23 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void onDeviceState(String deviceId, boolean on) {
         game.setDeviceState(deviceId, on); // 다음 틱부터 문·승강판·다리 충돌 모양이 바뀐다
+        // 장치 소리 (12주차): 상태가 정말 바뀔 때만 (CLIMB_START 직후 처음 알려 주는 상태는 소리 없이)
+        Boolean before = deviceStates.put(deviceId, on);
+        if (inGame && before != null && before != on) {
+            MapData map = game.getMap();
+            MapData.Device d = map != null ? map.device(deviceId) : null;
+            String kind = d != null ? d.kind() : MapData.DEVICE_GATE;
+            String name = switch (kind) {
+                case MapData.DEVICE_LIFT -> "lift_move";
+                case MapData.DEVICE_BRIDGE -> "bridge_move";
+                default -> on ? "gate_open" : "gate_close";
+            };
+            ui.playGameSound(name, on ? 0.95 : 0.8);
+        }
     }
+
+    /** 장치마다 마지막으로 받은 상태 (소리를 바뀔 때만 내려고) */
+    private final java.util.Map<String, Boolean> deviceStates = new java.util.HashMap<>();
 
     @Override
     public void onDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
@@ -442,6 +458,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void onSwitchChanged(String deviceId, boolean pressed) {
         net.sendSwitch(deviceId, pressed); // 내 망치·몸이 버튼·발판을 누름/뗌 → 서버가 장치 상태를 정해 둘에게 알린다
+        ui.playGameSound(pressed ? "btn_press" : "btn_release", pressed ? 0.85 : 0.5); // 딸깍 (내 화면에서 바로)
     }
 
     @Override
@@ -453,6 +470,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     /** 게임을 이 클라이언트에서 정리한다 (서버에는 아무것도 보내지 않음) */
     private void endGameLocally() {
+        deviceStates.clear();
         inGame = false;
         climbing = false;
         mashActive = false;

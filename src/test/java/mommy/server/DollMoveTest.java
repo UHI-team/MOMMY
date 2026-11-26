@@ -17,20 +17,20 @@ class DollMoveTest {
 
     @Test
     void dollMovesStraightBySpeedTimesTime() {
-        Doll doll = new Doll(1, 0, null, 0, 0, 1000); // 구간 0 → 0.9 m/s
-        double left = doll.chase(3, 4, 2000);           // 1초 → 거리 5 쪽으로 0.9m
-        assertEquals(0.54, doll.x, 1e-9);
-        assertEquals(0.72, doll.y, 1e-9);
-        assertEquals(4.1, left, 1e-9);
+        Doll doll = new Doll(1, 0, null, 0, 0, 1000); // 구간 0 → 1.0 m/s
+        double left = doll.chase(3, 4, 2000);           // 1초 → 거리 5 쪽으로 1.0m
+        assertEquals(0.6, doll.x, 1e-9);
+        assertEquals(0.8, doll.y, 1e-9);
+        assertEquals(4.0, left, 1e-9);
 
         left = doll.chase(3, 4, 2000); // 시간이 안 지났으면 그대로
-        assertEquals(0.54, doll.x, 1e-9);
-        assertEquals(4.1, left, 1e-9);
+        assertEquals(0.6, doll.x, 1e-9);
+        assertEquals(4.0, left, 1e-9);
     }
 
     @Test
     void dollStopsAtTargetWithoutOvershooting() {
-        Doll doll = new Doll(1, 3, null, 0, 0, 0); // 구간 3 → 1.65 m/s
+        Doll doll = new Doll(1, 3, null, 0, 0, 0); // 구간 3 → 2.5 m/s
         assertEquals(0, doll.chase(1, 0, 10_000), 1e-9);
         assertEquals(1.0, doll.x, 1e-9, "목표를 지나치지 않음");
         assertEquals(0.0, doll.y, 1e-9);

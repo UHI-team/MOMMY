@@ -92,12 +92,12 @@ final class MashOverlay {
 
     /** 연타를 받는 중인지 (시작했고 아직 끝나지 않음) */
     boolean accepting(long now) {
-        return shown && endAt < 0 && now - startAt < durationMs + SAFETY_MS;
+        return shown && endAt < 0 && now >= startAt && now - startAt < durationMs + SAFETY_MS;
     }
 
     /** 화면에 보이는지 (끝난 뒤 연출 시간 포함) */
     boolean visible(long now) {
-        if (!shown) return false;
+        if (!shown || (endAt < 0 && now < startAt)) return false; // 아직 점프스케어 중
         if (endAt < 0) return now - startAt < durationMs + SAFETY_MS;
         return now - endAt < (success ? END_OK_MS : END_FAIL_MS);
     }
@@ -119,6 +119,7 @@ final class MashOverlay {
     /** 화면 흔들림 (px, 정수). 등반 화면 전체를 이만큼 옮겨 그린다 */
     Point2D.Double shake(long now) {
         if (!visible(now)) return new Point2D.Double();
+        if (!visible(now)) return new Point2D.Double();
         long age = now - startAt;
         double amp;
         if (endAt >= 0) {
@@ -139,6 +140,7 @@ final class MashOverlay {
     // ==================================================================
 
     void paint(Graphics2D g0, int w, int h, long now) {
+        if (!visible(now)) return;
         if (!visible(now)) return;
         Graphics2D g = (Graphics2D) g0.create();
         try {

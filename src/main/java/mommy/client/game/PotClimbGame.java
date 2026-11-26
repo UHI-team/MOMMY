@@ -395,6 +395,7 @@ public class PotClimbGame implements ClimbGame {
             climber.frame(m[0], m[1]);
             climber.drainEvents((name, s) -> sounds.add(new SoundEvent(name, s)));
             curSnap = climber.snapshot();
+            tagMaterials(sounds, curSnap);
             checkCheckpointsLocked(checkpoints);
             if (!atSummit) checkFallOutLocked(fellOut);
             outOfBoundsCheckLocked();
@@ -404,6 +405,61 @@ public class PotClimbGame implements ClimbGame {
         // ④ 두 원본 프레임 사이를 보간해서 내놓기 (phase 0 → 가운데, 1 → 지금 프레임)
         publishLocked((phase + 1) / (double) LOOP_TICKS_PER_FRAME);
         return new TickResult(checkpoints, sounds, fellOut);
+    }
+
+    /** 재질을 살필 반경 (m): 망치 머리·몸 바닥 둘레 이만큼 안의 지형 */
+    private static final double MATERIAL_PROBE_M = 0.22;
+
+    /**
+     * 재질별 효과음 (12주차): 망치가 닿은 소리(hit·hardhit·impact)는 망치 머리 자리, 몸이 닿은 소리(clunk·scrape)는
+     * 몸 바닥 자리의 지형 재질을 붙여 "hit_metal" 처럼 바꾼다. SoundManager 가 hit_metal1~3.wav 를 찾고, 없으면 원래 소리.
+     * 재질: rock(바위·콘크리트·얼음) / wood / metal(철판·협동 장치) / box
+     */
+    private void tagMaterials(List<SoundEvent> sounds, ScratchClimber.Snapshot s) {
+        for (int i = 0; i < sounds.size(); i++) {
+            SoundEvent e = sounds.get(i);
+            double x, y;
+            switch (e.name()) {
+                case ClimbSounds.HIT, ClimbSounds.HARDHIT, ClimbSounds.IMPACT -> {
+                    x = s.hx() / ScratchClimber.PX_PER_M;
+                    y = s.hy() / ScratchClimber.PX_PER_M;
+                }
+                case ClimbSounds.CLUNK, ClimbSounds.SCRAPE -> {
+                    x = s.px() / ScratchClimber.PX_PER_M;
+                    y = s.py() / ScratchClimber.PX_PER_M + GameConfig.BODY_BOTTOM;
+                }
+                default -> {
+                    continue;
+                }
+            }
+            String mat = materialAt(map, x, y);
+            if (mat != null) sounds.set(i, new SoundEvent(e.name() + "_" + mat, e.strength()));
+        }
+    }
+
+    /** (x, y) 둘레 지형의 재질 소리 이름 (rock / wood / metal / box). 아무것도 없으면 null */
+    static String materialAt(MapData m, double x, double y) {
+        if (m == null) return null;
+        java.awt.geom.Rectangle2D probe = new java.awt.geom.Rectangle2D.Double(
+                x - MATERIAL_PROBE_M, y - MATERIAL_PROBE_M, 2 * MATERIAL_PROBE_M, 2 * MATERIAL_PROBE_M);
+        List<java.awt.Shape> terrain = m.terrain();
+        for (int i = 0; i < terrain.size(); i++) {
+            java.awt.Shape t = terrain.get(i);
+            if (t.getBounds2D().intersects(probe) && t.intersects(probe)) {
+                return switch (m.terrainKinds().get(i)) {
+                    case MapData.KIND_WOOD -> "wood";
+                    case MapData.KIND_METAL -> "metal";
+                    case MapData.KIND_BOX -> "box";
+                    default -> "rock";
+                };
+            }
+        }
+        for (MapData.Device d : m.devices()) {
+            if ((d.offShape() != null && d.offShape().intersects(probe)) || (d.onShape() != null && d.onShape().intersects(probe))) {
+                return "metal"; // 문·승강판·다리는 철
+            }
+        }
+        return null;
     }
 
     /** ⑤ 락 밖에서: 콜백, 소리, repaint. 다른 팀 코드에서 예외가 나도 루프는 계속 돈다 */

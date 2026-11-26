@@ -52,7 +52,8 @@ class DollTest extends ServerTestBase {
     static void assertDoll(Message m, int id, String kind, double x, double y, int target) {
         assertEquals(Protocol.DOLL, m.command(), "DOLL 이어야 함: " + m);
         assertEquals(id, m.intArg(0), "인형 번호");
-        assertEquals(kind, m.arg(1), "인형 종류");
+        // 12주차: 인형 종류는 나올 때마다 넷 중 무작위 (kind 는 예전 구간별 종류, 참고용)
+        assertTrue(java.util.List.of(GameConfig.DOLL_KINDS).contains(m.arg(1)), "인형 종류: " + m.arg(1));
         assertEquals(x, m.doubleArg(2), 1e-3, "x");
         assertEquals(y, m.doubleArg(3), 1e-3, "y");
         assertEquals(target, m.intArg(4), "쫓는 사람");
@@ -73,7 +74,7 @@ class DollTest extends ServerTestBase {
 
         room.tick(t + IDLE_MS + 10);
         for (TestClient c : new TestClient[] {a, b}) { // 두 사람 모두에게, b 의 8m 아래, 구간 0 = RABBIT
-            assertEquals("DOLL|1|RABBIT|4.000|-5.000|" + b.id, c.next().raw());
+            assertDoll(c.next(), 1, "RABBIT", 4.0, -5.0, b.id);
         }
         assertTrue(a.sync().stream().noneMatch(m -> m.is(Protocol.THREAT)), "예전 THREAT 는 더 안 보냄");
     }
@@ -130,8 +131,8 @@ class DollTest extends ServerTestBase {
         room.tick(spawn);
         assertDoll(a.next(), 1, "SLICE", 4.0, -5.0, b.id); // 구간 2 = SLICE
 
-        room.tick(spawn + 1000); // 빠르기 0.9 + 0.25 × 2 = 1.4 m/s → 1초에 1.4m
-        assertDoll(a.next(), 1, "SLICE", 4.0, -5.0 + 1.4, b.id);
+        room.tick(spawn + 1000); // 빠르기 1.0 + 0.5 × 2 = 2.0 m/s → 1초에 2.0m
+        assertDoll(a.next(), 1, "SLICE", 4.0, -5.0 + 2.0, b.id);
 
         room.tick(spawn + 11_000); // 충분히 지나면 붙잡힘. 필요 연타 = 24 + 10 × 2 = 44
         a.next(); // 마지막 위치
@@ -147,24 +148,24 @@ class DollTest extends ServerTestBase {
         room.tick(spawn);
         assertDoll(a.next(), 1, "RABBIT", 4.0, -5.0, b.id);
 
-        // b 가 옆으로 움직임 → 인형은 최신 위치(10, 3)로 똑바로: 방향 (6, 8)/10, 1초에 0.9m
+        // b 가 옆으로 움직임 → 인형은 최신 위치(10, 3)로 똑바로: 방향 (6, 8)/10, 1초에 1.0m
         moveTo(b, a, 10.0, 3.0);
         room.tick(spawn + 1000);
-        assertDoll(a.next(), 1, "RABBIT", 4.0 + 0.54, -5.0 + 0.72, b.id);
+        assertDoll(a.next(), 1, "RABBIT", 4.0 + 0.6, -5.0 + 0.8, b.id);
 
-        room.tick(spawn + 10_000); // 9초 더 → 8.1m 더 가서 남은 거리 1.0m (아직 0.9m 밖)
+        room.tick(spawn + 9_000); // 8초 더 → 8m 더 가서 남은 거리 1.0m (아직 0.9m 밖)
         assertDoll(a.next(), 1, "RABBIT", 10.0 - 0.6, 3.0 - 0.8, b.id);
         expectNothing(a);
 
-        room.tick(spawn + 10_200); // 0.18m 더 → 남은 거리 0.82m ≤ 0.9m → 붙잡힘
-        assertDoll(a.next(), 1, "RABBIT", 9.4 + 0.108, 2.2 + 0.144, b.id);
+        room.tick(spawn + 9_200); // 0.2m 더 → 남은 거리 0.8m ≤ 0.9m → 붙잡힘
+        assertDoll(a.next(), 1, "RABBIT", 9.4 + 0.12, 2.2 + 0.16, b.id);
         String mashStart = "MASH_START|1|" + b.id + "|24|" + GameConfig.MASH_DURATION_MS; // 구간 0 → 24번
         assertEquals(mashStart, a.next().raw());
         assertEquals(mashStart, b.waitFor(Protocol.MASH_START).raw());
 
         // 연타 중에는 인형이 붙잡은 사람에게 붙어 다니고, 새 인형은 나오지 않는다
         moveTo(b, a, 11.0, 3.0);
-        room.tick(spawn + 10_300);
+        room.tick(spawn + 9_300);
         assertDoll(a.next(), 1, "RABBIT", 11.0, 3.0, b.id);
     }
 

@@ -56,8 +56,8 @@ class GameRulesTest {
         assertEquals("PORCELAIN", GameRules.dollKind(1));
         assertEquals("SLICE", GameRules.dollKind(2));
         assertEquals("ROLYPOLY", GameRules.dollKind(3));
-        assertEquals(0.9, GameRules.dollSpeed(0), 1e-9);
-        assertEquals(1.65, GameRules.dollSpeed(3), 1e-9);
+        assertEquals(1.0, GameRules.dollSpeed(0), 1e-9);
+        assertEquals(2.5, GameRules.dollSpeed(3), 1e-9);
         assertEquals(24, GameRules.mashRequired(0));
         assertEquals(54, GameRules.mashRequired(3));
     }
@@ -78,5 +78,20 @@ class GameRulesTest {
         assertTrue(GameRules.dollDue(45_000, 0, -1, idle), "45초, 처음");
         assertFalse(GameRules.dollDue(50_000, 0, 45_000, idle), "지난 인형이 사라진 뒤 쿨다운 중");
         assertTrue(GameRules.dollDue(45_000 + cooldown, 0, 45_000, idle), "쿨다운 끝");
+    }
+
+    /** 12주차: 인형은 나올 때마다 넷 중 무작위, 같은 인형이 연달아 나오지 않고, 넷 모두 나온다 */
+    @org.junit.jupiter.api.Test
+    void dollKindVariesAndNeverRepeatsBackToBack() {
+        java.util.Random rnd = new java.util.Random(7);
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        String last = null;
+        for (int i = 0; i < 200; i++) {
+            String k = GameRules.pickDollKind(last, rnd);
+            org.junit.jupiter.api.Assertions.assertNotEquals(last, k, "연달아 같은 인형");
+            seen.add(k);
+            last = k;
+        }
+        assertEquals(java.util.Set.of(mommy.common.GameConfig.DOLL_KINDS), seen);
     }
 }

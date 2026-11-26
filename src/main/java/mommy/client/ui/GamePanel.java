@@ -137,6 +137,8 @@ public class GamePanel extends JPanel {
     private final Timer frameTimer = new Timer(33, e -> onFrame());
     /** 지형·움직이지 않는 장식을 미리 그린 조각으로 붙일지 (-Dmommy.noTiles=true 면 예전처럼 매 프레임 칠함) */
     static final boolean USE_TILES = !Boolean.getBoolean("mommy.noTiles");
+    /** 붙잡힌 순간 점프스케어 */
+    private final CatchScare scare = new CatchScare();
     /** 레티나 화면에서 세상을 1배로 그려 늘려 붙일지 (-Dmommy.fullRes=true 면 2배 그대로) */
     static final boolean LOW_RES_WORLD = !Boolean.getBoolean("mommy.fullRes");
     /** 테스트 모드 (서버 없이 혼자, TestMode). F7 로 불 켜기/끄기를 쓸 수 있다 */
@@ -286,6 +288,7 @@ public class GamePanel extends JPanel {
         // 인형·연타는 화면을 떠나면 지운다 (등반으로 돌아오면 서버가 초당 10번 다시 보내 준다)
         chase.clear();
         mash.clear();
+        scare.clear();
         hideHelp();
         closeChat();
         heldKeys.clear();
@@ -303,6 +306,7 @@ public class GamePanel extends JPanel {
         helpFrom = null;
         chase.clear();
         mash.clear();
+        scare.clear();
         gameOver.clear();
         devices.clear();
     }
@@ -316,8 +320,8 @@ public class GamePanel extends JPanel {
         String name = targetIsMe ? myNickname : (opponent != null ? opponent.nickname() : "상대");
         Color color = targetIsMe ? UiStyle.roleColor(myRole) : UiStyle.roleColor(oppRole());
         if (chase.update(dollId, kind, x, y, targetIsMe, name, color, now)) {
-            // 새로 나타남: 긁는 소리 + 알림 (어둠 속 박사 안경은 DollChase 가 그림)
-            sound.playGame("scrape", 0.8);
+            // 새로 나타남: 소름 끼치는 소리(doll_spawn.wav, 없으면 긁는 소리) + 알림 (어둠 속 박사 안경은 DollChase 가 그림)
+            sound.playGame("doll_spawn", 0.9);
             addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 위로 도망쳐!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
         }
         syncHeartbeat();
@@ -340,10 +344,21 @@ public class GamePanel extends JPanel {
         long now = clock.getAsLong();
         DollChase.Doll d = chase.primary();
         CreepyDollArt.Kind kind = d != null ? d.kind : kindForSection();
-        mash.show(targetNickname, targetIsMe, required, durationMs, kind, now);
+        // 잠깐 어두워졌다가 인형 얼굴이 덮치는 점프스케어 → CATCH_SCARE_MS 뒤 연타 화면 (서버도 그때부터 센다)
+        scare.start(kind, now);
+        mash.show(targetNickname, targetIsMe, required, durationMs, kind, now + GameConfig.CATCH_SCARE_MS);
         closeChat();
         hideHelp();
-        sound.play(Sfx.JUMPSCARE);
+        String scareSound = "scare_" + kind.name(); // 인형마다 다른 비명 (앞 0.35초 무음이라 지금 틀면 얼굴과 맞음)
+        if (SoundManager.hasSound(scareSound)) {
+            sound.playGame(scareSound, 1.0);
+        } else {
+            Timer burst = new Timer(CatchScare.DARK_MS, e -> {
+                if (active && scare.active(clock.getAsLong())) sound.playGame("catch", 1.0);
+            });
+            burst.setRepeats(false);
+            burst.start();
+        }
         repaint();
     }
 
@@ -365,6 +380,7 @@ public class GamePanel extends JPanel {
         long now = clock.getAsLong();
         gameOver.showGameOver(fallenNickname, respawnCheckpoint, now);
         mash.clear();
+        scare.clear();
         hideHelp();
         closeChat();
         sound.play(Sfx.GAMEOVER);
@@ -378,6 +394,7 @@ public class GamePanel extends JPanel {
         gameOver.showRespawn(checkpointIndex, active, now);
         chase.clear();
         mash.clear();
+        scare.clear();
         // 낮은 곳으로 돌아왔으니 정체 시간·체크포인트 소리 기준을 새로 잡는다
         bestY = Double.NaN;
         lastRiseAt = now;
@@ -596,6 +613,7 @@ public class GamePanel extends JPanel {
         threat = null;
         chase.clear();
         mash.clear();
+        scare.clear();
         hideHelp();
         syncHeartbeat(); // 정상 화면이라 배경음악도 끈다
         sound.play(Sfx.CLEAR);
@@ -899,7 +917,7 @@ public class GamePanel extends JPanel {
 
         // 연타 화면의 흔들림: 세상(1~7)만 옮기고 HUD 는 그대로
         AffineTransform unshaken = g.getTransform();
-        Point2D.Double shake = mash.shake(now);
+        Point2D.Double shake = scare.active(now) ? scare.shake(now) : mash.shake(now);
         if (shake.x != 0 || shake.y != 0) g.translate(shake.x, shake.y);
         // 화면 밖 화살표·인형 경고가 알림 토스트에 가리지 않도록 토스트 자리를 먼저 잰다
         List<Rectangle2D> toastBoxes = ToastOverlay.toastRects(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
@@ -1012,6 +1030,7 @@ public class GamePanel extends JPanel {
 
         // 10) 연타 화면 → 게임오버·리스폰 안내 (맨 위)
         mash.paint(g, w, h, now);
+        scare.paint(g, w, h, now); // 붙잡힌 순간 점프스케어 (맨 위)
         gameOver.paint(g, w, h, now);
 
         // 테스트 모드 표시

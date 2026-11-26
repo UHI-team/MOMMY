@@ -55,12 +55,21 @@ public class Room {
     private record HelpOffer(RoomPlayer helper, RoomPlayer target, long offeredAt) {
     }
 
-    /** 연타 하나 (12주차): 인형이 붙잡은 순간부터 MASH_DURATION_MS 동안, 두 사람 합으로 required 번 */
+    /** 바로 앞에 나온 인형 종류 (같은 인형이 연달아 나오지 않게) */
+    private String lastDollKind;
+    private final java.util.Random dollRandom = new java.util.Random();
+
+    /**
+     * 연타 하나 (12주차): 인형이 붙잡은 뒤 점프스케어(CATCH_SCARE_MS)가 끝난 때(startedAt)부터
+     * MASH_DURATION_MS 동안, 두 사람 합으로 required 번
+     */
     private static final class Mash {
         final long startedAt;
         final int required;
         /** 지금까지 센 횟수 (두 사람 합) */
         int count;
+        /** 점프스케어가 끝나 세기 시작했는지 (서버 타이머 tick 이 startedAt 을 지나면 켬) */
+        boolean open;
 
         Mash(long startedAt, int required) {
             this.startedAt = startedAt;
@@ -623,6 +632,9 @@ public class Room {
         if (mash.timeUp(now)) {
             return; // 시간이 지났다. 실패 처리는 타이머(tick)가 곧 한다
         }
+        if (!mash.open) {
+            return; // 아직 점프스케어 중 (이때 누른 것은 세지 않는다)
+        }
         if (!me.mashLimiter.tryCount(now)) {
             me.mashDropped++; // 너무 빠름 (매크로 방지)
             return;
@@ -639,7 +651,7 @@ public class Room {
     private void startMash(long now) {
         PlayerState s = doll.target.lastState;
         doll.holdAt(s.x(), s.y(), now); // 붙잡은 뒤에는 목표에 붙어 있다
-        mash = new Mash(now, GameRules.mashRequired(doll.section));
+        mash = new Mash(now + GameConfig.CATCH_SCARE_MS, GameRules.mashRequired(doll.section)); // 점프스케어 뒤부터
         helpOffer = null;
         for (RoomPlayer p : players) {
             p.resetMash();
@@ -891,7 +903,8 @@ public class Room {
         int section = GameRules.section(target.checkpoint);
         double x = target.lastState.x();
         double y = target.lastState.y() - GameConfig.DOLL_SPAWN_BELOW_M;
-        doll = new Doll(nextDollId++, section, target, x, y, now);
+        lastDollKind = GameRules.pickDollKind(lastDollKind, dollRandom);
+        doll = new Doll(nextDollId++, section, lastDollKind, target, x, y, now);
         log(String.format(Locale.ROOT, "박사의 인형 %d(%s) 등장! %d초 동안 아무도 못 올라감 → %s 을(를) 쫓음 (빠르기 %.2fm/s)",
                 doll.id, doll.kind, (now - idleSince) / 1000, target.nickname(), doll.speed));
         sendAll(dollMessage());
@@ -919,6 +932,9 @@ public class Room {
 
     /** 연타 중 tick: 시간이 다 됐으면 실패, 아니면 인형을 붙잡은 사람 위치에 붙여서 보낸다 */
     private void tickMash(long now) {
+        if (!mash.open && now >= mash.startedAt) {
+            mash.open = true; // 점프스케어 끝 → 이제부터 연타를 센다
+        }
         if (mash.timeUp(now)) {
             mashFailed(now);
             return;

@@ -106,7 +106,21 @@ public final class GameRules {
         return kinds[Math.max(0, Math.min(section, kinds.length - 1))];
     }
 
-    /** 인형 빠르기 (m/s) = 0.9 + 0.25 × 구간 */
+    /**
+     * 나올 인형 종류: 넷 중 무작위, 바로 앞에 나온 것(last)은 피한다 (12주차: "쫓아오는 인형이 계속 똑같다")
+     *
+     * @param last 바로 앞에 나온 종류 (없으면 null)
+     */
+    public static String pickDollKind(String last, java.util.Random rnd) {
+        String[] kinds = GameConfig.DOLL_KINDS;
+        String k;
+        do {
+            k = kinds[rnd.nextInt(kinds.length)];
+        } while (kinds.length > 1 && k.equals(last));
+        return k;
+    }
+
+    /** 인형 빠르기 (m/s) = 1.0 + 0.5 × 구간 */
     public static double dollSpeed(int section) {
         return GameConfig.DOLL_SPEED_BASE + GameConfig.DOLL_SPEED_PER_SECTION * section;
     }

@@ -59,7 +59,12 @@ class MashTest extends ServerTestBase {
         String mashStart = "MASH_START|1|" + b.id + "|" + expectedRequired + "|" + GameConfig.MASH_DURATION_MS;
         assertEquals(mashStart, a.waitFor(Protocol.MASH_START).raw());
         assertEquals(mashStart, b.waitFor(Protocol.MASH_START).raw());
-        return caught;
+        // 붙잡힌 뒤 점프스케어(CATCH_SCARE_MS)가 끝나야 연타를 센다
+        long open = caught + GameConfig.CATCH_SCARE_MS;
+        room().tick(open);
+        a.waitFor(Protocol.DOLL); // 이 tick 이 보낸 인형 위치는 읽어서 버린다
+        b.waitFor(Protocol.DOLL);
+        return open;
     }
 
     private static void sendMash(TestClient c, int times) throws Exception {

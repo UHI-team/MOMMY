@@ -30,9 +30,14 @@ final class Doll {
     long lastMovedAt;
 
     Doll(int id, int section, RoomPlayer target, double x, double y, long now) {
+        this(id, section, GameRules.dollKind(section), target, x, y, now);
+    }
+
+    /** 종류를 직접 정해서 (Room 이 나올 때마다 무작위로 고름) */
+    Doll(int id, int section, String kind, RoomPlayer target, double x, double y, long now) {
         this.id = id;
         this.section = section;
-        this.kind = GameRules.dollKind(section);
+        this.kind = kind != null ? kind : GameRules.dollKind(section);
         this.speed = GameRules.dollSpeed(section);
         this.target = target;
         this.x = x;

@@ -261,9 +261,10 @@ class PotClimbGameTest {
         });
         g.teleport(5, 20); // 선반이 없는 줄(x 5 m)에서 높이 20 m → 착지(clunk), 크게 떨어짐(fall)
         frames(g, 90);
-        assertTrue(heard.contains(ClimbSounds.CLUNK), "착지 소리: " + heard);
+        // 12주차: 재질이 붙어 온다 (clunk_rock 등)
+        assertTrue(heard.stream().anyMatch(n -> n.startsWith(ClimbSounds.CLUNK)), "착지 소리: " + heard);
         assertTrue(heard.contains(ClimbSounds.FALL), "떨어짐: " + heard);
-        assertTrue(ClimbSounds.ALL.containsAll(heard));
+        assertTrue(heard.stream().allMatch(n -> ClimbSounds.ALL.contains(n.contains("_") ? n.substring(0, n.indexOf('_')) : n)), "소리 이름: " + heard);
         assertTrue(g.getLocalState().y() < 3, "훅에서 예외가 나도 게임은 계속 돈다");
     }
 

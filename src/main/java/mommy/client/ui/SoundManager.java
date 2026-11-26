@@ -293,6 +293,12 @@ public class SoundManager {
         }
     }
 
+    /** 리소스에 sound/<이름>.wav 또는 <이름>1.wav 가 있는지 */
+    public static boolean hasSound(String name) {
+        return SoundManager.class.getResource("sound/" + name + ".wav") != null
+                || SoundManager.class.getResource("sound/" + name + "1.wav") != null;
+    }
+
     /** 조작 소리 데이터: <이름>1~4.wav → <이름>.wav → 합성 4가지. 한 번 만들면 저장해 둔다 */
     private List<Sound> loadGame(String name) throws Exception {
         List<Sound> list = gameCache.get(name);
@@ -305,6 +311,15 @@ public class SoundManager {
         if (list.isEmpty()) {
             Sound s = loadWav("sound/" + name + ".wav");
             if (s != null) list.add(s);
+        }
+        int us = name.indexOf('_');
+        if (list.isEmpty() && us > 0 && !name.startsWith("hit_")) {
+            // 재질 소리(hardhit_metal, impact_wood …)가 따로 없으면 같은 재질의 hit_재질 소리로
+            String hit = "hit" + name.substring(us);
+            for (int k = 1; k <= 4; k++) {
+                Sound s = loadWav("sound/" + hit + k + ".wav");
+                if (s != null) list.add(s);
+            }
         }
         if (list.isEmpty()) {
             for (int v = 0; v < 4; v++) list.add(new Sound(SoundSynth.FORMAT, SoundSynth.game(name, v)));

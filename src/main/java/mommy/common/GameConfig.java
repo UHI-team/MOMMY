@@ -97,12 +97,15 @@ public final class GameConfig {
     // ---------------- 12주차: 박사의 인형 추격 (서버가 움직임) ----------------
     // 둘 다 THREAT_IDLE_SECONDS 동안 못 올라가면, 박사가 만든 인형이 더 낮은 사람 아래에서 나타나 쫓아 올라온다.
     // 인형은 지형을 뚫고(유령처럼) 똑바로 다가온다. 닿으면 두 사람이 스페이스 연타로 밀어내야 한다.
-    /** 인형 종류 (DOLL 메시지 값). 구간 1~4 에 하나씩 */
+    /** 인형 종류 (DOLL 메시지 값). 나올 때마다 넷 중 하나를 고른다(바로 앞과 같은 것은 피함) */
     public static final String[] DOLL_KINDS = {"RABBIT", "PORCELAIN", "SLICE", "ROLYPOLY"};
     /** 쫓는 사람보다 이만큼 아래에서 나타난다 (m) */
     public static final double DOLL_SPAWN_BELOW_M = 8.0;
-    /** 다가오는 빠르기 (m/s) = 기본 + 구간마다 더함 (구간 = 쫓는 사람이 도착한 체크포인트 수, 0~3) */
-    public static final double DOLL_SPEED_BASE = 0.9, DOLL_SPEED_PER_SECTION = 0.25;
+    /**
+     * 다가오는 빠르기 (m/s) = 기본 + 구간마다 더함 (구간 = 쫓는 사람이 도착한 체크포인트 수, 0~3).
+     * 12주차 사용자 의견("올라갈수록 쫓는 속도도 빠르게")으로 1.0 / 1.5 / 2.0 / 2.5 m/s 로 키웠다.
+     */
+    public static final double DOLL_SPEED_BASE = 1.0, DOLL_SPEED_PER_SECTION = 0.5;
     /** 몸 기준점과 이만큼 가까워지면 붙잡힘 (m) */
     public static final double DOLL_CATCH_RADIUS = 0.9;
     /** 쫓는 사람이 인형보다 이만큼 멀어지면(도망) 인형이 사라진다 (m) */
@@ -113,8 +116,13 @@ public final class GameConfig {
     // ---------------- 12주차: 스페이스 연타로 밀어내기 ----------------
     /** 필요한 연타 수 = 기본 + 구간마다 더함 (두 사람 합). 올라갈수록 어렵다 */
     public static final int MASH_BASE = 24, MASH_PER_SECTION = 10;
-    /** 연타 제한 시간 (ms) */
+    /** 연타 제한 시간 (ms). 붙잡힌 뒤 CATCH_SCARE_MS 가 지나야 시작한다 */
     public static final int MASH_DURATION_MS = 5000;
+    /**
+     * 붙잡힌 순간의 점프스케어 시간 (ms): 화면이 잠깐 어두워졌다가 인형 얼굴이 덮치고 비명이 터진다.
+     * 이 동안 누른 스페이스는 세지 않고, 연타 제한 시간은 이게 끝난 뒤부터 잰다 (서버·클라이언트 공통)
+     */
+    public static final int CATCH_SCARE_MS = 1600;
     /** 한 사람이 1초에 셀 수 있는 최대 연타 (매크로 방지, 서버가 넘는 건 버림) */
     public static final int MASH_MAX_PER_SECOND = 14;
 
