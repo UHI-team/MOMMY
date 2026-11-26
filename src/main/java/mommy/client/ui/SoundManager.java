@@ -136,7 +136,7 @@ public class SoundManager {
             musicRequest = request;
             Sound s = pickMusic(list, synthFallback);
             if (s == musicSound && (musicClip != null || muted)) return; // 같은 곡이 이미 울리는 중
-            close(musicClip);
+            fadeOutAndClose(musicClip, MUSIC_FADE_MS / 2); // 곡이 바뀔 때 앞 곡은 서서히
             musicClip = null;
             musicSound = s;
             if (s != null) musicClip = startSound(s, true, "음악");
@@ -148,9 +148,40 @@ public class SoundManager {
         run(() -> {
             musicRequest = null;
             musicSound = null;
-            close(musicClip);
+            fadeOutAndClose(musicClip, MUSIC_FADE_MS); // 컷신 시작 때 뚝 끊기지 않게 서서히 (12주차 후반)
             musicClip = null;
         });
+    }
+
+    /** 배경음악을 끌 때·바꿀 때 서서히 줄이는 시간 (ms) */
+    static final int MUSIC_FADE_MS = 900;
+
+    /** 곡을 ms 동안 서서히 줄인 뒤 닫는다 (따로 도는 데몬 스레드, 소리 스레드를 막지 않음) */
+    private static void fadeOutAndClose(Clip clip, int ms) {
+        if (clip == null) return;
+        if (!clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
+            clip.stop();
+            clip.close();
+            return;
+        }
+        Thread t = new Thread(() -> {
+            try {
+                FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
+                float from = gain.getValue(), to = Math.max(gain.getMinimum(), -50f);
+                int steps = 30;
+                for (int i = 1; i <= steps; i++) {
+                    gain.setValue(from + (to - from) * i / steps);
+                    Thread.sleep(Math.max(1, ms / steps));
+                }
+            } catch (Exception e) {
+                // 줄이다 실패해도 그냥 닫는다
+            } finally {
+                clip.stop();
+                clip.close();
+            }
+        }, "music-fade");
+        t.setDaemon(true);
+        t.start();
     }
 
     /** 반복 재생 시작 (이미 돌고 있으면 그대로) */
