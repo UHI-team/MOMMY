@@ -165,9 +165,13 @@ class MashTest extends ServerTestBase {
             expectNext(Protocol.CLIMB_START, c);
         }
 
-        // 위치는 새로 받아야 안다 (지난 위치로 판정하지 않음)
+        // 위치는 새로 받아야 안다 (지난 위치로 판정하지 않음): 망치는 내밀 수 있어도 잡기 판정은 안 된다
         a.send(Protocol.helpRequest());
-        a.waitForError(Protocol.ERR_HELP_INVALID);
+        expectNext(Protocol.helpState(a.id, b.id, Protocol.HELP_OFFER, ""), a, b);
+        b.send(Protocol.helpAccept());
+        b.waitForError(Protocol.ERR_HELP_INVALID);
+        a.send(Protocol.helpRequest());
+        expectNext(Protocol.helpState(a.id, b.id, Protocol.HELP_NONE, "거둠"), a, b);
         room().tick(caught + 100 * DollTest.IDLE_MS);
         expectNothing(a, b);
 

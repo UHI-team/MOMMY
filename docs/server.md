@@ -18,7 +18,7 @@
 | `RoomPlayer` | 방 안에서 한 사람의 상태(역할, 준비, 체크포인트, 마지막 위치, 최고 높이, 누르고 있는 장치, 연타 속도 제한) |
 | `Doll` | (12주차) 박사의 인형 하나. 번호·종류·빠르기·쫓는 사람·위치. `chase()`로 목표 쪽으로 똑바로 한 걸음 |
 | `MashLimiter` | (12주차) 한 사람의 연타를 "최근 1초 안에 14번"까지만 세는 속도 제한 |
-| `GameRules` | 판정 계산만 모은 곳(끌어올려주기 거리·높이, 인형 정체·쿨다운, 구간별 인형 종류·빠르기·필요 연타, 장치 id·닉네임 검사). 소켓·락을 모르는 함수라 단위 테스트가 쉽다 |
+| `GameRules` | 판정 계산만 모은 곳(끌어올려주기 손~망치 머리 거리·잡기·놓침·시간, 인형 정체·쿨다운, 구간별 인형 종류·빠르기·필요 연타, 장치 id·닉네임 검사). 소켓·락을 모르는 함수라 단위 테스트가 쉽다 |
 | `ServerLog` | 시각을 붙여 콘솔과 로그 창에 찍는 로그 |
 | `ServerWindow` | Swing 로그 창. 가운데 로그(JTextArea), 오른쪽 접속자 수와 방 목록 |
 
@@ -79,8 +79,8 @@
 | `SCENE_DONE\|장면` | 지금 장면이 아니거나 중복이면 무시 | `SCENE_PROGRESS\|장면\|n\|2`, 둘 다면 다음 단계 |
 | `STATE\|x\|y\|…` | 등반 중에만. 마지막 상태·최고 높이 기록 | 상대에게만 `STATE\|보낸사람id\|…` |
 | `CHECKPOINT\|번호` | 사람마다 최고 번호만 기록 | 둘에게 `CHECKPOINT\|id\|번호`, 조건 맞으면 스토리·CLEAR |
-| `HELP_REQ` | 위 사람의 손 내밀기 판정 | 아래 사람에게 `HELP_REQ\|id\|닉네임` / `ERROR\|HELP_INVALID` |
-| `HELP_ACCEPT` | 10초 안인지, 최신 위치로 다시 판정 | 둘에게 `HELP_RESULT` / `ERROR\|HELP_EXPIRED·HELP_INVALID` |
+| `HELP_REQ` | (E) 보낸 사람 = helper. 없으면 망치 내밀기 조건 판정, 내가 내민 중이면 거둠, 잡아 주는 중이면 놓음 | 둘에게 `HELP_STATE\|helper\|target\|OFFER\|` / `…\|NONE\|거둠·놓음` / `ERROR\|HELP_INVALID` |
+| `HELP_ACCEPT` | (F) 받은 OFFER 면 내 손~상대 망치 머리 거리 판정, 매달린 중이면 놓음 | 둘에게 `HELP_STATE\|…\|HOLD\|` / `…\|NONE\|놓음` / 나에게만 `ERROR\|HELP_INVALID` |
 | `CHAT\|내용` | 80자로 자름 | 방 안 두 사람에게 `CHAT\|id\|닉네임\|내용` |
 | `SWITCH\|장치id\|1·0` | (12주차) 사람별로 누르는 장치 기억, "둘 중 하나라도 누르면 켜짐" 계산. 빈 id·33자 이상은 거절 | 바뀌었을 때만 둘에게 `DEVICE\|id\|1·0` / `ERROR\|BAD_REQUEST` |
 | `MASH` | (12주차) 연타 중에만, 사람마다 초당 14번까지 셈 | 셀 때마다 둘에게 `MASH_PROGRESS\|지금\|필요`, 다 채우면 `MASH_RESULT\|1`, `DOLL_GONE\|id\|PUSHED` |
@@ -130,13 +130,20 @@
 - (12주차) 게임오버 화면·PUSHED 컷신 중에 늦게 온 CHECKPOINT는 버린다. 곧 RESPAWN이 도착 기록을 덮어쓰기 때문이다.
 - (12주차) RESPAWN 뒤 다시 도착해도 **이미 본 스토리는 다시 틀지 않는다**(`lastStoryPlayed`는 그대로).
 
-### 끌어올려주기 (`Room.helpRequest/helpAccept`, `GameRules.helpPositionProblem`)
-1. `HELP_REQ`(손 내미는 사람 = 위 사람): 등반 중, 상대 있음, 둘 다 정상 전, 높이 차(나 − 상대) ≥ 1.0m, 두 항아리 중심 거리 ≤ 8.0m. 맞으면 아래 사람에게 `HELP_REQ|id|닉네임`, 아니면 요청자에게 `ERROR|HELP_INVALID|이유`.
-2. `HELP_ACCEPT`(아래 사람만): 받은 요청이 없으면 `HELP_INVALID`, 10초가 지났으면 `HELP_EXPIRED`.
-3. 그 사이 둘 다 움직였을 수 있으니 **최신 위치로 다시 판정**. 성공이면 `HELP_RESULT|대상id|1|도운사람x|도운사람y+1.3|`, 실패면 `HELP_RESULT|대상id|0|0.000|0.000|이유`를 둘에게.
-4. 요청은 한 번 수락하면 사라진다. 컷신이 시작되거나 누가 나가도 사라진다. 새 요청은 이전 요청을 덮어쓴다.
-5. (12주차) 인형에게 붙잡혀 연타하는 동안은 `HELP_INVALID`(연타를 피해 빠져나가지 못하게). 게임오버 화면·RESPAWN 때 요청이 사라지고, RESPAWN 뒤에는 새 STATE가 와야 판정할 수 있다.
-- 실수 오차(5.3 − 4.3 = 0.9999…) 때문에 경계값이 떨어지지 않게 1e-6 여유를 둔다.
+### 끌어올려주기 (`Room.helpRequest/helpAccept/endHelp/tickHelp`, `GameRules.handToHeadDistance/canGrab/holdBroken`)
+12주차 후반에 순간이동(`HELP_RESULT`)을 없애고 "망치 내밀어 잡기"로 바꿨다. 서버는 상태만 정하고 위치는 옮기지 않는다.
+한 번에 한 건(`Room.help`: helper, target, OFFER/HOLD, 시작 시각)만 있고, 바뀔 때마다 둘에게 `HELP_STATE|helper|target|OFFER·HOLD·NONE|이유`.
+
+1. `HELP_REQ`(E, 보낸 사람 = helper)
+   - 내가 OFFER 중 → `NONE|거둠`, 내가 helper 로 HOLD 중 → `NONE|놓음`.
+   - 상대가 OFFER/HOLD 중 → `ERROR|HELP_INVALID|상대가 망치를 내밀고 있습니다` (둘이 동시에 내밀기 없음).
+   - 아니면 조건: 등반 중, 연타 중 아님, 둘 다 정상 전, 상대 있음. **높이·거리는 보지 않는다**(망치를 내미는 건 언제든). 맞으면 `OFFER`, 아니면 `ERROR|HELP_INVALID|이유`.
+2. `HELP_ACCEPT`(F, target 만)
+   - OFFER 중 → target 손 (x, y + `HAMMER_PIVOT_DY`) 과 helper 망치 머리(최신 STATE 의 `hammerHeadX/Y`) 거리 ≤ 0.8 + 0.5 = 1.3m 면 `HOLD`. 멀면 target 에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (2.0 m)`, OFFER 는 그대로. 위치를 아직 모르면 `아직 위치 정보가 없습니다`.
+   - HOLD 중 → `NONE|놓음`. 받은 OFFER 가 없으면 `ERROR|HELP_INVALID|잡을 망치가 없습니다`.
+3. 저절로 끝(`NONE|이유`): 타이머 tick(0.1초)에서 OFFER 12초 `시간 끝`, HOLD 15초 `오래 매달림`(잡은 때부터 다시 잼), HOLD 중 손~망치 머리 > 2.5m `놓침`(STATE 를 받을 때마다와 tick 에서). 그 밖에 인형이 붙잡음 `인형`(MASH_START 앞), FALL_OUT `게임오버`(FALL_GAMEOVER 앞), RESPAWN `다시 시작`, 컷신 시작 `컷신`(SCENE_PLAY 앞), 누가 정상 도착 `정상`(CHECKPOINT 뒤), 게임 중 나감 `나감`(남은 사람에게, LEAVE 앞).
+4. HOLD 중 target 의 STATE 는 그냥 중계한다(매달린 위치는 target 클라이언트가 계산). 인형 정체 판정 등 다른 규칙은 그대로.
+- 경계값(딱 1.3m, 딱 2.5m)이 실수 오차로 떨어지지 않게 1e-6 여유를 둔다. 예전 숫자(`HELP_RANGE`, `HELP_MIN_HEIGHT_DIFF`, `HELP_TIMEOUT_MS`, `HELP_LIFT_OFFSET_Y`)와 `HELP_EXPIRED`는 서버에서 안 쓴다.
 
 ### 박사의 인형 등장 (`Room.checkIdle`·`spawnDoll`, `GameRules.dollDue`)
 - 12주차에 예전 "인형 위협(THREAT, 4초 동안 보이기만 함)"을 **쫓아오는 인형**으로 바꿨다. THREAT는 더 보내지 않는다. 자세한 규칙은 5장.
@@ -232,9 +239,9 @@
 | 바꾸는 것 | 그대로 두는 것 |
 |---|---|
 | 두 사람의 도착 체크포인트 = cp (그보다 높은 곳에 다시 오면 다시 기록·알림) | 이미 본 스토리(`lastStoryPlayed`) → 다시 안 튼다 |
-| 마지막 위치·최고 높이·정체 기준 높이 지움 → 새 STATE가 와야 인형·끌어올리기 판정 | 클리어 시간(첫 CLIMB_START부터 계속) |
+| 마지막 위치·최고 높이·정체 기준 높이 지움 → 새 STATE가 와야 인형·끌어올리기(잡기) 판정 | 클리어 시간(첫 CLIMB_START부터 계속) |
 | 두 사람의 스위치 모두 뗌 → 장치 모두 꺼짐 (CLIMB_START 뒤 전부 다시 보냄) | 역할·방 |
-| 인형·연타·끌어올리기 요청 지움, 정체 시간은 CLIMB_START부터 다시 | |
+| 인형·연타 지움, 끌어올리기는 `NONE\|다시 시작`(보통은 게임오버·컷신 때 이미 끝남), 정체 시간은 CLIMB_START부터 다시 | |
 
 ### 5-6. 판정 표 (지금 단계 × 받은 것)
 
@@ -245,8 +252,8 @@
 | `SWITCH` | 장치 계산 | 장치 계산 | 장치 계산 | 장치 계산 | 무시 | 무시 |
 | `MASH` | 무시 | 무시 | 셈 (사람마다 초당 14) | 무시 | 무시 | 무시 |
 | `FALL_OUT` | 게임오버 | `DOLL_GONE\|RESET` + 게임오버 | 같음 | 무시 | 무시 | 무시 |
-| `HELP_REQ/ACCEPT` | 판정 | 판정 | `HELP_INVALID` | `HELP_INVALID` | `HELP_INVALID` | `HELP_INVALID` |
-| 타이머 tick | 정체 시간 → 인형 등장 | 한 걸음 → 붙잡힘·도망 | 5초 → 실패 | 멈춤 | 3초 → RESPAWN | 멈춤 |
+| `HELP_REQ/ACCEPT` | 판정 | 판정 | `HELP_INVALID` (붙잡히면 `NONE\|인형`) | `HELP_INVALID` | `HELP_INVALID` | `HELP_INVALID` |
+| 타이머 tick | 끌어올리기 시간·벌어짐, 정체 시간 → 인형 등장 | 한 걸음 → 붙잡힘·도망 | 5초 → 실패 | 멈춤 | 3초 → RESPAWN | 멈춤 |
 | `LEAVE`·끊김 | 대기실로 | 남은 사람에게 `DOLL_GONE\|RESET` 뒤 대기실로 | 같음 | 대기실로 | 대기실로 (RESPAWN 없음) | 방에서 뺌 |
 
 ### 5-7. protocol.md 6절에 없어서 서버가 정한 것 (팀장 확인용)
@@ -289,14 +296,15 @@
 | 테스트 | 확인하는 것 |
 |---|---|
 | `LobbyTest` | 로그인·닉네임 중복·길이, 끊기면 닉네임 풀림, 로그인 전 명령 거절, 잘못된 메시지에도 연결 유지, 방 만들기/입장/꽉 참/없음, 빈 방 삭제, 역할 충돌·준비 규칙, 준비 → START → PROLOGUE, 진행 중 방 입장 거절, 채팅 |
-| `GameFlowTest` | 컷신 동기화(한 명 → PROGRESS만, 중복·다른 장면 무시, 둘 → 다음), STATE가 상대에게만 id 붙어 감·컷신 중엔 버림, 체크포인트 스토리(가장 높은 것 하나만), 컷신 중 늦은 체크포인트, 정상 → CLEAR → ENDING → EPILOGUE → GAME_OVER → ROOM_STATE → 재시작, 게임 중 나가기·끊김, 끌어올려주기 성공·각종 실패·수락 직전 위치 변화 |
+| `GameFlowTest` | 컷신 동기화(한 명 → PROGRESS만, 중복·다른 장면 무시, 둘 → 다음), STATE가 상대에게만 id 붙어 감·컷신 중엔 버림, 체크포인트 스토리(가장 높은 것 하나만), 컷신 중 늦은 체크포인트, 정상 → CLEAR → ENDING → EPILOGUE → GAME_OVER → ROOM_STATE → 재시작, 게임 중 나가기·끊김 |
+| `HelpTest` | (12주차 후반) 서버 타이머를 끄고: E → OFFER, 먼 F → 나에게만 ERROR(거리 표시)·OFFER 유지, 1.2m F → HOLD, 매달린 중 STATE 중계, F 다시 → `NONE\|놓음`, E 다시 → `거둠`·`놓음`, 둘이 동시에 내밀기·helper 의 F 거절, 컷신 중 거절·위치 몰라도 내밀기·높이 거리 조건 없음·정상 도착 뒤 거절, 12초 `시간 끝`, 잡은 뒤 15초 `오래 매달림`, 2.5m 넘게 벌어짐 `놓침`, 인형이 붙잡음 `인형`(DOLL → NONE → MASH_START), 떨어짐 `게임오버`, 스토리 `컷신`, 정상 `정상`, 나감 `나감` |
 | `DeviceTest` | (12주차) SWITCH → DEVICE: 둘 중 하나·둘 다·떼기, 장치마다 따로, 컷신 중 뗀 것 반영, CLIMB_START 뒤 전부 다시 보내기, RESPAWN 뒤 모두 꺼짐, 게임오버 중 무시, 빈·긴 id 거절, 방 밖·대기실 무시 |
 | `DollTest` | (12주차) 서버 타이머를 끄고 `Room.tick(미래 시각)`을 직접 불러: 45초 뒤 더 낮은 사람 8m 아래에 등장, 1m 상승 리셋·작은 움직임 무시, 정상 도착자 제외, 구간별 종류·빠르기·필요 연타(SLICE·1.4m/s·44), 지형 무시 직선 이동(대각선 0.54/0.72), 0.9m 안 → MASH_START, 연타 중 붙어 다님, 14m → ESCAPED 뒤 쿨다운 20초, 스토리 시작 → ESCAPED·컷신 중 정지·재개 시 리셋, 목표 정상 → ESCAPED |
-| `MashTest` | (12주차) 두 사람 합으로 성공 → MASH_RESULT\|1·DOLL_GONE\|PUSHED, 사람마다 초당 14번 제한(30번 보내면 14번만), 실패 → PUSHED → RESPAWN\|0 → CLIMB_START·도착 기록 0·본 스토리 안 틈·위치 다시 받기, 연타 중 스토리 미룸, 연타 중 끌어올리기 거절, 연타 밖 MASH 무시, 연타 중 나가기 → DOLL_GONE\|RESET·LEAVE·다시 시작 |
+| `MashTest` | (12주차) 두 사람 합으로 성공 → MASH_RESULT\|1·DOLL_GONE\|PUSHED, 사람마다 초당 14번 제한(30번 보내면 14번만), 실패 → PUSHED → RESPAWN\|0 → CLIMB_START·도착 기록 0·본 스토리 안 틈·위치 다시 받기, 연타 중 스토리 미룸, 연타 중 끌어올리기 거절, RESPAWN 뒤 위치 모를 때 잡기 거절, 연타 밖 MASH 무시, 연타 중 나가기 → DOLL_GONE\|RESET·LEAVE·다시 시작 |
 | `FallOutTest` | (12주차) FALL_OUT → FALL_GAMEOVER\|id\|min(도착) → 3초 → RESPAWN\|cp → CLIMB_START, 본 스토리 안 틈·안 본 스토리는 틈, 게임오버 중 FALL_OUT·MASH·SWITCH·CHECKPOINT·STATE 무시, 연타 중 떨어짐 → DOLL_GONE\|RESET(결과 없음), 클리어 시간 계속, 컷신 중·정상 도착자 FALL_OUT 무시, 게임오버 중 끊김 |
 | `DollRealTimerTest` | 정체 시간 1초 서버에서 실제 타이머(0.1초)로 DOLL이 두 사람에게 오고 위로 다가오는지 |
 | `DollMoveTest` | `Doll.chase` 직선 이동·지나치지 않음, `MashLimiter` 1초 창(15번째 버림, 1초 지나면 다시 셈) |
-| `GameRulesTest` | 판정 계산(높이 차·거리 경계값, 10초 만료, 정체·쿨다운, 구간별 인형 종류·빠르기·필요 연타, 장치 id) |
+| `GameRulesTest` | 판정 계산(손~망치 머리 거리, 잡기 1.3m·놓침 2.5m 경계값, OFFER 12초·HOLD 15초, 정체·쿨다운, 구간별 인형 종류·빠르기·필요 연타, 장치 id) |
 
 서버 테스트는 모두 합쳐 약 2초다(실제 타이머 테스트가 약 1.2초). 시간을 기다려야 하는 판정(45초, 5초, 3초, 20초)은 `Room.tick(미래 시각)`으로 sleep 없이 확인한다.
 
@@ -305,7 +313,7 @@
 1. **접속 스레드 + 사람마다 스레드.** `AcceptServer`는 `accept()` 후 `UserService` 스레드만 만들고 바로 돌아간다. 10주차에 접속 스레드에서 로그인을 기다리다 다른 사람이 4.6초 못 들어온 문제를 이 구조로 고쳤다.
 2. **컷신 동기화는 "둘 다 SCENE_DONE".** 서버가 장면마다 누가 다 봤는지 세고 `SCENE_PROGRESS`로 알려 주며, 둘 다 봐야 다음 장면이나 등반으로 넘어간다. 늦게 온 것·중복은 무시한다. 전체 흐름은 `Room`의 상태 기계(WAITING → CUTSCENE → CLIMBING) 하나로 설명된다.
 3. **STATE 중계는 상대에게만, 번호는 서버가.** 클라이언트는 자기 번호 없이 보내고 서버가 `STATE|보낸사람id|…`로 붙여 상대에게만 보낸다. 위장을 막고 보낸 사람에게 되돌려 보내는 낭비(수업 `WriteAll`)를 없앴다. 초당 60개라 로그는 5초마다 요약.
-4. **판정은 서버가 한다.** 끌어올려주기는 요청 때와 수락 때 두 번, 서버가 가진 최신 위치로 판정한다. 박사의 인형도 서버 타이머가 두 사람의 최고 높이를 보고 내보내고, **위치도 서버가 움직여서**(0.1초마다 DOLL) 두 화면의 인형이 같은 곳에 있다.
+4. **판정은 서버가 한다.** 끌어올려주기는 잡을 때(F) 서버가 가진 최신 위치로 "아래 사람 손이 위 사람 망치 머리에 닿았나"를 보고, 매달린 동안에도 STATE 마다 벌어졌는지 본다. 결과는 `HELP_STATE` 하나로 두 사람에게 같은 순서로 알린다. 박사의 인형도 서버 타이머가 두 사람의 최고 높이를 보고 내보내고, **위치도 서버가 움직여서**(0.1초마다 DOLL) 두 화면의 인형이 같은 곳에 있다.
 5. **동시성.** 방마다 `synchronized`, 사람마다 송신 `synchronized`, 락 순서는 서버 → 방 → 송신 하나뿐이라 데드락이 없다. 방 락 안에서 보내서 두 사람이 받는 메시지 순서가 같다(예: `MASH_RESULT|0` → `DOLL_GONE|RESET` → `SCENE_PLAY|PUSHED`가 끼어들기 없이).
 6. **(12주차) 협동은 서버가 합친다.** 장치는 "둘 중 하나라도 누르면 켜짐", 연타는 "두 사람 합". 사람별 기록(`pressing`, `MashLimiter`)을 서버가 가지고 합친 결과만 보낸다. 연타는 매크로를 막으려고 사람마다 초당 14번까지만 센다.
 7. **(12주차) 되돌아가기는 한 곳에서.** 연타 실패(맨 처음)와 떨어짐(둘 다 도착한 가장 높은 곳)은 모두 `respawn(cp)` 하나로 처리한다. 도착 기록·위치·장치·인형을 지우고, 본 스토리와 클리어 시간은 남긴다.
@@ -314,7 +322,7 @@
 
 - 송신은 블로킹 `writeUTF`라서, 받지 않고 멈춘 클라이언트가 있으면 그 사람에게 보내는 스레드가(방 락을 쥔 채) 기다릴 수 있다. 2인 게임·같은 와이파이 시연에서는 문제가 되지 않을 정도라 송신 큐는 두지 않았다.
 - 케이블이 뽑히는 식으로 FIN 없이 끊기면 `readUTF`가 바로 끝나지 않는다(TCP keep-alive만 켜 둠). 프로토콜에 PING이 없어서 따로 시간 제한을 두지 않았다.
-- 끌어올려주기 10초 만료는 수락할 때만 확인한다(만료를 따로 알리는 메시지는 프로토콜에 없음).
+- 끌어올려주기 잡기·놓침 판정은 두 사람이 보낸 마지막 STATE 기준이라, 통신이 늦으면 화면과 조금 어긋날 수 있다(그래서 잡기에 0.5m 여유, 놓침은 2.5m로 넉넉히).
 - (12주차) 스토리 컷신이 시작되는 순간 떨어져서 FALL_OUT이 컷신 중에 도착하면 무시된다. 클라이언트는 FALL_OUT을 한 번만 보내므로 그 사람은 컷신 뒤 그냥 떨어진 채로 이어 간다(게임오버는 되지 않음).
 - (12주차) 연타 5초와 초당 14번 제한은 서버가 **받은 시각** 기준이다. 네트워크가 많이 늦으면 마지막 몇 번이 시간 밖으로 밀릴 수 있다.
 - (12주차) 인형은 지형을 모르고 벽을 뚫고 온다(의도한 것: 서버가 맵을 몰라도 되게).

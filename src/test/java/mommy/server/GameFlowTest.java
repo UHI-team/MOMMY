@@ -18,7 +18,7 @@ import mommy.common.SceneId;
 
 /**
  * 게임 진행 테스트 (protocol.md 3장 상태 기계): 컷신 동기화, STATE 중계, 체크포인트 스토리,
- * 정상 → CLEAR → 엔딩 → GAME_OVER, 게임 중 나가기·끊김, 끌어올려주기, 채팅.
+ * 정상 → CLEAR → 엔딩 → GAME_OVER, 게임 중 나가기·끊김, 채팅. (끌어올려주기는 HelpTest)
  *
  * 담당: 서버팀
  */
@@ -252,103 +252,7 @@ class GameFlowTest extends ServerTestBase {
         login("이성수");
     }
 
-    // ------------------------------------------------------------------
-    // 끌어올려주기 (P2)
-    // ------------------------------------------------------------------
-
-    @Test
-    void helpSuccess() throws Exception {
-        TestClient a = login("허윤");
-        TestClient b = login("이성수");
-        startClimbing(a, b);
-        moveTo(a, b, 2.0, 10.0); // a 가 위
-        moveTo(b, a, 3.0, 5.0);  // b 가 아래 (거리 약 5.1m)
-
-        a.send(Protocol.helpRequest());
-        Message offer = b.waitFor(Protocol.HELP_REQ);
-        assertEquals(a.id, offer.intArg(0));
-        assertEquals("허윤", offer.arg(1));
-
-        b.send(Protocol.helpAccept());
-        String expected = "HELP_RESULT|" + b.id + "|1|2.000|11.300|"; // 도운 사람 위치에서 1.3m 위
-        assertEquals(expected, a.waitFor(Protocol.HELP_RESULT).raw());
-        assertEquals(expected, b.waitFor(Protocol.HELP_RESULT).raw());
-
-        // 수락은 한 번만
-        b.send(Protocol.helpAccept());
-        b.waitForError(Protocol.ERR_HELP_INVALID);
-    }
-
-    @Test
-    void helpRequestRejected() throws Exception {
-        TestClient a = login("허윤");
-        TestClient b = login("이성수");
-        startGame(a, b);
-
-        a.send(Protocol.helpRequest()); // 컷신 중
-        a.waitForError(Protocol.ERR_HELP_INVALID);
-
-        bothDone(SceneId.PROLOGUE, a, b);
-        waitScene(SceneId.PIZZERIA, a, b);
-        bothDone(SceneId.PIZZERIA, a, b);
-        waitScene(SceneId.FALL, a, b);
-        bothDone(SceneId.FALL, a, b);
-        a.waitFor(Protocol.CLIMB_START);
-        b.waitFor(Protocol.CLIMB_START);
-
-        a.send(Protocol.helpRequest()); // 아직 위치를 모름
-        a.waitForError(Protocol.ERR_HELP_INVALID);
-
-        moveTo(a, b, 2.0, 10.0);
-        moveTo(b, a, 3.0, 9.5);
-        a.send(Protocol.helpRequest()); // 높이 차 0.5m < 1.0m
-        a.waitForError(Protocol.ERR_HELP_INVALID);
-        b.send(Protocol.helpRequest()); // 아래 사람이 요청
-        b.waitForError(Protocol.ERR_HELP_INVALID);
-
-        moveTo(b, a, 12.0, 5.0);
-        a.send(Protocol.helpRequest()); // 거리 약 11.2m > 8.0m
-        a.waitForError(Protocol.ERR_HELP_INVALID);
-
-        b.send(Protocol.helpAccept()); // 받은 요청이 없음
-        b.waitForError(Protocol.ERR_HELP_INVALID);
-        assertTrue(b.sync().stream().noneMatch(m -> m.is(Protocol.HELP_REQ)), "실패한 요청이 전달됨");
-    }
-
-    @Test
-    void helpFailsWhenPositionsChangedBeforeAccept() throws Exception {
-        TestClient a = login("허윤");
-        TestClient b = login("이성수");
-        startClimbing(a, b);
-        moveTo(a, b, 2.0, 10.0);
-        moveTo(b, a, 3.0, 5.0);
-
-        a.send(Protocol.helpRequest());
-        b.waitFor(Protocol.HELP_REQ);
-        moveTo(a, b, 2.0, 5.5); // 수락 전에 a 가 미끄러져 내려옴 → 높이 차 0.5m
-
-        b.send(Protocol.helpAccept());
-        for (TestClient c : List.of(a, b)) {
-            Message r = c.waitFor(Protocol.HELP_RESULT);
-            assertEquals(b.id, r.intArg(0));
-            assertFalse(r.boolArg(1));
-            assertFalse(r.arg(4).isEmpty(), "실패 이유");
-        }
-    }
-
-    @Test
-    void summitPlayerCannotHelp() throws Exception {
-        TestClient a = login("허윤");
-        TestClient b = login("이성수");
-        startClimbing(a, b);
-        moveTo(a, b, 2.0, 10.0);
-        moveTo(b, a, 3.0, 5.0);
-        a.send(Protocol.checkpoint(GameConfig.SUMMIT_INDEX));
-        a.waitFor(Protocol.CHECKPOINT);
-
-        a.send(Protocol.helpRequest());
-        a.waitForError(Protocol.ERR_HELP_INVALID);
-    }
+    // 끌어올려주기(망치 내밀어 잡기)는 HelpTest 에서 본다 (tick 으로 시간을 넘겨야 해서 따로 뺌)
 
     // ------------------------------------------------------------------
     // 게임 중 채팅

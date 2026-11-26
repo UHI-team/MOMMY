@@ -31,20 +31,36 @@ class GameRulesTest {
     }
 
     @Test
-    void helpNeedsHeightDifferenceAndRange() {
-        assertNull(GameRules.helpPositionProblem(at(2, 10), at(3, 5)));
-        assertNull(GameRules.helpPositionProblem(at(0, 5.3), at(0, 4.3)), "딱 1.0m 차이는 허용 (실수 오차 무시)");
-        assertNotNull(GameRules.helpPositionProblem(at(0, 5.2), at(0, 4.3)), "0.9m 차이");
-        assertNotNull(GameRules.helpPositionProblem(at(0, 4), at(0, 10)), "아래 사람이 요청");
-        assertNull(GameRules.helpPositionProblem(at(0, 8), at(0, 0)), "딱 8.0m 거리는 허용");
-        assertNotNull(GameRules.helpPositionProblem(at(8, 10), at(0, 5)), "거리 9.4m");
-        assertNotNull(GameRules.helpPositionProblem(null, at(0, 0)), "위치 모름");
+    void grabDistanceIsFromHandToHammerHead() {
+        // 위 사람 (2, 10) 이 망치를 아래로 2.5m → 머리 (2, 7.5)
+        PlayerState helper = new PlayerState(2, 10, 0, -Math.PI / 2, 2.5, 0, 0);
+        double pivot = GameConfig.HAMMER_PIVOT_DY; // 아래 사람 손 = 기준점에서 위로 이만큼
+        assertEquals(0.0, GameRules.handToHeadDistance(at(2, 7.5 - pivot), helper), 1e-9);
+        assertEquals(2.0, GameRules.handToHeadDistance(at(2, 5.5 - pivot), helper), 1e-9);
+        assertEquals(5.0, GameRules.handToHeadDistance(at(5, 3.5 - pivot), helper), 1e-9);
+        assertTrue(Double.isNaN(GameRules.handToHeadDistance(null, helper)), "위치 모름");
+        assertTrue(Double.isNaN(GameRules.handToHeadDistance(at(0, 0), null)), "위치 모름");
     }
 
     @Test
-    void helpExpiresAfterTimeout() {
-        assertFalse(GameRules.helpExpired(1000, 1000 + GameConfig.HELP_TIMEOUT_MS));
-        assertTrue(GameRules.helpExpired(1000, 1001 + GameConfig.HELP_TIMEOUT_MS));
+    void grabAndBreakDistances() {
+        double reach = GameConfig.HELP_GRAB_RADIUS + GameConfig.HELP_GRAB_TOLERANCE; // 0.8 + 0.5
+        assertTrue(GameRules.canGrab(0));
+        assertTrue(GameRules.canGrab(reach), "딱 1.3m 는 잡힘");
+        assertFalse(GameRules.canGrab(reach + 0.01));
+        assertFalse(GameRules.canGrab(Double.NaN));
+
+        assertFalse(GameRules.holdBroken(GameConfig.HELP_HOLD_BREAK_M), "딱 2.5m 는 아직 매달림");
+        assertTrue(GameRules.holdBroken(GameConfig.HELP_HOLD_BREAK_M + 0.01));
+        assertFalse(GameRules.holdBroken(Double.NaN), "위치를 모르면 놓치지 않음");
+    }
+
+    @Test
+    void helpTimers() {
+        assertFalse(GameRules.helpOfferExpired(1000, 999 + GameConfig.HELP_OFFER_MS));
+        assertTrue(GameRules.helpOfferExpired(1000, 1000 + GameConfig.HELP_OFFER_MS));
+        assertFalse(GameRules.helpHoldTooLong(1000, 999 + GameConfig.HELP_HOLD_MAX_MS));
+        assertTrue(GameRules.helpHoldTooLong(1000, 1000 + GameConfig.HELP_HOLD_MAX_MS));
     }
 
     @Test

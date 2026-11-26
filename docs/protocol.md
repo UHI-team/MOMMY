@@ -62,10 +62,11 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 
 | 명령 | 방향 | 형식 | 예 | 처리 |
 |---|---|---|---|---|
-| HELP_REQ | C→S | `HELP_REQ` | `HELP_REQ` | 위에 있는 사람이 E 키. 서버: 위치 확인 후 아래 사람에게 전달, 안 되면 ERROR HELP_INVALID |
-| HELP_REQ | S→C | `HELP_REQ\|playerId\|닉네임` | `HELP_REQ\|1\|허윤` | 아래 사람 화면에 [수락] 표시 |
-| HELP_ACCEPT | C→S | `HELP_ACCEPT` | `HELP_ACCEPT` | 서버: 10초 안인지, 거리·높이 조건을 최신 위치로 다시 판정 |
-| HELP_RESULT | S→C | `HELP_RESULT\|대상playerId\|성공\|x\|y\|이유` | `HELP_RESULT\|2\|1\|4.100\|31.300\|` / 실패 `HELP_RESULT\|2\|0\|0.000\|0.000\|너무 멀어요` | 성공이면 대상 클라이언트가 (x, y)로 순간이동. 성공해도 손 내민 사람에게 HELP_REQ 응답은 따로 없다 |
+| HELP_REQ | C→S | `HELP_REQ` | `HELP_REQ` | E 키 = "잡아 줄게!". 보낸 사람이 도와주는 사람(helper). 아무것도 없으면 망치 내밀기 시작(OFFER), 내가 내민 중이면 거둠, 내가 잡아 주는 중이면 놓음. 안 되면 ERROR HELP_INVALID |
+| HELP_ACCEPT | C→S | `HELP_ACCEPT` | `HELP_ACCEPT` | F 키 = "잡을게!". 받은 OFFER 가 있으면 내 손과 상대 망치 머리 거리로 잡기 판정(HOLD), 매달린 중이면 놓음. 멀거나 받은 망치가 없으면 ERROR HELP_INVALID (OFFER 는 그대로) |
+| HELP_STATE | S→C | `HELP_STATE\|도와주는id\|도움받는id\|상태\|이유` | `HELP_STATE\|1\|2\|OFFER\|` / `HELP_STATE\|1\|2\|HOLD\|` / `HELP_STATE\|1\|2\|NONE\|놓침` | (12주차 후반) 둘에게 같은 것을 보낸다. OFFER: helper 망치가 평소의 1.35배까지 길어짐. HOLD: 도움받는 사람 몸이 helper 망치 머리에 매달려 따라감(위치는 매달린 사람 클라이언트가 계산해 STATE 로). NONE: 끝, 이유는 아래 4장 |
+| ~~HELP_REQ~~ | ~~S→C~~ | `HELP_REQ\|playerId\|닉네임` | | 12주차 후반부터 보내지 않음 (HELP_STATE OFFER 로 바뀜) |
+| ~~HELP_RESULT~~ | ~~S→C~~ | `HELP_RESULT\|대상playerId\|성공\|x\|y\|이유` | | 12주차 후반부터 보내지 않음 (순간이동 없음) |
 | THREAT | S→C | `THREAT\|종류\|x\|y\|지속ms` | `THREAT\|DOLL\|3.000\|12.000\|4000` | 둘 다 오래 못 올라가면 두 화면에 동시에 인형 등장 |
 | CHAT | C→S | `CHAT\|내용` | `CHAT\|여기!` | 빠른 신호("여기!", "기다려!")도 채팅으로 보냄 |
 | CHAT | S→C | `CHAT\|playerId\|닉네임\|내용` | `CHAT\|2\|이성수\|기다려!` | 방 안 두 사람 모두에게 (보낸 사람 포함) |
@@ -76,7 +77,7 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 |---|---|---|---|
 | ERROR | S→C | `ERROR\|코드\|설명` | `ERROR\|ROLE_TAKEN\|상대가 이미 고른 역할입니다` |
 
-코드: `BAD_REQUEST`, `NOT_LOGGED_IN`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `ROOM_PLAYING`, `NOT_IN_ROOM`, `ROLE_TAKEN`, `ROLE_REQUIRED`, `HELP_INVALID`, `HELP_EXPIRED`
+코드: `BAD_REQUEST`, `NOT_LOGGED_IN`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `ROOM_PLAYING`, `NOT_IN_ROOM`, `ROLE_TAKEN`, `ROLE_REQUIRED`, `HELP_INVALID`, `HELP_EXPIRED`(12주차 후반부터 안 씀: 시간이 지나면 `HELP_STATE|…|NONE|시간 끝`)
 
 ## 3. 장면(SceneId)과 진행 순서
 
@@ -101,7 +102,7 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 
 | 판정 | 조건 |
 |---|---|
-| 끌어올려주기 | 도와주는 사람 y − 도움받는 사람 y ≥ 1.0m, 두 사람 거리 ≤ 8.0m, 둘 다 정상 전, 손 내민 뒤 10초 안에 수락. 성공하면 도와준 사람 위치에서 1.3m 위로 이동 |
+| 끌어올려주기 (12주차 후반) | **내밀기(E)**: 등반 중, 연타 중 아님, 둘 다 정상 전, 상대 있음. 높이·거리 조건 없음. 한 번에 한 사람만(상대가 내밀거나 잡아 주는 중이면 `HELP_INVALID`). **잡기(F)**: 도움받는 사람 손 = (x, y + `HAMMER_PIVOT_DY` 0.5m) 과 helper 망치 머리(최신 STATE 의 `hammerHeadX/Y`) 거리 ≤ `HELP_GRAB_RADIUS` 0.8m + `HELP_GRAB_TOLERANCE` 0.5m. **저절로 끝(NONE 이유)**: OFFER 12초 지남 `시간 끝`, HOLD 15초 지남 `오래 매달림`, HOLD 중 손~망치 머리 > 2.5m `놓침`(STATE 받을 때·0.1초 타이머), 인형에게 붙잡힘 `인형`, 떨어짐 `게임오버`, RESPAWN `다시 시작`, 컷신 시작 `컷신`, 누가 정상 도착 `정상`, 상대 나감 `나감`. 직접 끝: helper E `거둠`(잡기 전)·`놓음`(잡힌 뒤), 도움받는 사람 F `놓음` |
 | 인형 위협 | 등반 중 45초 동안 두 사람 모두 최고 높이를 1.0m 이상 못 올리면 THREAT. 위치는 더 낮은 사람 위치에서 x+1.5m, y+1.0m. 한 번 나오면 20초 쉼. 정상에 도착한 사람은 계산에서 뺌 |
 
 전용 오류 코드가 없는 경우: 게임 중 ROLE·READY → `ROOM_PLAYING`, 방 안에서 ROOM_CREATE·ROOM_JOIN → `BAD_REQUEST`, 방 밖의 LEAVE·STATE → 조용히 무시.
@@ -157,4 +158,4 @@ S→C*  SCENE_PLAY|ENDING  …  SCENE_PLAY|EPILOGUE  …  GAME_OVER
 - **박사의 인형**: 둘 다 45초 동안 1 m 도 못 올라가면 더 낮은 사람 8 m 아래에서 인형이 나타나 지형을 뚫고 다가온다(빠르기 1.0 + 0.5 × 구간 m/s = 1.0 / 1.5 / 2.0 / 2.5). 0.9 m 안에 들면 붙잡힘 → MASH. 한 번에 인형 하나.
 - **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다. 실패하면 **둘 다 맨 처음으로**(이야기 컷신은 다시 보여 주지 않음).
 - **협동 장치**: 문(GATE)은 버튼을 망치로 누르고 있는 동안 열린다. 승강판(LIFT)·다리(BRIDGE)는 발판에 올라서 있는 동안 내려오거나 펼쳐진다. 한 사람이 눌러 줘야 다른 사람이 지나가는 자리를 구간마다 둔다.
-- 끌어올려주기(HELP_REQ/ACCEPT/RESULT)는 그대로.
+- **끌어올려주기**(12주차 후반, 사용자 의견: 순간이동 대신 망치로 잡아 끌어올리기): 위 사람이 E 로 망치를 평소보다 길게(1.35배) 내밀면 둘에게 `HELP_STATE|위|아래|OFFER|`. 아래 사람이 손을 그 망치 머리에 대고 F 를 누르면 서버가 거리를 보고 `HOLD` → 아래 사람은 망치 머리에 매달려 따라가고, 위 사람이 마우스로 망치를 들어 자기 쪽으로 끌어온다. 놓기·시간 끝·벌어짐·인형·게임오버·컷신·정상이면 `NONE|이유`. `HELP_RESULT`(순간이동)와 S→C `HELP_REQ` 는 더 보내지 않는다. 메시지 순서(방 락 안에서 보내서 두 사람이 같은 순서로 받음): `NONE|인형` → `MASH_START`, `DOLL_GONE`(있으면) → `NONE|게임오버` → `FALL_GAMEOVER`, `NONE|컷신` → `SCENE_PLAY`, `CHECKPOINT|id|4` → `NONE|정상`, 상대의 `STATE` 중계 → `NONE|놓침`. 잡기에 실패한 F 는 누른 사람에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (1.9 m)`.
