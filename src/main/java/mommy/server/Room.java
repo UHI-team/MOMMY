@@ -569,9 +569,7 @@ public class Room {
     /** 둘 다 정상: 인형·끌어올리기를 치우고 정상 단계 시작 (SUMMIT_START). STATE 는 계속 중계한다 */
     private void startSummit() {
         cleared = true;
-        if (doll != null) {
-            removeDoll(Protocol.GONE_ESCAPED, now()); // 보통은 이미 없다 (쫓기던 사람이 정상에 닿으면 물러감)
-        }
+        removeDolls(Protocol.GONE_ESCAPED, now()); // 보통은 이미 없다 (쫓기던 사람이 정상에 닿으면 물러감)
         endHelp("정상");
         phase = Phase.SUMMIT;
         summit = new SummitPhase(this::sendAll, this::refuseHammer, this::lastStateOf, this::allPotsBroken, this::log);
