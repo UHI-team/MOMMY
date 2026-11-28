@@ -45,19 +45,31 @@ public final class EscapeRules {
     /** 받은 FSTATE 좌표가 맵 밖으로 이만큼 넘으면 이상한 값으로 보고 버린다 (m) */
     public static final double POSITION_SLACK = 5.0;
 
-    // ---------------- 2단계: 해피 박사·인형 추격 ----------------
+    // ---------------- 추격: 인형·해피 박사 (서버가 움직임) ----------------
+    // 열쇠 전(조용함): 인형 셋이 어둠 속을 느리게 돌아다니다 가까이 오면 쫓는다.
+    // 열쇠를 집은 뒤(광란): FRENZY_DELAY_MS 연출 뒤 인형이 늘고 빨라지며, 해피 박사가 나타나 열쇠 든 사람을 끝까지 쫓는다.
     /** FDOLL 위치를 보내는 횟수 (초당) */
     public static final int FDOLL_HZ = 10;
-    /** 인형·박사가 닿으면 잡힘 (m, 수평 거리) */
-    public static final double CATCH_RADIUS = 0.9;
-    /** 인형 걷기 빠르기 (m/s). 사람 걷기(3.0)보다 조금 느리다 */
-    public static final double DOLL_SPEED = 2.4;
-    /** 해피 박사 빠르기 (m/s). 걷는 사람보다 빠르고 달리는 사람보다 느리다 */
-    public static final double DOCTOR_SPEED = 3.6;
-    /** 이 거리 안에 들어오면(같은 층, 벽에 안 가림) 쫓기 시작 (m) */
-    public static final double CHASE_SIGHT_M = 11.0;
-    /** 잡힌 뒤 점프스케어를 보여 주는 시간 (ms). 이 동안은 아무도 다시 잡히지 않는다 */
+    /** FDOLL 종류 값 "사라짐" (광란이 끝나 박사·추가 인형을 치울 때) */
+    public static final String FDOLL_GONE = "GONE";
+    /** 인형·박사가 이만큼 가까우면 잡힘 (m, 수평 거리, 높이 차 1.2 m 안) */
+    public static final double CATCH_RADIUS = 0.85;
+    /** 조용할 때 인형: 돌아다니는 빠르기, 쫓는 빠르기 (m/s), 알아채는 거리 (m) */
+    public static final double DOLL_WANDER_SPEED = 0.9, DOLL_CHASE_SPEED = 2.2, DOLL_SIGHT_M = 7.0;
+    /** 광란 때 인형: 돌아다니는·쫓는 빠르기 (m/s), 알아채는 거리 (m). 걷는 사람(3.0)과 비슷하게 */
+    public static final double FRENZY_WANDER_SPEED = 1.8, FRENZY_CHASE_SPEED = 2.9, FRENZY_SIGHT_M = 14.0;
+    /** 해피 박사 빠르기 (m/s): 걷는 사람보다 빠르고 달리는 사람(5.2)보다 느리다. 멈칫했다 튀어나가기를 되풀이 */
+    public static final double DOCTOR_SPEED = 3.7;
+    /** 해피 박사가 나타나는 곳: 열쇠 든 사람에게서 길로 이만큼 떨어진 곳을 고른다 (칸) */
+    public static final int DOCTOR_SPAWN_MIN_CELLS = 12, DOCTOR_SPAWN_MAX_CELLS = 24;
+    /** 인형이 쫓다가 이 시간 동안 못 보면 포기 (ms) */
+    public static final int LOSE_SIGHT_MS = 4500;
+    /** 잡힌 뒤 점프스케어를 보여 주는 시간 (ms). 이 동안과 그 뒤 잠깐은 아무도 다시 잡히지 않는다 */
     public static final int CAUGHT_SCARE_MS = 2200;
+    /** 잡힌 뒤 다시 움직이기까지 더 쉬는 시간 (ms) */
+    public static final int AFTER_CAUGHT_REST_MS = 3000;
     /** ESCAPE_START 뒤 이 시간 동안은 인형이 움직이지 않는다 (ms, 둘러볼 시간) */
-    public static final int CHASE_GRACE_MS = 20_000;
+    public static final int CHASE_GRACE_MS = 10_000;
+    /** 열쇠를 집은 뒤 광란이 시작되기까지 (ms): 불빛 깜빡임·"마미…?"·흔들림 연출 시간 */
+    public static final int FRENZY_DELAY_MS = 2500;
 }

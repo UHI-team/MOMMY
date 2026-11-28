@@ -14,18 +14,25 @@ import mommy.common.escape.EscapeRules;
 import mommy.common.escape.FpsState;
 
 /**
- * 3D 탈출 2단계: 건물을 돌아다니며 쫓아오는 인형과 해피 박사 (EscapePhase 가 tick 마다 부른다).
+ * 3D 탈출의 추격: 건물을 돌아다니며 쫓아오는 인형과 해피 박사 (EscapePhase 가 tick 마다 부른다).
  *
- * 추격자는 EscapeMap.chaserSpawns 에 정한 넷(박사·토끼는 1층, 도자기·조각은 지하)이고 자기 층을 떠나지 않는다.
- *   돌아다님(WANDER): 자기 구역(roam) 안의 아무 칸을 골라 격자 BFS 로 걸어간다.
- *   쫓음(CHASE):      같은 층의 사람이 CHASE_SIGHT_M 안에 있고 벽에 안 가리면 그 사람에게 간다.
- *                     5초 동안 못 보면 마지막으로 본 자리까지 가 보고 다시 돌아다닌다.
- *   잡음:             CATCH_RADIUS 안 → Event(잡힌 사람). 그 뒤 CAUGHT_SCARE_MS + 2.5초 동안 멈추고, 모두 출발 자리로.
- * 박사는 빠르고(DOCTOR_SPEED) 기괴하게: 짧게 멈칫했다가 튀어 나가기를 되풀이하고 고개를 홱홱 돌린다.
- * 시작 뒤 CHASE_GRACE_MS 동안은 둘러볼 시간이라 움직이지 않는다.
- * 위치는 초당 FDOLL_HZ 번 FDOLL 로 보낸다 (takeMessages 로 꺼내 감).
+ * 조용함 (열쇠 전)
+ *   인형 셋(EscapeMap.chaserSpawns 의 frenzyOnly=false)이 자기 구역을 느리게 돌아다니다,
+ *   같은 층 DOLL_SIGHT_M 안에서 벽에 안 가린 사람을 보면 DOLL_CHASE_SPEED 로 쫓는다. LOSE_SIGHT_MS 동안 못 보면 포기.
+ * 광란 (열쇠를 집은 뒤 FRENZY_DELAY_MS 연출이 끝나면)
+ *   인형 셋이 더 나오고(frenzyOnly=true) 모두 빨라지고 멀리 본다(FRENZY_*).
+ *   해피 박사가 열쇠 든 사람과 같은 층의 적당히 먼 자리(길로 12~24칸)에 나타나, 보든 안 보든 그 사람을 끝까지 쫓는다.
+ *   박사만 계단을 써서 층을 넘나든다 (두 층 격자를 계단 칸으로 이은 그래프에서 BFS).
+ *   박사는 기괴하게: 짧게 멈칫(고개를 홱홱)했다가 튀어 나가기를 되풀이한다.
+ * 잡음
+ *   누군가 CATCH_RADIUS 안 → Event. 모두 출발 자리로, 광란 끝(박사·추가 인형은 FDOLL|id|GONE 으로 치움),
+ *   CAUGHT_SCARE_MS + AFTER_CAUGHT_REST_MS 동안 멈춘다.
  *
- * 걸을 수 있는 칸: 자기 층의 방바닥 중 계단·출구 문·뒷골목이 아니고, 가운데가 소품(탁자·선반)에 덮이지 않은 칸.
+ * 위치는 초당 FDOLL_HZ 번 FDOLL|id|종류|x|z|yaw 로 보낸다 (takeMessages 로 꺼내 감). y 는 보내지 않는다:
+ * 서버도 클라이언트도 "직전 높이의 층 바닥(계단이면 비탈)" 으로 이어서 정한다.
+ *
+ * 걸을 수 있는 칸: 방바닥 중 출구 문·뒷골목이 아니고, 가운데가 소품(탁자·선반)에 덮이지 않은 칸.
+ * 계단 칸은 박사만 쓴다.
  *
  * 담당: 이성수(서버·판정)
  */
@@ -33,28 +40,29 @@ final class EscapeChase {
 
     enum Mode { WANDER, CHASE }
 
-    /** 추격자 하나 (서버 안에서만 씀) */
+    /** 추격자 하나 */
     static final class Chaser {
         final EscapeMap.ChaserSpawn spawn;
-        double x, z, yaw;
+        boolean active;
+        double x, y, z, yaw;
         Mode mode = Mode.WANDER;
         int target;            // 쫓는 playerId (0 = 없음)
-        double goalX, goalZ;   // 지금 가려는 곳
+        double goalX, goalZ;
         long lastSeenMs;
         long repathAtMs;
+        /** 갈 칸들: {층, cx, cz} */
         List<int[]> path = new ArrayList<>();
-        // 박사의 멈칫·튀어나감
-        long burstUntilMs;
-        long pauseUntilMs;
+        long burstUntilMs, pauseUntilMs;
 
         Chaser(EscapeMap.ChaserSpawn spawn) {
             this.spawn = spawn;
-            home();
+            placeAt(spawn.level(), spawn.x(), spawn.z());
         }
 
-        void home() {
-            x = spawn.x();
-            z = spawn.z();
+        void placeAt(int level, double px, double pz) {
+            x = px;
+            z = pz;
+            y = EscapeMap.floorOf(level);
             yaw = 180;
             mode = Mode.WANDER;
             target = 0;
@@ -62,6 +70,8 @@ final class EscapeChase {
             goalX = x;
             goalZ = z;
             repathAtMs = 0;
+            burstUntilMs = 0;
+            pauseUntilMs = 0;
         }
 
         boolean isDoctor() {
@@ -69,7 +79,7 @@ final class EscapeChase {
         }
 
         int level() {
-            return spawn.level();
+            return EscapeMap.levelOf(y);
         }
     }
 
@@ -79,7 +89,7 @@ final class EscapeChase {
     private final EscapeMap map;
     private final Random random;
     private final List<Chaser> chasers = new ArrayList<>();
-    /** [층][z][x] 추격자가 설 수 있는 칸 */
+    /** [층][z][x] 인형이 설 수 있는 칸 (계단 빼고) */
     private final boolean[][][] free = new boolean[2][EscapeMap.H][EscapeMap.W];
     private final List<String> outbox = new ArrayList<>();
 
@@ -87,6 +97,10 @@ final class EscapeChase {
     private long lastTick = -1;
     private long frozenUntil;
     private long nextSendAt;
+    private boolean frenzy;
+    /** 열쇠를 집어 광란이 곧 시작됨 (이 시각에) */
+    private long frenzyAt = -1;
+    private int keyHolder;
 
     EscapeChase(EscapeMap map, Random random) {
         this.map = map;
@@ -97,6 +111,7 @@ final class EscapeChase {
             }
         }
         for (EscapeMap.ChaserSpawn s : map.chaserSpawns()) chasers.add(new Chaser(s));
+        calmAll();
     }
 
     private boolean computeFree(int level, int cx, int cz) {
@@ -112,23 +127,49 @@ final class EscapeChase {
         return true;
     }
 
-    /** 처음 상태로 (단계 시작) */
+    // ==================================================================
+    // EscapePhase 가 부르는 것
+    // ==================================================================
+
+    /** 단계 시작: 조용한 상태, 시계 처음부터 */
     void reset() {
-        for (Chaser c : chasers) c.home();
         startedAt = -1;
         lastTick = -1;
         frozenUntil = 0;
         nextSendAt = 0;
         outbox.clear();
+        keyHolder = 0;
+        frenzyAt = -1;
+        calmAll();
+    }
+
+    /** 누가 열쇠를 집음 → FRENZY_DELAY_MS 뒤 광란 */
+    void keyPicked(int holder, long now) {
+        keyHolder = holder;
+        if (!frenzy && frenzyAt < 0) frenzyAt = now + EscapeRules.FRENZY_DELAY_MS;
+    }
+
+    /** 열쇠가 제자리로 (든 사람이 나감) */
+    void keyReturned() {
+        keyHolder = 0;
     }
 
     List<Chaser> chasers() {
         return chasers;
     }
 
+    boolean isFrenzy() {
+        return frenzy;
+    }
+
     boolean isFree(int level, int cx, int cz) {
         if (level < 0 || level > 1 || cx < 0 || cz < 0 || cx >= EscapeMap.W || cz >= EscapeMap.H) return false;
         return free[level][cz][cx];
+    }
+
+    /** 박사용: 계단 칸도 걸을 수 있다 */
+    boolean isFreeForDoctor(int level, int cx, int cz) {
+        return isFree(level, cx, cz) || map.zone(level, cx, cz) == EscapeMap.Zone.STAIR;
     }
 
     /** 보낼 FDOLL 들을 꺼낸다 */
@@ -140,50 +181,120 @@ final class EscapeChase {
 
     /**
      * 한 번 움직이고 잡았는지 본다.
+     * @param now     서버 시각 (ms)
      * @param last    사람마다 마지막 FSTATE
-     * @param players 아직 안에 있는 사람
+     * @param inside  아직 건물 안에 있는 사람 (밖으로 나간 사람은 빼고)
      * @return 누가 잡혔으면 Event, 아니면 null
      */
-    Event tick(long now, Map<Integer, FpsState> last, Set<Integer> players) {
+    Event tick(long now, Map<Integer, FpsState> last, Set<Integer> inside) {
         if (startedAt < 0) {
             startedAt = now;
             lastTick = now;
         }
         double dt = Math.max(0, Math.min(0.25, (now - lastTick) / 1000.0));
         lastTick = now;
+        if (frenzyAt >= 0 && now >= frenzyAt && now >= frozenUntil) startFrenzy(now, last);
         boolean moving = now - startedAt >= EscapeRules.CHASE_GRACE_MS && now >= frozenUntil;
         Event event = null;
         if (moving) {
             for (Chaser c : chasers) {
-                think(c, now, last, players);
+                if (!c.active) continue;
+                think(c, now, last, inside);
                 move(c, now, dt);
             }
-            event = checkCatch(last, players);
+            event = checkCatch(last, inside);
             if (event != null) {
-                frozenUntil = now + EscapeRules.CAUGHT_SCARE_MS + 2500;
-                for (Chaser c : chasers) c.home();
+                frozenUntil = now + EscapeRules.CAUGHT_SCARE_MS + EscapeRules.AFTER_CAUGHT_REST_MS;
+                keyHolder = 0;
+                frenzyAt = -1;
+                calmAll();
             }
         }
         if (now >= nextSendAt || event != null) {
             nextSendAt = now + 1000 / EscapeRules.FDOLL_HZ - 5;
             for (Chaser c : chasers) {
-                outbox.add(Protocol.fdoll(c.spawn.id(), c.spawn.kind(), c.x, c.z, FpsState.wrapDegrees(c.yaw)));
+                if (c.active) outbox.add(Protocol.fdoll(c.spawn.id(), c.spawn.kind(), c.x, c.z, FpsState.wrapDegrees(c.yaw)));
             }
         }
         return event;
     }
 
-    // ------------------------------------------------------------------
+    // ==================================================================
+    // 조용함 ↔ 광란
+    // ==================================================================
 
-    /** 누구를 쫓을지, 어디로 갈지 정한다 */
-    private void think(Chaser c, long now, Map<Integer, FpsState> last, Set<Integer> players) {
+    /** 조용한 상태로: 광란 때만 나오는 것은 치우고(GONE), 나머지는 출발 자리로 */
+    private void calmAll() {
+        frenzy = false;
+        for (Chaser c : chasers) {
+            boolean wasActive = c.active;
+            c.placeAt(c.spawn.level(), c.spawn.x(), c.spawn.z());
+            c.active = !c.spawn.frenzyOnly();
+            if (wasActive && !c.active) {
+                outbox.add(Protocol.fdoll(c.spawn.id(), EscapeRules.FDOLL_GONE, c.x, c.z, 0));
+            }
+        }
+    }
+
+    private void startFrenzy(long now, Map<Integer, FpsState> last) {
+        frenzyAt = -1;
+        frenzy = true;
+        FpsState holder = last.get(keyHolder);
+        for (Chaser c : chasers) {
+            if (!c.spawn.frenzyOnly() || c.active) continue;
+            c.active = true;
+            if (c.isDoctor()) {
+                double[] spot = doctorSpawnFor(holder);
+                c.placeAt((int) spot[0], spot[1], spot[2]);
+            } else {
+                c.placeAt(c.spawn.level(), c.spawn.x(), c.spawn.z());
+            }
+            c.lastSeenMs = now;
+        }
+    }
+
+    /** 열쇠 든 사람과 같은 층에서 길로 적당히 먼 박사 자리 {층, x, z} */
+    double[] doctorSpawnFor(FpsState holder) {
+        List<EscapeMap.DoctorSpawn> spots = map.doctorSpawns();
+        if (holder == null) {
+            EscapeMap.DoctorSpawn s = spots.get(0);
+            return new double[]{s.level(), s.x(), s.z()};
+        }
+        int level = EscapeMap.levelOf(holder.y());
+        EscapeMap.DoctorSpawn best = null;
+        double bestScore = Double.MAX_VALUE;
+        int ideal = (EscapeRules.DOCTOR_SPAWN_MIN_CELLS + EscapeRules.DOCTOR_SPAWN_MAX_CELLS) / 2;
+        for (EscapeMap.DoctorSpawn s : spots) {
+            if (s.level() != level) continue;
+            int len = findPath(s.level(), s.x(), s.z(), level, holder.x(), holder.z(), true).size();
+            if (len == 0) continue;
+            double score = Math.abs(len - ideal) + (len < EscapeRules.DOCTOR_SPAWN_MIN_CELLS ? 100 : 0);
+            if (score < bestScore) {
+                bestScore = score;
+                best = s;
+            }
+        }
+        if (best == null) best = spots.get(0);
+        return new double[]{best.level(), best.x(), best.z()};
+    }
+
+    // ==================================================================
+    // 한 추격자의 생각과 걸음
+    // ==================================================================
+
+    private void think(Chaser c, long now, Map<Integer, FpsState> last, Set<Integer> inside) {
+        if (c.isDoctor()) {
+            thinkDoctor(c, now, last, inside);
+            return;
+        }
+        double sight = frenzy ? EscapeRules.FRENZY_SIGHT_M : EscapeRules.DOLL_SIGHT_M;
         int seen = 0;
-        double best = EscapeRules.CHASE_SIGHT_M;
-        for (int pid : players) {
+        double best = sight;
+        for (int pid : inside) {
             FpsState s = last.get(pid);
-            if (s == null || EscapeMap.levelOf(s.y()) != c.level() || EscapeMap.inExitZone(s.x(), s.y(), s.z())) continue;
-            if (map.zoneAt(s.x(), s.y(), s.z()) == EscapeMap.Zone.STAIR) continue; // 계단 위는 못 봄 (층을 안 바꾸므로)
-            double d = Math.hypot(s.x() - c.x, s.z() - c.z);
+            if (s == null || EscapeMap.levelOf(s.y()) != c.level()) continue;
+            if (map.zoneAt(s.x(), s.y(), s.z()) == EscapeMap.Zone.STAIR) continue; // 인형은 계단을 안 쓴다
+            double d = Math.hypot(s.x() - c.x, s.z() - c.z) - (pid == keyHolder ? 2.0 : 0); // 열쇠 든 사람을 더 노림
             if (d < best && map.lineOfSight(c.level(), c.x, c.z, s.x(), s.z(), false)) {
                 best = d;
                 seen = pid;
@@ -197,60 +308,88 @@ final class EscapeChase {
             c.goalX = s.x();
             c.goalZ = s.z();
             if (now >= c.repathAtMs || c.path.isEmpty()) {
-                c.path = findPath(c.level(), c.x, c.z, s.x(), s.z());
+                c.path = findPath(c.level(), c.x, c.z, c.level(), s.x(), s.z(), false);
                 c.repathAtMs = now + 400;
             }
             return;
         }
-        if (c.mode == Mode.CHASE && now - c.lastSeenMs > 5000) {
+        if (c.mode == Mode.CHASE && now - c.lastSeenMs > EscapeRules.LOSE_SIGHT_MS) {
             c.mode = Mode.WANDER;
             c.target = 0;
             c.path.clear();
         }
         if (c.path.isEmpty()) {
-            if (c.mode == Mode.CHASE) {
-                c.mode = Mode.WANDER; // 마지막으로 본 자리에 왔는데 없다
+            if (c.mode == Mode.CHASE) { // 마지막으로 본 자리에 왔는데 없다
+                c.mode = Mode.WANDER;
                 c.target = 0;
             }
             int[] cell = randomRoamCell(c);
             if (cell != null) {
                 c.goalX = cell[0] + 0.5;
                 c.goalZ = cell[1] + 0.5;
-                c.path = findPath(c.level(), c.x, c.z, c.goalX, c.goalZ);
+                c.path = findPath(c.level(), c.x, c.z, c.level(), c.goalX, c.goalZ, false);
             }
+        }
+    }
+
+    /** 박사: 열쇠 든 사람(없으면 가장 가까운 사람)을 보든 안 보든 쫓는다. 층이 달라도 계단으로 */
+    private void thinkDoctor(Chaser c, long now, Map<Integer, FpsState> last, Set<Integer> inside) {
+        int target = inside.contains(keyHolder) && last.get(keyHolder) != null ? keyHolder : 0;
+        if (target == 0) {
+            double best = Double.MAX_VALUE;
+            for (int pid : inside) {
+                FpsState s = last.get(pid);
+                if (s == null) continue;
+                double d = Math.hypot(s.x() - c.x, s.z() - c.z) + Math.abs(s.y() - c.y) * 4;
+                if (d < best) {
+                    best = d;
+                    target = pid;
+                }
+            }
+        }
+        if (target == 0) return;
+        FpsState s = last.get(target);
+        c.mode = Mode.CHASE;
+        c.target = target;
+        c.goalX = s.x();
+        c.goalZ = s.z();
+        if (now >= c.repathAtMs || c.path.isEmpty()) {
+            c.path = findPath(c.level(), c.x, c.z, EscapeMap.levelOf(s.y()), s.x(), s.z(), true);
+            c.repathAtMs = now + 350;
         }
     }
 
     /** 경로를 따라 한 걸음 */
     private void move(Chaser c, long now, double dt) {
-        double speed = c.isDoctor() ? EscapeRules.DOCTOR_SPEED : EscapeRules.DOLL_SPEED;
-        if (c.mode == Mode.WANDER) speed *= 0.45;
+        double speed;
         if (c.isDoctor()) {
+            speed = EscapeRules.DOCTOR_SPEED;
             if (now < c.pauseUntilMs) {
-                c.yaw += (random.nextDouble() - 0.5) * 70; // 멈칫하며 고개를 홱홱
+                c.yaw += (random.nextDouble() - 0.5) * 80; // 멈칫하며 고개를 홱홱
                 return;
             }
             if (now >= c.burstUntilMs) {
-                c.pauseUntilMs = now + 150 + random.nextInt(250);
-                c.burstUntilMs = c.pauseUntilMs + 500 + random.nextInt(900);
+                c.pauseUntilMs = now + 120 + random.nextInt(200);
+                c.burstUntilMs = c.pauseUntilMs + 600 + random.nextInt(900);
                 return;
             }
-            speed *= 1.25; // 튀어 나가는 동안 빠르게 (멈칫한 시간을 메운다)
+            speed *= 1.2; // 튀어 나가는 동안 빠르게 (멈칫한 시간을 메운다)
+        } else if (c.mode == Mode.CHASE) {
+            speed = frenzy ? EscapeRules.FRENZY_CHASE_SPEED : EscapeRules.DOLL_CHASE_SPEED;
+        } else {
+            speed = frenzy ? EscapeRules.FRENZY_WANDER_SPEED : EscapeRules.DOLL_WANDER_SPEED;
         }
         double budget = speed * dt;
-        while (budget > 1e-6) {
+        for (int guard = 0; guard < 16 && budget > 1e-6; guard++) {
             double tx, tz;
-            if (!c.path.isEmpty()) {
-                int[] next = c.path.get(0);
-                tx = next[0] + 0.5;
-                tz = next[1] + 0.5;
-                if (c.path.size() == 1 && c.mode == Mode.CHASE) { // 마지막 칸: 사람 쪽으로 곧장
-                    tx = c.goalX;
-                    tz = c.goalZ;
-                }
-            } else if (c.mode == Mode.CHASE) {
+            boolean finalApproach = c.path.size() <= 1 && c.mode == Mode.CHASE;
+            if (finalApproach) {
                 tx = c.goalX;
                 tz = c.goalZ;
+            } else if (!c.path.isEmpty()) {
+                int[] next = c.path.get(0);
+                tx = next[1] + 0.5;
+                tz = next[2] + 0.5;
             } else {
                 return;
             }
@@ -263,19 +402,24 @@ final class EscapeChase {
             double step = Math.min(budget, d);
             c.x += dx / d * step;
             c.z += dz / d * step;
+            c.y = map.floorAt(EscapeMap.levelOf(c.y), c.x, c.z); // 계단이면 비탈을 따라
             c.yaw = Math.toDegrees(Math.atan2(dx, -dz));
             budget -= step;
-            if (step >= d && !c.path.isEmpty()) c.path.remove(0);
-            if (step >= d && c.path.isEmpty()) return;
+            if (step >= d) {
+                if (!c.path.isEmpty()) c.path.remove(0);
+                if (c.path.isEmpty() && !finalApproach) return;
+                if (finalApproach) return;
+            }
         }
     }
 
-    private Event checkCatch(Map<Integer, FpsState> last, Set<Integer> players) {
+    private Event checkCatch(Map<Integer, FpsState> last, Set<Integer> inside) {
         for (Chaser c : chasers) {
-            for (int pid : players) {
+            if (!c.active) continue;
+            for (int pid : inside) {
                 FpsState s = last.get(pid);
-                if (s == null || EscapeMap.levelOf(s.y()) != c.level()) continue;
-                if (Math.abs(s.y() - EscapeMap.floorOf(c.level())) > 1.2) continue; // 계단 중간은 안 잡힘
+                if (s == null || EscapeMap.inExitZone(s.x(), s.y(), s.z())) continue;
+                if (Math.abs(s.y() - c.y) > 1.2) continue;
                 if (Math.hypot(s.x() - c.x, s.z() - c.z) <= EscapeRules.CATCH_RADIUS) return new Event(pid);
             }
         }
@@ -283,60 +427,85 @@ final class EscapeChase {
     }
 
     private int[] randomRoamCell(Chaser c) {
-        for (int tries = 0; tries < 60; tries++) {
+        for (int tries = 0; tries < 80; tries++) {
             int cx = random.nextInt(EscapeMap.W), cz = random.nextInt(EscapeMap.H);
             if (isFree(c.level(), cx, cz) && c.spawn.roam().contains(map.zone(c.level(), cx, cz))) return new int[]{cx, cz};
         }
         return null;
     }
 
+    // ==================================================================
+    // 길 찾기 (격자 BFS, 4방향)
+    // ==================================================================
+
     /**
-     * 격자 BFS (4방향). 출발 칸 다음부터 목표 칸까지의 칸 목록. 목표가 막힌 칸이면 그 옆 열린 칸으로.
-     * 길이 없으면 빈 목록.
+     * (fromLevel, fx, fz) 에서 (toLevel, tx, tz) 까지 칸 목록 {층, cx, cz} (출발 칸 다음부터).
+     * doctor = true 면 계단 칸도 지나가고 계단 칸에서 다른 층으로 갈 수 있다. 목표가 막혔으면 옆 칸으로. 길이 없으면 빈 목록.
      */
-    List<int[]> findPath(int level, double fx, double fz, double tx, double tz) {
+    List<int[]> findPath(int fromLevel, double fx, double fz, int toLevel, double tx, double tz, boolean doctor) {
+        int w = EscapeMap.W, h = EscapeMap.H, plane = w * h;
         int sx = (int) Math.floor(fx), sz = (int) Math.floor(fz);
         int gx = (int) Math.floor(tx), gz = (int) Math.floor(tz);
-        if (!isFree(level, gx, gz)) {
-            int[] near = nearestFree(level, gx, gz);
+        if (sx < 0 || sz < 0 || sx >= w || sz >= h) return new ArrayList<>();
+        int gl = toLevel;
+        if (!walk(gl, gx, gz, doctor)) {
+            int[] near = nearestFree(gl, gx, gz, doctor);
             if (near == null) return new ArrayList<>();
             gx = near[0];
             gz = near[1];
         }
-        int w = EscapeMap.W, h = EscapeMap.H;
-        int[] prev = new int[w * h];
+        int start = fromLevel * plane + sz * w + sx;
+        int goal = gl * plane + gz * w + gx;
+        int[] prev = new int[2 * plane];
         Arrays.fill(prev, -2);
-        ArrayDeque<Integer> q = new ArrayDeque<>();
-        int start = sz * w + sx;
-        if (sx < 0 || sz < 0 || sx >= w || sz >= h) return new ArrayList<>();
         prev[start] = -1;
+        ArrayDeque<Integer> q = new ArrayDeque<>();
         q.add(start);
-        int goal = gz * w + gx;
         int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        boolean found = false;
         while (!q.isEmpty()) {
             int cur = q.poll();
-            if (cur == goal) break;
-            int cx = cur % w, cz = cur / w;
+            if (cur == goal) {
+                found = true;
+                break;
+            }
+            int lv = cur / plane, rest = cur % plane, cx = rest % w, cz = rest / w;
             for (int[] d : dirs) {
                 int nx = cx + d[0], nz = cz + d[1];
-                if (!isFree(level, nx, nz)) continue;
-                int ni = nz * w + nx;
+                if (!walk(lv, nx, nz, doctor)) continue;
+                int ni = lv * plane + nz * w + nx;
                 if (prev[ni] != -2) continue;
                 prev[ni] = cur;
                 q.add(ni);
             }
+            if (doctor && map.zone(lv, cx, cz) == EscapeMap.Zone.STAIR) { // 계단 칸: 같은 자리의 다른 층으로
+                int ni = (1 - lv) * plane + rest;
+                if (prev[ni] == -2) {
+                    prev[ni] = cur;
+                    q.add(ni);
+                }
+            }
         }
         List<int[]> path = new ArrayList<>();
-        if (prev[goal] == -2) return path;
-        for (int cur = goal; cur != start && cur >= 0; cur = prev[cur]) path.add(0, new int[]{cur % w, cur / w});
+        if (!found) return path;
+        for (int cur = goal; cur != start && cur >= 0; cur = prev[cur]) {
+            int lv = cur / plane, rest = cur % plane;
+            int[] cell = {lv, rest % w, rest / w};
+            if (!path.isEmpty() && path.get(0)[1] == cell[1] && path.get(0)[2] == cell[2]) continue; // 층만 바뀐 칸은 한 번만
+            path.add(0, cell);
+        }
         return path;
     }
 
-    private int[] nearestFree(int level, int cx, int cz) {
+    private boolean walk(int level, int cx, int cz, boolean doctor) {
+        return doctor ? isFreeForDoctor(level, cx, cz) : isFree(level, cx, cz);
+    }
+
+    private int[] nearestFree(int level, int cx, int cz, boolean doctor) {
         for (int r = 1; r <= 2; r++) {
             for (int dz = -r; dz <= r; dz++) {
                 for (int dx = -r; dx <= r; dx++) {
-                    if (isFree(level, cx + dx, cz + dz)) return new int[]{cx + dx, cz + dz};
+                    if (walk(level, cx + dx, cz + dz, doctor)) return new int[]{cx + dx, cz + dz};
                 }
             }
         }

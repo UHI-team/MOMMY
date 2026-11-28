@@ -116,10 +116,16 @@ public final class EscapeMap {
     }
 
     /**
-     * 2단계 추격자 (인형·해피 박사). 층은 바뀌지 않는다(계단을 쓰지 않음) → FDOLL 의 y 는 이 층 바닥 높이.
-     * roam = 돌아다니는 구역들.
+     * 추격자 (인형·해피 박사) 출발 자리. roam = 돌아다니는 구역들.
+     * frenzyOnly = 열쇠를 집은 뒤(광란)에만 나타남. 인형은 자기 층만 다니고, 박사는 계단으로 층을 넘나든다.
+     * FDOLL 에는 y 가 없어서, 클라이언트는 처음엔 이 층 바닥에 세우고 그 뒤로는 직전 높이의 층으로 이어 간다
+     * (계단은 비탈이라 이어서 따라가면 층이 저절로 바뀐다).
      */
-    public record ChaserSpawn(int id, String kind, int level, double x, double z, List<Zone> roam) {
+    public record ChaserSpawn(int id, String kind, int level, double x, double z, List<Zone> roam, boolean frenzyOnly) {
+    }
+
+    /** 해피 박사가 나타날 수 있는 자리 (열쇠 든 사람과 같은 층에서 적당히 먼 곳을 서버가 고른다) */
+    public record DoctorSpawn(int level, double x, double z) {
     }
 
     /**
@@ -158,10 +164,18 @@ public final class EscapeMap {
     private final List<KeySpot> keySpots = new ArrayList<>();
     private final List<DecorDoll> dolls = new ArrayList<>();
     private final List<ChaserSpawn> chasers = List.of(
-            new ChaserSpawn(1, "DOCTOR", F1, 38.5, 6.5, List.of(Zone.OFFICE, Zone.CORRIDOR, Zone.KITCHEN, Zone.HALL, Zone.STORAGE, Zone.RESTROOM)),
-            new ChaserSpawn(2, "RABBIT", F1, 16.0, 7.5, List.of(Zone.PARTY, Zone.PLAY, Zone.HALL)),
-            new ChaserSpawn(3, "PORCELAIN", B1, 19.0, 17.5, List.of(Zone.DOLLROOM, Zone.B_CORRIDOR)),
-            new ChaserSpawn(4, "SLICE", B1, 13.0, 31.5, List.of(Zone.WORKSHOP, Zone.FREEZER, Zone.B_CORRIDOR, Zone.BOILER)));
+            new ChaserSpawn(1, "DOCTOR", F1, 38.5, 6.5, List.of(Zone.values()), true),
+            new ChaserSpawn(2, "RABBIT", F1, 16.0, 7.5, List.of(Zone.PARTY, Zone.PLAY, Zone.HALL), false),
+            new ChaserSpawn(3, "PORCELAIN", B1, 19.0, 17.5, List.of(Zone.DOLLROOM, Zone.B_CORRIDOR), false),
+            new ChaserSpawn(4, "SLICE", B1, 13.0, 31.5, List.of(Zone.WORKSHOP, Zone.FREEZER, Zone.B_CORRIDOR, Zone.BOILER), false),
+            new ChaserSpawn(5, "ROLYPOLY", F1, 30.0, 12.0, List.of(Zone.CORRIDOR, Zone.KITCHEN, Zone.OFFICE, Zone.STORAGE, Zone.RESTROOM), true),
+            new ChaserSpawn(6, "RABBIT", B1, 35.0, 27.5, List.of(Zone.B_CORRIDOR, Zone.BOILER, Zone.ELECTRIC, Zone.FREEZER), true),
+            new ChaserSpawn(7, "PORCELAIN", F1, 8.0, 23.5, List.of(Zone.HALL, Zone.PLAY, Zone.PARTY), true));
+    private final List<DoctorSpawn> doctorSpawns = List.of(
+            new DoctorSpawn(F1, 38.5, 6.5), new DoctorSpawn(F1, 26.5, 8.2), new DoctorSpawn(F1, 16.0, 7.5),
+            new DoctorSpawn(F1, 2.5, 12.5), new DoctorSpawn(F1, 24.5, 17.5), new DoctorSpawn(F1, 40.5, 15.0),
+            new DoctorSpawn(B1, 13.0, 31.5), new DoctorSpawn(B1, 39.0, 31.5), new DoctorSpawn(B1, 25.5, 31.0),
+            new DoctorSpawn(B1, 19.0, 17.5), new DoctorSpawn(B1, 9.5, 27.5));
     private final Stair stair = new Stair(38, 17, 39, 26, F1_FLOOR, B1_FLOOR);
 
     /** 출구 문 칸 (1층) */
@@ -287,9 +301,14 @@ public final class EscapeMap {
         return Collections.unmodifiableList(dolls);
     }
 
-    /** 2단계 추격자 출발 자리 (id 1~4) */
+    /** 추격자 출발 자리 (id 1~7) */
     public List<ChaserSpawn> chaserSpawns() {
         return chasers;
+    }
+
+    /** 해피 박사가 나타날 수 있는 자리들 */
+    public List<DoctorSpawn> doctorSpawns() {
+        return doctorSpawns;
     }
 
     /** id 로 추격자 찾기 (없으면 null) */

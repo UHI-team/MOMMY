@@ -226,58 +226,105 @@ class EscapePhaseTest {
     }
 
     // ------------------------------------------------------------------
-    // 2단계: 추격
+    // 추격: 열쇠 전(조용함) → 열쇠 뒤(광란, 박사 등장)
     // ------------------------------------------------------------------
 
+    private long fdollCount(String kind) {
+        return all.stream().filter(l -> l.startsWith(Protocol.FDOLL + "|") && (kind == null || l.split("\\|")[2].equals(kind))).count();
+    }
+
     @Test
-    void chasersWaitDuringGraceAndSendPositions() {
+    void calmDollsWaitDuringGraceAndSendPositions() {
         phase.setChaseEnabled(true);
         at(MOM, 10, 0, 26);
         all.clear();
         phase.tick(1000);
-        long dolls = all.stream().filter(l -> l.startsWith(Protocol.FDOLL + "|")).count();
-        assertEquals(EscapeMap.get().chaserSpawns().size(), dolls);
-        EscapeChase.Chaser doctor = phase.chasers().get(0);
-        double x0 = doctor.x, z0 = doctor.z;
+        assertEquals(3, fdollCount(null), "열쇠 전에는 인형 셋");
+        assertEquals(0, fdollCount(Protocol.FDOLL_DOCTOR), "박사는 아직 없음");
+        EscapeChase.Chaser first = phase.chasers().stream().filter(c -> c.active).findFirst().orElseThrow();
+        double x0 = first.x, z0 = first.z;
         phase.tick(1000 + EscapeRules.CHASE_GRACE_MS - 500);
-        assertEquals(x0, phase.chasers().get(0).x, 1e-9, "둘러볼 시간에는 안 움직임");
-        assertEquals(z0, phase.chasers().get(0).z, 1e-9);
+        EscapeChase.Chaser again = phase.chasers().stream().filter(c -> c.spawn.id() == first.spawn.id()).findFirst().orElseThrow();
+        assertEquals(x0, again.x, 1e-9, "둘러볼 시간에는 안 움직임");
+        assertEquals(z0, again.z, 1e-9);
     }
 
     @Test
-    void doctorChasesAndCatchesVisiblePlayerThenEveryoneResets() {
+    void pickingKeyStartsFrenzyWithDoctorAfterDelay() {
         phase.setChaseEnabled(true);
-        // 엄마가 열쇠를 들고, 박사가 있는 사장실에 서 있다 (박사 출발 자리 38.5, 6.5)
+        long t = 0;
+        phase.tick(t);
         at(MOM, key.x(), key.y(), key.z());
         cmd(MOM, Protocol.keyPick());
+        all.clear();
+        t += EscapeRules.FRENZY_DELAY_MS - 200;
+        phase.tick(t);
+        assertEquals(0, fdollCount(Protocol.FDOLL_DOCTOR), "연출 동안은 아직");
+        all.clear();
+        t += 400;
+        at(MOM, key.x(), key.y(), key.z());
+        phase.tick(t);
+        assertEquals(1, fdollCount(Protocol.FDOLL_DOCTOR), "박사 등장");
+        assertEquals(EscapeMap.get().chaserSpawns().size(), fdollCount(null), "인형도 늘어남");
+        assertTrue(phase.chase().isFrenzy());
+        EscapeChase.Chaser doctor = phase.chasers().stream().filter(EscapeChase.Chaser::isDoctor).findFirst().orElseThrow();
+        assertEquals(EscapeMap.levelOf(key.y()), doctor.level(), "박사는 열쇠 든 사람과 같은 층에 나타남");
+        int len = phase.chase().findPath(doctor.level(), doctor.x, doctor.z, EscapeMap.levelOf(key.y()), key.x(), key.z(), true).size();
+        assertTrue(len >= 6, "열쇠 든 사람 바로 옆에 나타나지 않음: " + len);
+    }
+
+    @Test
+    void doctorFollowsKeyHolderDownTheStairsAndCatches() {
+        phase.setChaseEnabled(true);
         long t = 0;
-        phase.tick(t); // 시작 시각
-        t += EscapeRules.CHASE_GRACE_MS;
+        phase.tick(t);
+        // 아빠가 1층에서 열쇠를 집었다고 치고(서버 시험용으로 열쇠 자리 근처에 세운 뒤) 지하 작업실로 가 있다
+        at(DAD, key.x(), key.y(), key.z());
+        cmd(DAD, Protocol.keyPick());
+        t = EscapeRules.CHASE_GRACE_MS + EscapeRules.FRENZY_DELAY_MS + 100;
         boolean caught = false;
-        for (int i = 0; i < 200 && !caught; i++) {
-            at(MOM, 36.0, 0, 7.5);
-            at(DAD, 10, 0, 26);
+        java.util.Set<Integer> levelsSeen = new java.util.HashSet<>();
+        for (int i = 0; i < 1500 && !caught; i++) {
+            at(DAD, 14.0, EscapeMap.B1_FLOOR, 35.5); // 지하 작업실 한가운데에 가만히
+            at(MOM, 3.0, 0, 27.0);                  // 엄마는 1층 홀 구석
+            t += 100;
+            phase.tick(t);
+            phase.chasers().stream().filter(EscapeChase.Chaser::isDoctor).filter(c -> c.active).forEach(c -> levelsSeen.add(c.level()));
+            caught = all.contains(Protocol.escapeCaught(DAD));
+        }
+        assertTrue(caught, "박사(또는 인형)가 지하까지 쫓아와 잡는다");
+        assertEquals(0, phase.keyHolder(), "열쇠는 제자리로");
+        assertTrue(all.contains(Protocol.keyState(0)));
+        assertTrue(all.stream().anyMatch(l -> l.startsWith("FDOLL|1|" + EscapeRules.FDOLL_GONE)), "광란이 끝나 박사를 치움");
+        assertFalse(phase.chase().isFrenzy());
+    }
+
+    @Test
+    void afterCatchNobodyIsCaughtAgainDuringScare() {
+        phase.setChaseEnabled(true);
+        long t = 0;
+        phase.tick(t);
+        t += EscapeRules.CHASE_GRACE_MS;
+        EscapeChase.Chaser rabbit = phase.chasers().stream().filter(c -> c.spawn.id() == 2).findFirst().orElseThrow();
+        boolean caught = false;
+        for (int i = 0; i < 400 && !caught; i++) {
+            at(MOM, rabbit.spawn.x() + 1.5, 0, rabbit.spawn.z()); // 토끼 인형 바로 옆
             t += 100;
             phase.tick(t);
             caught = all.contains(Protocol.escapeCaught(MOM));
         }
-        assertTrue(caught, "같은 방에 서 있으면 박사에게 잡힌다");
-        assertEquals(0, phase.keyHolder(), "열쇠는 제자리로");
-        assertTrue(all.contains(Protocol.keyState(0)));
-        // 잡힌 뒤 잠깐은 아무도 움직이지 않는다
-        EscapeChase.Chaser doctor = phase.chasers().get(0);
-        assertEquals(38.5, doctor.x, 1e-9);
-        int before = (int) all.stream().filter(l -> l.startsWith("ESCAPE_CAUGHT")).count();
-        for (int i = 0; i < 10; i++) {
-            at(MOM, 38.5, 0, 6.5);
+        assertTrue(caught, "인형 옆에 서 있으면 잡힘");
+        long count = all.stream().filter(l -> l.startsWith("ESCAPE_CAUGHT")).count();
+        for (int i = 0; i < (EscapeRules.CAUGHT_SCARE_MS + EscapeRules.AFTER_CAUGHT_REST_MS) / 100 - 2; i++) {
+            at(MOM, rabbit.spawn.x() + 0.3, 0, rabbit.spawn.z());
             t += 100;
             phase.tick(t);
         }
-        assertEquals(before, all.stream().filter(l -> l.startsWith("ESCAPE_CAUGHT")).count(), "점프스케어 동안 또 안 잡힘");
+        assertEquals(count, all.stream().filter(l -> l.startsWith("ESCAPE_CAUGHT")).count(), "점프스케어·쉬는 동안 또 안 잡힘");
     }
 
     @Test
-    void chasersDoNotFollowPlayerOnOtherFloor() {
+    void calmDollsDoNotSeePlayerOnOtherFloor() {
         phase.setChaseEnabled(true);
         long t = 0;
         phase.tick(t);
@@ -289,18 +336,29 @@ class EscapePhaseTest {
             phase.tick(t);
         }
         for (EscapeChase.Chaser c : phase.chasers()) {
-            if (c.level() == EscapeMap.B1) assertEquals(EscapeChase.Mode.WANDER, c.mode, "지하 인형은 위층 사람을 못 봄");
+            if (c.active && c.level() == EscapeMap.B1) assertEquals(EscapeChase.Mode.WANDER, c.mode, "지하 인형은 위층 사람을 못 봄");
         }
+    }
+
+    @Test
+    void doctorPathUsesStairsBetweenFloors() {
+        EscapeChase chase = phase.chase();
+        List<int[]> path = chase.findPath(EscapeMap.F1, 38.5, 6.5, EscapeMap.B1, 13.5, 33.5, true); // 사장실 → 지하 작업실
+        assertFalse(path.isEmpty());
+        assertTrue(path.stream().anyMatch(c -> EscapeMap.get().zone(c[0], c[1], c[2]) == EscapeMap.Zone.STAIR), "계단을 지난다");
+        assertEquals(EscapeMap.B1, path.get(path.size() - 1)[0]);
+        // 인형은 계단을 못 써서 길이 없다
+        assertTrue(chase.findPath(EscapeMap.F1, 38.5, 6.5, EscapeMap.B1, 13.5, 33.5, false).isEmpty());
     }
 
     @Test
     void pathFindingGoesAroundWalls() {
         EscapeChase chase = phase.chase();
-        List<int[]> path = chase.findPath(EscapeMap.F1, 38.5, 6.5, 10.5, 20.5); // 사장실 → 홀
+        List<int[]> path = chase.findPath(EscapeMap.F1, 38.5, 6.5, EscapeMap.F1, 10.5, 20.5, false); // 사장실 → 홀
         assertFalse(path.isEmpty());
-        for (int[] c : path) assertTrue(chase.isFree(EscapeMap.F1, c[0], c[1]));
+        for (int[] c : path) assertTrue(chase.isFree(c[0], c[1], c[2]));
         int[] last = path.get(path.size() - 1);
-        assertTrue(Math.abs(last[0] - 10) <= 2 && Math.abs(last[1] - 20) <= 2);
+        assertTrue(Math.abs(last[1] - 10) <= 2 && Math.abs(last[2] - 20) <= 2);
     }
 
     private void openDoorByMom() {

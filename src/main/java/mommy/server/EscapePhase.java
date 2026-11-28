@@ -29,7 +29,8 @@ import mommy.common.escape.FpsState;
  *                      그 사람이 든다 → KEY_STATE|playerId
  *   DOOR_OPEN        → 열쇠를 든 사람이 출구 문에서 DOOR_OPEN_RADIUS 안(1층)이면 → EXIT_STATE|1
  *   playerLeft       → 그 사람이 열쇠를 들고 있었으면 제자리로 (KEY_STATE|0). 남은 사람이 모두 나간 상태면 끝
- *   tick(2단계)      → 인형·해피 박사 추격 (EscapeChase)
+ *   tick             → 인형·해피 박사 추격 (EscapeChase): 열쇠 전엔 인형 셋이 느리게, 열쇠를 집으면 광란(박사 등장).
+ *                      누가 잡히면 ESCAPE_CAUGHT → 둘 다 시작 자리, 열쇠 제자리(KEY_STATE|0), 문 다시 잠김(EXIT_STATE|0)
  *
  * 스레드: 동기화하지 않는다. Room 처럼 락을 쥔 쪽에서 부른다 (Room 의 메서드는 모두 synchronized).
  * 거리 판정은 클라이언트가 보낸 마지막 FSTATE 로 한다. 이상한 값(NaN, 맵 밖)은 버린다.
@@ -59,6 +60,8 @@ public class EscapePhase {
     private boolean exitOpen;
     private final EscapeChase chase;
     private boolean chaseEnabled = true;
+    /** 마지막 tick 시각 (handle 에는 시각이 안 들어와서 열쇠 집은 시각으로 쓴다) */
+    private long lastNow;
 
     /**
      * @param sendAll      방 안 모두에게 보내기
@@ -74,7 +77,7 @@ public class EscapePhase {
         this.chase = new EscapeChase(map, new Random(mix(seed + 1)));
     }
 
-    /** 2단계 추격을 켜고 끈다 (기본 켬). 끄면 tick 이 아무것도 하지 않는다 */
+    /** 추격을 켜고 끈다 (기본 켬, 테스트·혼자 시험용). 끄면 tick 이 아무것도 하지 않는다 */
     public void setChaseEnabled(boolean on) {
         chaseEnabled = on;
     }
@@ -115,10 +118,13 @@ public class EscapePhase {
         return true;
     }
 
-    /** 서버 타이머 (Room 의 0.1초 tick). 2단계 추격 */
+    /** 서버 타이머 (Room 의 0.1초 tick): 인형·박사 추격 */
     public void tick(long nowMs) {
+        lastNow = nowMs;
         if (!running || !chaseEnabled) return;
-        EscapeChase.Event ev = chase.tick(nowMs, last, players);
+        Set<Integer> inside = new LinkedHashSet<>(players);
+        inside.removeAll(escaped);
+        EscapeChase.Event ev = chase.tick(nowMs, last, inside);
         for (String line : chase.takeMessages()) sendAll.accept(line);
         if (ev != null && ev.caughtPlayerId() != 0) caught(ev.caughtPlayerId());
     }
@@ -131,6 +137,7 @@ public class EscapePhase {
         log("나감: " + playerId);
         if (keyHolder == playerId) {
             keyHolder = 0;
+            chase.keyReturned();
             if (running) sendAll.accept(Protocol.keyState(0));
         }
         if (players.isEmpty()) {
@@ -179,8 +186,9 @@ public class EscapePhase {
             return;
         }
         keyHolder = playerId;
-        log("열쇠 주움: " + playerId);
+        log("열쇠 주움: " + playerId + " → 곧 광란 (박사 등장)");
         sendAll.accept(Protocol.keyState(playerId));
+        if (chaseEnabled) chase.keyPicked(playerId, lastNow);
     }
 
     private void onDoorOpen(int playerId) {
@@ -201,7 +209,7 @@ public class EscapePhase {
         sendAll.accept(Protocol.exitState(true));
     }
 
-    /** 2단계: 누가 잡힘 → 둘 다 시작 자리로, 열쇠는 제자리로, 문은 다시 잠김 */
+    /** 누가 잡힘 → 둘 다 시작 자리로, 열쇠는 제자리로, 문은 다시 잠김 (추격자는 EscapeChase 가 조용한 상태로 되돌림) */
     private void caught(int playerId) {
         log("잡힘: " + playerId + " → 둘 다 처음 자리로, 열쇠 제자리");
         sendAll.accept(Protocol.escapeCaught(playerId));
@@ -272,7 +280,7 @@ public class EscapePhase {
         return Set.copyOf(escaped);
     }
 
-    /** 지금 인형들 (2단계, 테스트용 복사본) */
+    /** 지금 추격자들 (테스트용 복사본) */
     List<EscapeChase.Chaser> chasers() {
         return new ArrayList<>(chase.chasers());
     }
