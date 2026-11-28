@@ -94,6 +94,12 @@ final class UiTestSupport {
 
     /** 사용자 행동을 기록만 하는 가짜 컨트롤러 */
     static class RecordingActions implements UserActions {
+        // 대개편: 정상 단계의 [F]
+        @Override
+        public void summitKey() {
+            calls.add("summitKey");
+        }
+
         final List<String> calls = new ArrayList<>();
         final List<SceneId> finished = new ArrayList<>();
 

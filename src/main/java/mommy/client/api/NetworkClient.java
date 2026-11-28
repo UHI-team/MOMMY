@@ -107,4 +107,17 @@ public interface NetworkClient {
     /** FALL_OUT|세이브포인트 */
     default void sendFallOut(int savePoint) {
     }
+
+    // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
+    /** HAMMER_PICK (F: 큰 망치 줍기) */
+    default void sendHammerPick() {
+    }
+
+    /** HAMMER_DROP|x|y (F: 큰 망치를 이 자리에 내려놓기, m) */
+    default void sendHammerDrop(double x, double y) {
+    }
+
+    /** POT_HIT (큰 망치로 내 항아리를 세게 내려침) */
+    default void sendPotHit() {
+    }
 }

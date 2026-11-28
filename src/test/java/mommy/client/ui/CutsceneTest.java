@@ -66,7 +66,7 @@ class CutsceneTest {
             assertNotNull(img);
             save(img, "art_" + art.name().toLowerCase(Locale.ROOT));
             double b = brightness(img, 0, 0, 960, 540);
-            if (art != SceneArt.Art.BLACK) assertTrue(b > 6, art + " 너무 어두움: " + b);
+            if (art != SceneArt.Art.BLACK && art != SceneArt.Art.DOOR_DARK) assertTrue(b > 6, art + " 너무 어두움: " + b); // 둘은 일부러 어둠
             System.out.println("[art] " + art + " " + ms + "ms, 밝기 " + Math.round(b));
         }
     }

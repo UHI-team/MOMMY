@@ -18,7 +18,8 @@ import mommy.common.SceneId;
 
 /**
  * 게임 진행 테스트 (protocol.md 3장 상태 기계): 컷신 동기화, STATE 중계, 체크포인트 스토리,
- * 정상 → CLEAR → 엔딩 → GAME_OVER, 게임 중 나가기·끊김, 채팅. (끌어올려주기는 HelpTest)
+ * 대개편 흐름(정상 → 큰 망치로 항아리 깨기 → DOOR → 3D 탈출(임시 EscapePhase) → CLEAR → 엔딩 → GAME_OVER),
+ * 게임 중 나가기·끊김, 채팅. (끌어올려주기는 HelpTest, 정상 망치 규칙은 SummitTest)
  *
  * 담당: 서버팀
  */
@@ -141,8 +142,9 @@ class GameFlowTest extends ServerTestBase {
         waitScene(SceneId.STORY_3, a, b);
     }
 
+    /** 대개편 흐름 끝까지: 서버 타이머가 실제로 돌면서 DOOR 를 보낸다 (SUMMIT_DOOR_DELAY_MS 기다림) */
     @Test
-    void summitClearEndingEpilogueGameOver() throws Exception {
+    void summitDoorEscapeEndingGameOver() throws Exception {
         TestClient a = login("허윤");
         TestClient b = login("이성수");
         TestClient lobby = login("구경꾼");
@@ -152,21 +154,39 @@ class GameFlowTest extends ServerTestBase {
         int summit = GameConfig.SUMMIT_INDEX;
         a.send(Protocol.checkpoint(summit));
         a.waitFor(Protocol.CHECKPOINT, m -> m.intArg(1) == summit);
-        // 한 명만 정상이면 CLEAR 없음. 아래 체크포인트 스토리도 b 가 안 왔으니 없음.
-        assertTrue(a.sync().stream().noneMatch(m -> m.is(Protocol.CLEAR) || m.is(Protocol.SCENE_PLAY)));
+        // 한 명만 정상이면 정상 단계 없음. 아래 체크포인트 스토리도 b 가 안 왔으니 없음.
+        assertTrue(a.sync().stream().noneMatch(m -> m.is(Protocol.SUMMIT_START) || m.is(Protocol.CLEAR)
+                || m.is(Protocol.SCENE_PLAY)));
 
         b.send(Protocol.checkpoint(summit));
         for (TestClient c : List.of(a, b)) {
             c.waitFor(Protocol.CHECKPOINT, m -> m.intArg(0) == b.id && m.intArg(1) == summit);
-            Message clear = c.next();
-            assertEquals(Protocol.CLEAR, clear.command());
-            assertTrue(clear.longArg(0) >= 0);
-            assertScene(c.next(), SceneId.ENDING); // CLEAR 바로 다음 (스토리는 건너뜀)
+            // 바로 정상 단계 (스토리는 건너뜀, 대개편: CLEAR 는 탈출 뒤로 미룸)
+            assertEquals(Protocol.summitStart(GameConfig.SUMMIT_HAMMER_X, GameConfig.SUMMIT_HAMMER_Y), c.next().raw());
         }
 
-        bothDone(SceneId.ENDING, a, b);
-        waitScene(SceneId.EPILOGUE, a, b);
-        bothDone(SceneId.EPILOGUE, a, b);
+        // 정상 단계: a 가 줍고 깨고 내려놓음 → b 가 줍고 깸 (STATE 도 계속 중계됨)
+        SummitSteps.breakBoth(a, b);
+        for (TestClient c : List.of(a, b)) {
+            Message door = c.waitFor(Protocol.SCENE_PLAY, m -> true, GameConfig.SUMMIT_DOOR_DELAY_MS + 2000);
+            assertScene(door, SceneId.DOOR);
+        }
+
+        // DOOR 를 둘 다 보면 3D 탈출 (임시 EscapePhase: ESCAPE_START|0|0|0, DOOR_OPEN 이면 바로 탈출)
+        bothDone(SceneId.DOOR, a, b);
+        for (TestClient c : List.of(a, b)) {
+            c.waitFor(Protocol.SCENE_PROGRESS, m -> m.intArg(1) == 2);
+            assertEquals("ESCAPE_START|0|0|0", c.next().raw());
+        }
+        a.send("DOOR_OPEN");
+        for (TestClient c : List.of(a, b)) {
+            Message clear = c.next();
+            assertEquals(Protocol.CLEAR, clear.command(), "탈출하면 CLEAR (걸린 시간)");
+            assertTrue(clear.longArg(0) >= 0);
+            assertScene(c.next(), SceneId.ENDING); // CLEAR 바로 다음
+        }
+
+        bothDone(SceneId.ENDING, a, b); // 대개편: 에필로그 없음, 엔딩이 마지막
         for (TestClient c : List.of(a, b)) {
             c.waitFor(Protocol.SCENE_PROGRESS, m -> m.intArg(1) == 2);
             assertEquals(Protocol.GAME_OVER, c.next().command());
@@ -204,8 +224,7 @@ class GameFlowTest extends ServerTestBase {
         bothDone(SceneId.STORY_3, a, b);
         for (TestClient c : List.of(a, b)) {
             c.waitFor(Protocol.CLIMB_START);
-            assertEquals(Protocol.CLEAR, c.next().command());
-            assertScene(c.next(), SceneId.ENDING);
+            assertEquals(Protocol.SUMMIT_START, c.next().command()); // 대개편: CLEAR·ENDING 대신 정상 단계
         }
     }
 

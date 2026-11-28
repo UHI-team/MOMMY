@@ -64,4 +64,8 @@ public interface UserActions {
     /** 인형 연타 중 스페이스 한 번 (12주차) */
     default void mash() {
     }
+
+    /** 대개편: 정상 단계에서 [F] (큰 망치 줍기 / 내려놓기. 무엇을 할지는 컨트롤러가 SummitState 로 정한다) */
+    default void summitKey() {
+    }
 }

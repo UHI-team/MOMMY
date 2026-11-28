@@ -50,6 +50,13 @@ import mommy.common.Role;
  *            그 뒤 몸 기준점 y 가 세이브 포인트 y − 1.5 m 아래로 가면 onFellOut(세이브 포인트) 한 번. 다시 디디면 초기화.
  *   되돌리기: respawnAt(cp) → 그 체크포인트(0 = 시작) 위에 세우고 속도 0, 도착 기록 = cp, 정상 고정 풀기.
  *
+ * ── 대개편: 정상의 큰 망치 ─────────────────────────────────────
+ *   정상 단계 : setSummitPlay(true) (서버 SUMMIT_START) → 정상 고정을 풀고 정상 평지 위에서 다시 움직인다.
+ *              평지보다 SUMMIT_FALL_M 넘게 아래로 떨어지면 정상 자리에 다시 세운다(떨어져서 다시 오르는 일 없게).
+ *   큰 망치   : setBigHammer(true) (서버 HAMMER_STATE) → 마우스를 늦게 따라오고(BIG_FOLLOW) 조금 처지게(BIG_SAG) 해서 무겁게.
+ *              원본 프레임마다 PotSmash 로 "망치 머리가 항아리 구역에 세게 들어왔는지" 보고, 그러면 onPotSmash(세기).
+ *   깨짐      : setPotBroken(true) (서버 POT_STATE) → 그 자리에 서서 계산을 멈춘다(항아리 밖으로 나온 모습은 화면이 그림).
+ *
  * ── 마우스 ───────────────────────────────────────────────────
  *   원본 마우스 좌표 = 무대(480 x 360) 가운데 기준 위치 = "망치 쥔 점에서 망치 머리로 가고 싶은 곳".
  *   패널에서 원본 1 px = 패널 높이 / 360 화면 px 로 보고
@@ -92,9 +99,9 @@ public class PotClimbGame implements ClimbGame {
     private record SwitchEvent(String deviceId, boolean pressed) {
     }
 
-    /** 한 틱에서 생긴 일 (락 밖에서 콜백을 부르려고 모아 둔다). 스위치 사건은 따로 switchQueue 에 */
-    private record TickResult(List<Integer> checkpoints, List<SoundEvent> sounds, List<Integer> fellOut) {
-        static final TickResult EMPTY = new TickResult(List.of(), List.of(), List.of());
+    /** 한 틱에서 생긴 일 (락 밖에서 콜백을 부르려고 모아 둔다). 스위치 사건은 따로 switchQueue 에. smashes = 항아리 내려친 세기 */
+    private record TickResult(List<Integer> checkpoints, List<SoundEvent> sounds, List<Integer> fellOut, List<Double> smashes) {
+        static final TickResult EMPTY = new TickResult(List.of(), List.of(), List.of(), List.of());
     }
 
     // ---- 루프 스레드 제어 (lock 으로 보호) ----
@@ -213,6 +220,10 @@ public class PotClimbGame implements ClimbGame {
             prevSnap = curSnap;
             map = m;
             devicesOnView = Set.of();
+            summitPlay = false;
+            bigHammer = false;
+            potBroken = false;
+            smash.reset();
             publishLocked(1);
         }
         flushSwitches();
@@ -386,9 +397,12 @@ public class PotClimbGame implements ClimbGame {
         List<Integer> checkpoints = new ArrayList<>(1);
         List<SoundEvent> sounds = new ArrayList<>(2);
         List<Integer> fellOut = new ArrayList<>(1);
+        List<Double> smashes = new ArrayList<>(1);
         int phase = (int) (loopTick % LOOP_TICKS_PER_FRAME);
         loopTick++;
-        if (phase == 0 && !atSummit) {
+        // 정상에 도착하면 멈춰 상대를 기다린다. 정상 단계(summitPlay)에서는 다시 움직이고, 항아리가 깨지면 멈춘다
+        boolean frozen = (atSummit && !summitPlay) || potBroken;
+        if (phase == 0 && !frozen) {
             // ② 원본 프레임 하나
             prevSnap = curSnap;
             climber.setReach(helpReach, helpHeavy);
@@ -399,6 +413,7 @@ public class PotClimbGame implements ClimbGame {
                 climber.hang(a[0] * ScratchClimber.PX_PER_M, a[1] * ScratchClimber.PX_PER_M);
             } else {
                 double[] m = currentStageMouse();
+                if (bigHammer) m = heavyMouse(m); // 대개편: 큰 쇠망치는 무겁게
                 climber.frame(m[0], m[1]);
             }
             climber.drainEvents((name, s) -> sounds.add(new SoundEvent(name, s)));
@@ -406,13 +421,87 @@ public class PotClimbGame implements ClimbGame {
             tagMaterials(sounds, curSnap);
             checkCheckpointsLocked(checkpoints);
             if (!atSummit) checkFallOutLocked(fellOut);
+            if (summitPlay) summitSafetyLocked();
+            if (bigHammer && !potBroken) checkSmashLocked(smashes);
             outOfBoundsCheckLocked();
         }
         // ③ 버튼·발판 (틱마다, 보간하지 않은 실제 자리로)
         checkSwitchesLocked();
         // ④ 두 원본 프레임 사이를 보간해서 내놓기 (phase 0 → 가운데, 1 → 지금 프레임)
         publishLocked((phase + 1) / (double) LOOP_TICKS_PER_FRAME);
-        return new TickResult(checkpoints, sounds, fellOut);
+        return new TickResult(checkpoints, sounds, fellOut, smashes);
+    }
+
+    // ---- 대개편: 정상의 큰 망치 ----
+    /** 정상 단계: 정상 평지에서 다시 움직임 */
+    private volatile boolean summitPlay;
+    /** 큰 쇠망치를 들었는지 */
+    private volatile boolean bigHammer;
+    /** 내 항아리가 깨졌는지 (깨지면 멈춤) */
+    private volatile boolean potBroken;
+    /** 큰 망치일 때 마우스를 늦게 따라가는 무대 좌표 (lock 안에서만). null 이면 아직 없음 */
+    private double[] heavyMouse;
+    /** 항아리 내려치기 판정 (lock 안에서만) */
+    private final PotSmash smash = new PotSmash();
+    /** 큰 망치: 무대 마우스 좌표를 한 프레임에 남은 거리의 이만큼만 따라간다 (작을수록 무거움) */
+    static final double BIG_FOLLOW = 0.5;
+    /** 큰 망치: 무게로 망치 목표가 처지는 양 (무대 px) */
+    static final double BIG_SAG = 12;
+    /** 정상 단계: 정상 높이보다 이만큼(m) 넘게 아래로 떨어지면 정상 자리로 되돌린다 */
+    static final double SUMMIT_FALL_M = 1.5;
+
+    @Override
+    public void setSummitPlay(boolean on) {
+        summitPlay = on;
+    }
+
+    @Override
+    public void setBigHammer(boolean holding) {
+        synchronized (lock) {
+            if (holding && !bigHammer) {
+                heavyMouse = null;
+                smash.reset();
+            }
+            bigHammer = holding;
+        }
+    }
+
+    @Override
+    public void setPotBroken(boolean broken) {
+        potBroken = broken;
+    }
+
+    /** 큰 망치를 들었는지 (그림·테스트용) */
+    public boolean isBigHammer() {
+        return bigHammer;
+    }
+
+    /** 큰 망치: 마우스 목표를 늦게 따라가고 조금 처지게 (lock 안) */
+    private double[] heavyMouse(double[] m) {
+        if (heavyMouse == null) heavyMouse = m.clone();
+        heavyMouse[0] += (m[0] - heavyMouse[0]) * BIG_FOLLOW;
+        heavyMouse[1] += (m[1] - heavyMouse[1]) * BIG_FOLLOW;
+        return new double[]{heavyMouse[0], heavyMouse[1] - BIG_SAG};
+    }
+
+    /** 원본 프레임마다: 망치 머리가 항아리 구역으로 세게 들어왔으면 세기를 모아 둔다 (lock 안) */
+    private void checkSmashLocked(List<Double> out) {
+        double px = ScratchClimber.PX_PER_M;
+        double k = smash.frame(curSnap.px() / px, curSnap.py() / px, prevSnap.hx() / px, prevSnap.hy() / px,
+                curSnap.hx() / px, curSnap.hy() / px, System.currentTimeMillis());
+        if (k > 0) out.add(k);
+    }
+
+    /** 정상 단계: 정상 평지 아래로 떨어지면 정상 체크포인트 자리에 다시 세운다 (lock 안) */
+    private void summitSafetyLocked() {
+        MapData.Checkpoint top = map.checkpoint(GameConfig.SUMMIT_INDEX);
+        if (top == null) return;
+        if (climber.playerY() / ScratchClimber.PX_PER_M < top.y() - SUMMIT_FALL_M) {
+            freezeAtSummitLocked(top); // 서 있는 자리를 찾아 세운다 (summitPlay 라 계속 움직일 수 있다)
+            climber.snapCamera();
+            curSnap = climber.snapshot();
+            prevSnap = curSnap;
+        }
     }
 
     // ---- 12주차 후반: 망치 내밀어 끌어올리기 ----
@@ -508,6 +597,12 @@ public class PotClimbGame implements ClimbGame {
                 System.err.println("[game] 게임오버 콜백 처리 중 오류: " + e);
                 e.printStackTrace();
             }
+            try {
+                for (double k : r.smashes()) l.onPotSmash(k);
+            } catch (RuntimeException e) {
+                System.err.println("[game] 항아리 내려치기 콜백 처리 중 오류: " + e);
+                e.printStackTrace();
+            }
         }
         BiConsumer<String, Double> sh = soundHook;
         if (sh != null) {
@@ -597,7 +692,7 @@ public class PotClimbGame implements ClimbGame {
      * 떨어짐 판정도 새로 시작한다(옮겨진 곳에서 다시 땅을 디딜 때부터).
      */
     private void teleportLocked(double x, double y) {
-        if (climber == null || atSummit) return; // 정상에서는 상대를 기다리며 고정
+        if (climber == null || (atSummit && !summitPlay)) return; // 정상에서는 상대를 기다리며 고정 (정상 단계에서는 움직임)
         double px = ScratchClimber.PX_PER_M;
         climber.teleport(x * px, y * px);
         curSnap = climber.snapshot();

@@ -21,7 +21,7 @@ import mommy.common.SceneId;
  * 미리보기용 가짜 컨트롤러. 서버 없이 화면 흐름 전체를 눌러 볼 수 있게
  * 서버가 했을 법한 응답을 흉내 낸다.
  *   접속 → 로비 → 방 만들기(상대 "이성수"가 1.5초 뒤 들어와 아빠를 고름) → 준비 → 컷신 3개 → 등반
- *   → 체크포인트마다 기억 조각 컷신 → 정상 → CLEAR → 엔딩·에필로그 → 대기실
+ *   → 체크포인트마다 기억 조각 컷신 → 정상 → 닫힌 문(DOOR) → (3D 탈출은 미리보기에 없음) → CLEAR → 슬픈 엔딩 → 대기실
  * 12주차 흉내: 박사의 인형 추격(초당 10번 위치) → 붙잡힘 → 스페이스 연타(상대도 초당 6번쯤 같이 누름)
  *   → 성공(밀어냄) / 실패(PUSHED 컷신 → 맨 처음으로), 떨어져서 게임오버 → 3초 뒤 리스폰
  * 진짜 게임에서는 팀장의 ClientController 가 이 역할을 한다.
@@ -189,8 +189,11 @@ public class PreviewActions implements UserActions, ClimbListener {
                     ui.showRespawn(0);
                     climb();
                 }
-                case ENDING -> play(SceneId.EPILOGUE);
-                case EPILOGUE -> {
+                case DOOR -> { // 대개편: 진짜 게임은 여기서 3D 탈출. 미리보기는 탈출한 셈 치고 바로 엔딩
+                    ui.showClear(System.currentTimeMillis() - climbStart);
+                    later(1500, () -> play(SceneId.ENDING));
+                }
+                case ENDING -> {
                     inGame = false;
                     myReady = false;
                     game.shutdown();
@@ -347,9 +350,8 @@ public class PreviewActions implements UserActions, ClimbListener {
             MapData.Checkpoint cp = map != null ? map.checkpoint(index) : null;
             ui.showNotice("내가 " + (cp != null ? cp.label() : "체크포인트 " + index) + "에 도착했다");
             if (index == GameConfig.SUMMIT_INDEX) {
-                game.pause();
-                ui.showClear(System.currentTimeMillis() - climbStart);
-                later(3500, () -> play(SceneId.ENDING));
+                game.pause(); // 대개편: 진짜 게임은 정상에서 큰 망치로 항아리를 깬다 (미리보기는 바로 문으로)
+                later(3500, () -> play(SceneId.DOOR));
             } else if (SceneId.storyFor(index) != null) {
                 later(1200, () -> play(SceneId.storyFor(index)));
             }

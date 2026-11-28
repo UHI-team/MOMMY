@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import mommy.common.GameConfig;
+import mommy.common.Message;
 import mommy.common.PlayerState;
 import mommy.common.Protocol;
 import mommy.common.Role;
@@ -20,7 +21,9 @@ import mommy.common.SceneId;
  * 진행 단계(Phase), 자세한 그림은 docs/server.md:
  *   WAITING ─두 명 준비─▶ CUTSCENE(PROLOGUE → PIZZERIA → FALL) ─▶ CLIMBING
  *   CLIMBING ─둘 다 체크포인트 k─▶ CUTSCENE(STORY_k) ─▶ CLIMBING
- *   CLIMBING ─둘 다 정상─▶ CLEAR ▶ CUTSCENE(ENDING → EPILOGUE) ─▶ GAME_OVER ▶ WAITING
+ *   CLIMBING ─둘 다 정상─▶ SUMMIT (큰 망치로 자기 항아리 깨기, SummitPhase)
+ *   SUMMIT ─둘 다 깸─▶ CUTSCENE(DOOR) ─▶ ESCAPE (3D 1인칭 탈출, EscapePhase)
+ *   ESCAPE ─탈출─▶ CLEAR ▶ CUTSCENE(ENDING) ─▶ GAME_OVER ▶ WAITING          (대개편: EPILOGUE 없앰)
  *   (12주차) CLIMBING ─연타 실패─▶ CUTSCENE(PUSHED) ─▶ RESPAWN|0 ▶ CLIMBING
  *   (12주차) CLIMBING ─FALL_OUT─▶ GAMEOVER(3초) ─▶ RESPAWN|cp ▶ CLIMBING
  *
@@ -29,6 +32,7 @@ import mommy.common.SceneId;
  *     두 플레이어의 UserService 스레드와 서버 타이머 스레드가 같은 방을 동시에 건드리기 때문이다.
  *   - 메시지도 락을 쥔 채 보낸다. 그래서 두 사람이 받는 메시지 순서가 항상 같다
  *     (예: CLEAR 다음에 SCENE_PLAY|ENDING 이 끼어들기 없이 온다).
+ *   - 정상 단계(SummitPhase)·탈출 단계(EscapePhase)는 따로 뺀 클래스이고, 이 방의 락 안에서만 불린다.
  *   - 이 클래스는 GameServer 도, 다른 방도 부르지 않는다.
  *     락은 "서버 → 방 → 사용자 송신" 순서로만 잡히고 거꾸로 잡는 곳이 없어서 데드락이 생기지 않는다.
  *
@@ -48,7 +52,11 @@ public class Room {
         /** 등반 중: STATE 중계, 체크포인트, 협동 장치, 박사의 인형·연타, 끌어올려주기 */
         CLIMBING,
         /** 12주차: 떨어져서 게임오버 화면 중. GAMEOVER_SCREEN_MS 뒤 RESPAWN → CLIMB_START */
-        GAMEOVER
+        GAMEOVER,
+        /** 대개편: 둘 다 정상. 큰 망치 하나로 차례로 자기 항아리 깨기 (SummitPhase). STATE 는 계속 중계 */
+        SUMMIT,
+        /** 대개편: DOOR 컷신 뒤 3D 1인칭 탈출 (EscapePhase) */
+        ESCAPE
     }
 
     /**
@@ -125,8 +133,12 @@ public class Room {
     private SceneId currentScene;
     /** 첫 CLIMB_START 를 보낸 시각. 아직이면 -1. CLEAR 의 걸린 시간 계산에 쓴다(RESPAWN 해도 그대로). */
     private long climbStartedAt = -1;
-    /** 둘 다 정상에 도착해서 CLEAR 를 보냈는지 */
+    /** 둘 다 정상에 도착해서 정상 단계(SUMMIT)로 넘어갔는지 (그 뒤로 CHECKPOINT 는 안 받음) */
     private boolean cleared;
+    /** 대개편: 정상 단계 (SUMMIT 일 때만, 아니면 null) */
+    private SummitPhase summit;
+    /** 대개편: 3D 탈출 단계 (ESCAPE 일 때만, 아니면 null) */
+    private EscapePhase escape;
     /** 재생한 체크포인트 스토리 중 가장 높은 번호 (0 = 아직 없음). RESPAWN 해도 그대로 → 본 스토리는 다시 안 튼다 */
     private int lastStoryPlayed;
 
@@ -252,6 +264,8 @@ public class Room {
                 removeDoll(Protocol.GONE_RESET, now()); // 나간 사람은 이미 목록에서 빠져서 남은 사람에게만 감
             }
             endHelp("나감"); // 끌어올리기 중이었으면 남은 사람 화면에서도 망치·매달림을 풀게
+            if (summit != null) summit.playerLeft(me.id());
+            if (escape != null) escape.playerLeft(me.id());
             backToWaiting();
         }
         if (players.isEmpty()) {
@@ -379,6 +393,8 @@ public class Room {
         mash = null;
         devices.clear();
         help = null;
+        summit = null;
+        escape = null;
         stateCount = 0;
         sendAll(Protocol.start(id));
         playScene(SceneId.PROLOGUE);
@@ -387,7 +403,7 @@ public class Room {
     /**
      * 컷신 하나를 두 사람에게 동시에 재생시킨다.
      * 인형이 나와 있었으면 먼저 물러가게 한다(DOLL_GONE|id|ESCAPED): 체크포인트 스토리는 둘 다 세이브 포인트에
-     * 도착했다는 뜻이고, ENDING 은 둘 다 정상이다. (연타 실패 뒤의 PUSHED 는 이미 인형을 치운 뒤에 부른다.)
+     * 도착했다는 뜻이다. (연타 실패 뒤의 PUSHED 는 이미 인형을 치운 뒤에 부른다. 정상 단계에 들어가면 인형은 이미 없다.)
      */
     private void playScene(SceneId scene) {
         if (doll != null) {
@@ -447,8 +463,8 @@ public class Room {
                 respawn(0);
                 startClimb(now());
             }
-            case ENDING -> playScene(SceneId.EPILOGUE);
-            case EPILOGUE -> {
+            case DOOR -> startEscape();      // 대개편: 문이 닫힘 → 3D 탈출
+            case ENDING -> {                 // 대개편: 슬픈 엔딩이 마지막 (EPILOGUE 없앰)
                 finishGame();
                 return true;
             }
@@ -487,7 +503,7 @@ public class Room {
             user.sendError(Protocol.ERR_BAD_REQUEST, "체크포인트 번호는 1~" + GameConfig.SUMMIT_INDEX + " 입니다");
             return;
         }
-        // 등반을 시작한 뒤 ~ CLEAR 전까지만 받는다.
+        // 등반을 시작한 뒤 ~ 정상 단계 전까지만 받는다.
         // 스토리 컷신 중에 늦게 도착한 것도 기록은 한다(클라이언트는 처음 도착할 때 한 번만 보내므로).
         if (phase == Phase.WAITING || climbStartedAt < 0 || cleared) {
             return;
@@ -518,13 +534,13 @@ public class Room {
 
     /**
      * 두 사람이 모두 도착한 곳을 보고 다음 단계를 정한다.
-     *   - 둘 다 정상 → CLEAR
+     *   - 둘 다 정상 → 정상 단계 (SUMMIT_START)
      *   - 둘 다 체크포인트 k 이상 → 아직 안 본 가장 높은 스토리 하나만 재생 (그 아래 것은 본 것으로 침)
      */
     private void checkClimbProgress() {
         int lowest = lowestCheckpoint(); // 두 사람 중 덜 올라간 사람의 체크포인트
         if (lowest >= GameConfig.SUMMIT_INDEX) {
-            clear();
+            startSummit();
             return;
         }
         if (GameConfig.CHECKPOINT_STORY_ENABLED) {
@@ -546,16 +562,86 @@ public class Room {
         return lowest == Integer.MAX_VALUE ? 0 : lowest;
     }
 
-    /** 둘 다 정상: CLEAR|걸린ms → SCENE_PLAY|ENDING */
-    private void clear() {
+    // ==================================================================
+    // 대개편: 정상 단계(SUMMIT) → DOOR → 3D 탈출(ESCAPE) → CLEAR → ENDING
+    //   판정은 SummitPhase·EscapePhase 가 하고, 여기서는 단계만 잇는다.
+    // ==================================================================
+
+    /** 둘 다 정상: 인형·끌어올리기를 치우고 정상 단계 시작 (SUMMIT_START). STATE 는 계속 중계한다 */
+    private void startSummit() {
         cleared = true;
+        if (doll != null) {
+            removeDoll(Protocol.GONE_ESCAPED, now()); // 보통은 이미 없다 (쫓기던 사람이 정상에 닿으면 물러감)
+        }
+        endHelp("정상");
+        phase = Phase.SUMMIT;
+        summit = new SummitPhase(this::sendAll, this::refuseHammer, this::lastStateOf, this::allPotsBroken, this::log);
+        summit.start(playerIds());
+    }
+
+    /** HAMMER_PICK / HAMMER_DROP / POT_HIT (정상 단계에서만, 아니면 조용히 버림) */
+    public synchronized void summitMessage(UserService user, Message m) {
+        RoomPlayer me = find(user);
+        if (me == null || phase != Phase.SUMMIT || summit == null) {
+            return;
+        }
+        summit.handle(me.id(), m, now());
+    }
+
+    /** 둘 다 항아리를 깸 (SummitPhase 가 SUMMIT_DOOR_DELAY_MS 뒤에 부름) → SCENE_PLAY|DOOR */
+    private void allPotsBroken() {
+        summit = null;
+        playScene(SceneId.DOOR);
+    }
+
+    /** DOOR 컷신이 끝남 → 3D 탈출 단계 (ESCAPE_START 는 EscapePhase 가 보낸다) */
+    private void startEscape() {
+        phase = Phase.ESCAPE;
+        currentScene = null;
+        escape = new EscapePhase(this::sendAll, this::sendToOthers, this::escaped, dollRandom.nextLong());
+        escape.start(playerIds());
+    }
+
+    /** FSTATE / KEY_PICK / DOOR_OPEN (탈출 단계에서만, 아니면 조용히 버림) */
+    public synchronized void escapeMessage(UserService user, Message m) {
+        RoomPlayer me = find(user);
+        if (me == null || phase != Phase.ESCAPE || escape == null) {
+            return;
+        }
+        escape.handle(me.id(), m);
+    }
+
+    /** 탈출 성공 (EscapePhase 가 부름): CLEAR|첫 CLIMB_START 부터 걸린ms → SCENE_PLAY|ENDING */
+    private void escaped() {
+        escape = null;
         long elapsed = now() - climbStartedAt;
-        log("둘 다 정상 도착! 걸린 시간 " + (elapsed / 1000) + "초");
+        log("탈출 성공! 첫 등반부터 걸린 시간 " + (elapsed / 1000) + "초");
         sendAll(Protocol.clear(elapsed));
         playScene(SceneId.ENDING);
     }
 
-    /** 에필로그까지 끝: GAME_OVER → 대기실(준비 풀림, 역할 유지) → ROOM_STATE */
+    /** 큰 망치 거절은 그 사람에게만 ERROR|HAMMER_INVALID|설명 */
+    private void refuseHammer(int playerId, String text) {
+        RoomPlayer p = findById(playerId);
+        if (p != null) p.user.sendError(Protocol.ERR_HAMMER_INVALID, text);
+    }
+
+    /** playerId 의 마지막 STATE (없으면 null) */
+    private PlayerState lastStateOf(int playerId) {
+        RoomPlayer p = findById(playerId);
+        return p == null ? null : p.lastState;
+    }
+
+    /** 방 안 사람 번호 (들어온 순서) */
+    private List<Integer> playerIds() {
+        List<Integer> ids = new ArrayList<>();
+        for (RoomPlayer p : players) {
+            ids.add(p.id());
+        }
+        return ids;
+    }
+
+    /** 엔딩까지 끝: GAME_OVER → 대기실(준비 풀림, 역할 유지) → ROOM_STATE */
     private void finishGame() {
         log("게임 끝, 대기실로");
         sendAll(Protocol.gameOver());
@@ -572,6 +658,8 @@ public class Room {
         help = null;
         doll = null;
         mash = null;
+        summit = null;
+        escape = null;
         devices.clear();
         for (RoomPlayer p : players) {
             p.ready = false;
@@ -611,11 +699,11 @@ public class Room {
     // ==================================================================
 
     /**
-     * STATE. 등반 중에만 받는다. 마지막 상태와 최고 높이를 기록하고 상대에게만 중계한다
+     * STATE. 등반 중과 정상 단계(SUMMIT)에서 받는다. 마지막 상태와 최고 높이를 기록하고 상대에게만 중계한다
      * (보낸 사람에게는 돌려주지 않음, 맨 앞에 보낸 사람 번호를 붙임).
      */
     public synchronized void state(UserService user, PlayerState s) {
-        if (phase != Phase.CLIMBING) {
+        if (phase != Phase.CLIMBING && phase != Phase.SUMMIT) {
             return; // 컷신·게임오버가 시작된 직후 늦게 도착한 STATE 는 버린다
         }
         RoomPlayer me = find(user);
@@ -731,7 +819,7 @@ public class Room {
         sendAll(Protocol.mashStart(doll.id, doll.target.id(), mash.required, GameConfig.MASH_DURATION_MS));
     }
 
-    /** 필요 횟수를 채움 → MASH_RESULT|1, DOLL_GONE|id|PUSHED, 쿨다운. 미뤄 둔 스토리·CLEAR 판정을 이제 한다. */
+    /** 필요 횟수를 채움 → MASH_RESULT|1, DOLL_GONE|id|PUSHED, 쿨다운. 미뤄 둔 스토리·정상 판정을 이제 한다. */
     private void mashSucceeded(long now) {
         log("연타 성공! " + mashSummary());
         sendAll(Protocol.mashResult(true));
@@ -950,7 +1038,7 @@ public class Room {
     }
 
     // ==================================================================
-    // 서버 타이머 (0.1초마다): 끌어올리기 시간, 박사의 인형·연타 시간·게임오버 화면 시간, STATE 로그 요약
+    // 서버 타이머 (0.1초마다): 끌어올리기 시간, 박사의 인형·연타 시간·게임오버 화면 시간, 정상·탈출 단계, STATE 로그 요약
     // ==================================================================
 
     synchronized void tick(long now) {
@@ -965,6 +1053,12 @@ public class Room {
                     respawn(respawnCheckpoint);
                     startClimb(now);
                 }
+            }
+            case SUMMIT -> {
+                if (summit != null) summit.tick(now); // 둘 다 깨고 잠깐 뒤 DOOR
+            }
+            case ESCAPE -> {
+                if (escape != null) escape.tick(now); // 3D 팀: 추격 등
             }
             default -> {
                 // 대기실·컷신에서는 타이머가 멈춘다
@@ -1134,6 +1228,20 @@ public class Room {
         for (RoomPlayer p : players) {
             p.user.send(message);
         }
+    }
+
+    /** 보낸 사람(playerId)을 뺀 모두에게 (탈출 단계의 FSTATE 중계 등) */
+    private void sendToOthers(int playerId, String message) {
+        for (RoomPlayer p : players) {
+            if (p.id() != playerId) p.user.send(message);
+        }
+    }
+
+    private RoomPlayer findById(int playerId) {
+        for (RoomPlayer p : players) {
+            if (p.id() == playerId) return p;
+        }
+        return null;
     }
 
     private RoomPlayer find(UserService user) {

@@ -234,7 +234,12 @@ public class SwingClientUi implements ClientUi {
     @Override
     public void showClear(long elapsedMs) {
         if (CLIMB.equals(current)) gamePanel.showClear(elapsedMs);
-        else toast.show("CLEAR! 걸린 시간 " + HudPainter.clock(elapsedMs), false);
+        else toast.show("탈출! 걸린 시간 " + HudPainter.clock(elapsedMs), false); // 대개편: CLEAR 는 3D 탈출을 마친 때 온다
+    }
+
+    @Override
+    public void showSummit(mommy.client.api.SummitState summit) {
+        gamePanel.setSummit(summit); // 대개편: 정상의 큰 망치 (그림은 GamePanel·SummitArt)
     }
 
     @Override

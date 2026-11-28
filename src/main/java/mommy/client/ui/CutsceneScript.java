@@ -16,8 +16,14 @@ import mommy.common.SceneId;
  *   추락      인형에서 "마미~", 무서운 얼굴(점프스케어), 인형이 두 사람을 낭떠러지로 민다
  *   떠밀림    (12주차) 등반 중 박사의 인형에게 붙잡혀 연타에 실패 → 인형들이 다시 맨 아래로 밀어 떨어뜨림, 처음부터
  *   기억 1~3  등반 중 바위 틈에서 아들의 흔적을 찾는다 (그림, 사진, 운동화)
- *   엔딩      정상의 아침, 햇빛을 본 인형이 엄마·아빠를 알아본다, 셋이 집으로
- *   에필로그  그날 밤 소리에 깬 엄마, 구석의 인형, "마미~", 어둠
+ *   닫힌 문   (대개편) 정상에서 큰 망치로 항아리를 깨고 나와 가게 뒷문으로 → 문이 쾅 닫힘 → 어둠 속 "마미?" → 인형들과 해피 박사가 달려듦
+ *             (끝나면 3D 1인칭 탈출)
+ *   엔딩      (대개편: 슬픈 엔딩) 가게를 빠져나온 잿빛 새벽, 주저앉아 우는 엄마("우리 준이… 이제 어떡해…"),
+ *             말없이 담배를 피우는 아빠의 눈물 한 방울
+ *   (에필로그는 대개편에서 없앴다)
+ *
+ * 영상 파일(video/장면이름.mp4)이 있으면 영상을 틀고, 없으면 여기 슬라이드를 보여 준다(CutscenePanel).
+ * DOOR.mp4·새 ENDING.mp4 는 영상팀이 만든다. 그 전까지는 아래 슬라이드가 대신 나온다.
  *
  * 담당: 연출·UI팀
  */
@@ -74,19 +80,23 @@ public final class CutsceneScript {
             case STORY_3 -> List.of(
                     Slide.of(Art.MEMORY_SHOE, "작은 운동화 한 짝.\n아들이 그날 신고 나간 신발이었다.", 5200),
                     Slide.of(Art.MEMORY_SHOE, "위에서 희미한 목소리가 들렸다.\n\"마미… 추워…\"", 4800, Sfx.MOMMY));
-            case ENDING -> List.of(
-                    Slide.of(Art.SUNRISE, "마침내 낭떠러지 끝.\n어둠이 걷히고 아침 해가 떠올랐다.", 5400),
-                    Slide.of(Art.DOLL_SUNLIGHT, "햇빛을 받은 인형이 천천히 고개를 들었다.\n\"…엄마? 아빠?\"", 5600),
-                    Slide.of(Art.WALK_HOME, "인형은 아들처럼 두 사람을 기억해 냈다.\n셋은 손을 잡고 집으로 돌아갔다.", 6000));
+            case DOOR -> List.of( // 대개편: 둘 다 항아리를 깸 → 가게 뒷문 → 문이 닫힘 → 3D 탈출로
+                    Slide.of(Art.DOOR_OPEN, "깨진 항아리를 뒤로하고, 두 사람은 처음으로 두 발로 섰다.\n가게 뒷문이 조금 열려 있었다. 준이가 저 안에 있을지도 모른다.", 5600),
+                    new Slide(Art.DOOR_SLAM, "쾅—\n등 뒤에서 문이 닫혔다.", 2600, 0, Sfx.SLAM, false),
+                    Slide.of(Art.DOOR_DARK, "어둠 속 어딘가에서 작은 목소리가 들렸다.\n\"마미?\"", 4200, Sfx.MOMMY),
+                    new Slide(Art.DOOR_RUSH, "", 1600, 0, Sfx.JUMPSCARE, true),
+                    Slide.of(Art.DOOR_RUSH, "인형들과 해피 박사가 어둠 속에서 달려들었다.\n열쇠를 찾아, 이 가게를 빠져나가야 한다.", 4200));
+            case ENDING -> List.of( // 대개편: 슬픈 엔딩 (탈출한 뒤)
+                    Slide.of(Art.END_OUTSIDE, "가게를 빠져나왔을 때, 하늘은 잿빛으로 밝아 오고 있었다.\n둘뿐이었다.", 5600),
+                    Slide.of(Art.END_MOM, "엄마: 우리 준이… 이제 어떡해…", 5600),
+                    Slide.of(Art.END_DAD, "아빠는 아무 말 없이 담배에 불을 붙였다.", 5200),
+                    new Slide(Art.END_TEAR, "", 4200, 1800, null, false),
+                    new Slide(Art.BLACK, "", 3000, 2200, null, false));
             case PUSHED -> List.of( // 12주차: 인형 연타에 실패 → 박사의 인형들이 다시 밀어 떨어뜨림 → 둘 다 맨 처음으로
                     Slide.of(Art.PUSHED_GRAB, "밀어내지 못했다.\n인형들의 차가운 손이 항아리를 움켜쥐었다.", 4200, Sfx.HEARTBEAT),
                     new Slide(Art.PUSHED_SCARE, "", 1500, 0, Sfx.JUMPSCARE, true),
                     Slide.of(Art.PUSHED_FALL, "인형들이 두 사람을 다시 낭떠러지 맨 아래로 밀어 떨어뜨렸다.\n어둠 저편에서 안경 두 알이 하얗게 빛났다.", 5000),
                     Slide.of(Art.PUSHED_BOTTOM, "다시 맨 아래.\n처음부터 올라가야 한다.", 3800));
-            case EPILOGUE -> List.of(
-                    Slide.of(Art.BEDROOM_NIGHT, "그날 밤.\n엄마는 이상한 소리에 잠에서 깼다.", 5000),
-                    Slide.of(Art.BEDROOM_DOLL, "방 구석, 의자 위의 인형이 이쪽을 보고 있었다.\n\"마미~\"", 5600, Sfx.MOMMY),
-                    new Slide(Art.BLACK, "", 4000, 2500, null, false));
         };
     }
 }

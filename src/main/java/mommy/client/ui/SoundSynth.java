@@ -45,6 +45,7 @@ public final class SoundSynth {
             case RING -> phoneRing();
             case SHOVE -> shove();
             case GAMEOVER -> gameOver();
+            case SLAM -> doorSlam();
         };
     }
 
@@ -202,7 +203,8 @@ public final class SoundSynth {
     public static byte[] game(String name, int variant) {
         if ("catch".equals(name)) return jumpscare(); // 붙잡힘 비명 파일(catch1~3.wav)이 없을 때
         int us = name.indexOf('_');
-        if (us > 0 && !name.startsWith("btn") && !name.startsWith("gate") && !name.startsWith("lift") && !name.startsWith("bridge")) {
+        if (us > 0 && !name.startsWith("btn") && !name.startsWith("gate") && !name.startsWith("lift") && !name.startsWith("bridge")
+                && !name.startsWith("hammer") && !name.startsWith("pot")) {
             name = name.substring(0, us); // 재질 소리 파일이 없으면 원래 소리 (hit_metal → hit)
         }
         Random rnd = new Random(name.hashCode() * 31L + variant);
@@ -217,6 +219,11 @@ public final class SoundSynth {
             case "jump" -> grunt(pitch);
             case "fall" -> fallCry();
             case "splash" -> splash(rnd);
+            // 대개편: 정상의 큰 망치·항아리 깨기
+            case "hammer_pick" -> hammerPick(pitch, rnd);
+            case "hammer_drop" -> hammerDrop(pitch, rnd);
+            case "pot_crack" -> potCrack(pitch, rnd);
+            case "pot_break" -> potBreak(rnd);
             default -> knock(0.08, 400 * pitch, rnd, 0.45);
         };
     }
@@ -444,5 +451,93 @@ public final class SoundSynth {
             out[2 * i + 1] = (byte) ((v >> 8) & 0xff);
         }
         return out;
+    }
+
+    // ------------------------------------------------------------------
+    // 대개편: 정상의 큰 망치·항아리 깨기, DOOR 철문 (파일이 없을 때 합성)
+    // ------------------------------------------------------------------
+
+    /** 철문이 쾅: 아주 낮은 쿵 + 쇠 울림 + 복도 메아리 */
+    public static byte[] doorSlam() {
+        int n = samples(1.6);
+        double[] out = new double[n];
+        addThump(out, 0, 1.0);
+        addThump(out, 0.012, 0.8);
+        java.util.Random rnd = new java.util.Random(77);
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double metal = Math.sin(TAU * 96 * t) * 0.6 + Math.sin(TAU * 187 * t) * 0.3 + Math.sin(TAU * 431 * t) * 0.15;
+            double noise = t < 0.05 ? (rnd.nextDouble() * 2 - 1) * (1 - t / 0.05) : 0;
+            out[i] += 0.55 * metal * Math.exp(-t * 4.5) + 0.6 * noise;
+        }
+        return toBytes(echo(out, 0.21, 0.35, 3), 0.9);
+    }
+
+    /** 큰 쇠망치를 듦: 묵직한 쇠 끌림 + 짧은 쨍 */
+    private static byte[] hammerPick(double pitch, Random rnd) {
+        int n = samples(0.45);
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double drag = t < 0.25 ? (rnd.nextDouble() * 2 - 1) * 0.35 * Math.sin(Math.PI * t / 0.25) : 0;
+            double ring = t > 0.22 ? Math.sin(TAU * 610 * pitch * (t - 0.22)) * Math.exp(-(t - 0.22) * 12) : 0;
+            out[i] = drag + 0.6 * ring;
+        }
+        addThump(out, 0.22, 0.5);
+        return toBytes(out, 0.7);
+    }
+
+    /** 큰 쇠망치를 내려놓음: 쿵 + 낮게 울리는 쇠 */
+    private static byte[] hammerDrop(double pitch, Random rnd) {
+        int n = samples(0.5);
+        double[] out = new double[n];
+        addThump(out, 0, 1.0);
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double metal = Math.sin(TAU * 330 * pitch * t) + 0.5 * Math.sin(TAU * 845 * pitch * t);
+            double noise = t < 0.02 ? (rnd.nextDouble() * 2 - 1) * (1 - t / 0.02) : 0;
+            out[i] += 0.45 * metal * Math.exp(-t * 9) + 0.4 * noise;
+        }
+        return toBytes(out, 0.8);
+    }
+
+    /** 항아리에 금이 감: 둔탁한 쿵 + 쩍 갈라지는 높은 잡음 */
+    private static byte[] potCrack(double pitch, Random rnd) {
+        int n = samples(0.42);
+        double[] out = new double[n];
+        addThump(out, 0, 0.9);
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double body = Math.sin(TAU * 240 * pitch * t) * Math.exp(-t * 22);
+            // 쩍: 0.03 초 뒤 잘게 끊기는 잡음 몇 번
+            double crack = 0;
+            for (int k = 0; k < 4; k++) {
+                double s = 0.03 + k * 0.035;
+                if (t > s && t < s + 0.012) crack += (rnd.nextDouble() * 2 - 1) * (1 - (t - s) / 0.012);
+            }
+            out[i] += 0.5 * body + 0.8 * crack;
+        }
+        return toBytes(out, 0.85);
+    }
+
+    /** 항아리가 산산이 깨짐: 큰 쿵 + 옹기 조각들이 흩어지며 부딪히는 소리 */
+    private static byte[] potBreak(Random rnd) {
+        int n = samples(1.2);
+        double[] out = new double[n];
+        addThump(out, 0, 1.0);
+        for (int i = 0; i < samples(0.08); i++) {
+            out[i] += (rnd.nextDouble() * 2 - 1) * (1 - i / (double) samples(0.08)) * 0.9;
+        }
+        for (int k = 0; k < 22; k++) {
+            double start = 0.05 + rnd.nextDouble() * 0.9;
+            double f = 900 + rnd.nextDouble() * 1800;
+            double amp = 0.25 + rnd.nextDouble() * 0.35 * (1 - start);
+            int s0 = samples(start);
+            for (int i = 0; i < samples(0.06) && s0 + i < n; i++) {
+                double t = i / (double) SAMPLE_RATE;
+                out[s0 + i] += amp * Math.sin(TAU * f * t) * Math.exp(-t * 70);
+            }
+        }
+        return toBytes(out, 0.9);
     }
 }

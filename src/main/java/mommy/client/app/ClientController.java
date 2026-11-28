@@ -12,6 +12,7 @@ import mommy.client.api.MapData;
 import mommy.client.api.NetEventListener;
 import mommy.client.api.NetworkClient;
 import mommy.client.api.OpponentView;
+import mommy.client.api.SummitState;
 import mommy.client.api.UserActions;
 import mommy.common.GameConfig;
 import mommy.common.PlayerState;
@@ -54,6 +55,10 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     private boolean sceneDoneSent;
     /** 인형 연타 중인지 (12주차) */
     private boolean mashActive;
+    /** 대개편: 정상 단계 상태 (게임마다 새로 만듦, 정상 단계가 아니면 active() == false) */
+    private volatile SummitState summit = new SummitState(-1);
+    /** 대개편: 마지막으로 POT_HIT 를 보낸 시각 (보통 게임 루프 스레드, 자동 조종은 EDT 에서도 부름) */
+    private volatile long lastPotHitSentAt = Long.MIN_VALUE / 4;
 
     /** UI 가 매 프레임 부르는 상대 정보 */
     private final OpponentView opponentView = new OpponentView() {
@@ -110,6 +115,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     boolean isClimbing() {
         return climbing;
+    }
+
+    /** 대개편: 정상 단계 상태 (AutoPilot·디버그용) */
+    SummitState summit() {
+        return summit;
     }
 
     // ==================================================================
@@ -206,7 +216,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void requestHelp() {
-        if (!climbing) return;
+        if (!climbing || summit.active()) return; // 정상 단계에서는 망치를 내밀지 않는다
         net.requestHelp();
         // 서버는 성공해도 손 내민 사람에게 답을 주지 않으므로(조건이 안 맞으면 ERROR 만 옴) 여기서 알린다
         ui.showNotice(opponentView.nickname() + "에게 손을 내밀었다");
@@ -214,7 +224,30 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void acceptHelp() {
+        if (summit.active()) {
+            summitKey(); // 정상 단계에서 F 는 큰 망치 줍기·내려놓기
+            return;
+        }
         if (climbing) net.acceptHelp();
+    }
+
+    /** 대개편: 정상 단계의 [F]. 무엇을 할지는 SummitState 가 정한다 (테스트 모드와 같은 판단) */
+    @Override
+    public void summitKey() {
+        if (!climbing) return;
+        PlayerState me = game.getLocalState();
+        switch (summit.keyAction(me)) {
+            case PICK -> net.sendHammerPick();
+            case DROP -> {
+                double[] p = summit.dropPoint(me);
+                net.sendHammerDrop(p[0], p[1]);
+            }
+            case BUSY -> ui.showNotice(opponentView.nickname() + "이(가) 망치를 쓰는 중이다");
+            case FAR -> ui.showNotice("큰 쇠망치 가까이 가서 [F]");
+            case BROKEN -> ui.showNotice("내 항아리는 이미 깼다. 망치는 " + opponentView.nickname() + " 차례");
+            case NONE -> {
+            }
+        }
     }
 
     @Override
@@ -289,6 +322,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         }
         if (myRole == null) myRole = Role.MOM; // 서버가 막지만 혹시 몰라서
         net.clearOpponent();
+        summit = new SummitState(myId); // 대개편: 정상 단계는 판마다 새로
         game.setup(myRole);
     }
 
@@ -296,6 +330,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     public void onScenePlay(SceneId scene) {
         currentScene = scene;
         sceneDoneSent = false;
+        endSummitLocally(); // DOOR 컷신이 오면 정상 단계는 끝
         if (climbing) {
             climbing = false;
             game.pause();
@@ -495,6 +530,69 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         ui.showConnectScreen("서버와 연결이 끊겼습니다: " + reason);
     }
 
+    // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
+
+    /** SUMMIT_START: 정상 고정을 풀고 큰 망치를 찾게 한다 (등반 화면 그대로, STATE 도 계속 보냄) */
+    @Override
+    public void onSummitStart(double hammerX, double hammerY) {
+        if (!inGame) return;
+        summit.start(hammerX, hammerY, System.currentTimeMillis());
+        game.setPotBroken(false);
+        game.setBigHammer(false);
+        game.setSummitPlay(true);
+        ui.showSummit(summit);
+        ui.showNotice("정상에 큰 쇠망치가 놓여 있다. 망치로 항아리를 깨고 나가자! 망치는 하나뿐 — 차례로");
+        if (auto != null) auto.onSummitStart(hammerX, hammerY);
+    }
+
+    /** HAMMER_STATE: 누가 들었는지 (든 사람은 큰 망치가 무겁게 움직임) */
+    @Override
+    public void onHammerState(int holderId, double x, double y) {
+        if (!summit.active()) return;
+        int before = summit.hammer(holderId, x, y, System.currentTimeMillis());
+        game.setBigHammer(holderId == myId);
+        if (before == holderId) return;
+        String other = opponentView.nickname();
+        if (holderId != 0) {
+            ui.playGameSound("hammer_pick", 0.9);
+            ui.showNotice(holderId == myId ? "큰 쇠망치를 들었다! 항아리를 세게 내려쳐" : other + "이(가) 큰 쇠망치를 들었다");
+        } else {
+            ui.playGameSound("hammer_drop", 0.9);
+            if (before != myId) ui.showNotice(other + "이(가) 망치를 내려놓았다. 가까이 가서 [F]로 주워");
+        }
+        if (auto != null) auto.onHammerState(holderId, x, y);
+    }
+
+    /** POT_STATE: 금이 가거나 깨짐 (깨진 사람은 그 자리에 서서 항아리 밖으로 나온 모습) */
+    @Override
+    public void onPotState(int playerId, int hits, boolean broken) {
+        if (!summit.active()) return;
+        boolean wasBroken = playerId == myId ? summit.myBroken() : summit.oppBroken();
+        summit.pot(playerId, hits, broken, System.currentTimeMillis());
+        if (broken && !wasBroken) {
+            ui.playGameSound("pot_break", 1.0);
+            if (playerId == myId) {
+                game.setPotBroken(true);
+                ui.showNotice(summit.oppBroken() ? "항아리가 깨졌다! 둘 다 나왔다…"
+                        : "항아리가 깨졌다! [F]로 망치를 내려놓아 " + opponentView.nickname() + "에게 넘겨줘");
+            } else {
+                ui.showNotice(opponentView.nickname() + "의 항아리가 깨졌다!");
+            }
+        } else if (!broken) {
+            ui.playGameSound("pot_crack", 0.6 + 0.1 * hits);
+        }
+        if (auto != null) auto.onPotState(playerId, hits, broken);
+    }
+
+    /** 정상 단계를 이 클라이언트에서 끝낸다 (DOOR 컷신, 게임 끝) */
+    private void endSummitLocally() {
+        if (!summit.active()) return;
+        summit.end();
+        game.setSummitPlay(false);
+        game.setBigHammer(false);
+        ui.showSummit(null);
+    }
+
     // ==================================================================
     // ClimbListener (게임 루프 스레드)
     // ==================================================================
@@ -515,10 +613,23 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         net.sendFallOut(savePoint); // 어려운 구간에서 세이브 포인트 아래로 떨어짐 → 서버가 게임오버를 정한다
     }
 
+    /** 대개편: 큰 망치로 내 항아리를 세게 내려침 → POT_HIT (든 사람인지·간격·횟수는 서버가 다시 본다) */
+    @Override
+    public void onPotSmash(double strength) {
+        SummitState s = summit;
+        if (!s.active() || s.holder() != SummitState.Holder.ME || s.myBroken()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastPotHitSentAt < GameConfig.POT_HIT_INTERVAL_MS) return;
+        lastPotHitSentAt = now;
+        net.sendPotHit();
+        ui.playGameSound("hardhit", strength); // 내 화면에서 바로 쿵 (금 가는 소리는 서버 POT_STATE 가 오면)
+    }
+
     // ==================================================================
 
     /** 게임을 이 클라이언트에서 정리한다 (서버에는 아무것도 보내지 않음) */
     private void endGameLocally() {
+        endSummitLocally();
         deviceStates.clear();
         game.setHelpReach(1, false);
         game.setHangAnchor(null);

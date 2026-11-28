@@ -177,6 +177,10 @@ public class GamePanel extends JPanel {
     /** 테스트용: 마지막으로 그린 화면 밖 상대 화살표 자리 (없으면 null) */
     Point2D.Double lastArrowAt;
 
+    // ---- 대개편: 정상의 큰 망치 (흐름 팀) ----
+    /** 정상 단계 상태 (컨트롤러·테스트 모드가 넘김, 정상 단계가 아니면 null 이거나 active() == false) */
+    private mommy.client.api.SummitState summit;
+
     public GamePanel(UserActions actions, SoundManager sound) {
         this.actions = actions;
         this.sound = sound;
@@ -303,9 +307,22 @@ public class GamePanel extends JPanel {
         if (game != null) game.setRepaintHook(() -> { });
     }
 
+    /** 대개편: 정상 단계 상태 (SUMMIT_START 때 넘겨받고, 끝나면 null). 매 프레임 읽어서 그린다 */
+    public void setSummit(mommy.client.api.SummitState s) {
+        summit = s;
+        repaint();
+    }
+
+    /** 지금 정상 단계인지 */
+    boolean isSummitActive() {
+        mommy.client.api.SummitState s = summit;
+        return s != null && s.active();
+    }
+
     /** 다음 판을 위해 기록을 지운다 (대기실로 돌아갈 때) */
     public void resetForNewGame() {
         needsReset = true;
+        summit = null;
         notices.clear();
         chatLog.clear();
         clearElapsedMs = -1;
@@ -749,6 +766,10 @@ public class GamePanel extends JPanel {
             if (!repeat) actions.requestHelp();
             return true;
         }
+        if (code == KeyEvent.VK_F && isSummitActive()) {
+            if (!repeat) actions.summitKey(); // 대개편: 정상에서는 큰 망치 줍기·내려놓기
+            return true;
+        }
         if (code == KeyEvent.VK_F && helpState != null && !helpMeHelper) {
             if (!repeat) actions.acceptHelp(); // 상대가 내민 망치 잡기 / 놓기
             return true;
@@ -954,6 +975,12 @@ public class GamePanel extends JPanel {
         (hanger == myAnim ? oppAnim : myAnim).clearGrip();
         if (holdHelper != null) hanger.setGrip(holdHelper.hammerHeadX(), holdHelper.hammerHeadY());
         else hanger.clearGrip();
+        // 대개편: 정상 단계 모습 (큰 망치를 든 사람, 금 간·깨진 항아리)
+        mommy.client.api.SummitState sm = isSummitActive() ? summit : null;
+        myAnim.setSummitLook(sm == null ? null : new SummitArt.Look(
+                sm.holder() == mommy.client.api.SummitState.Holder.ME, sm.myHits(), sm.myBroken()));
+        oppAnim.setSummitLook(sm == null ? null : new SummitArt.Look(
+                sm.holder() == mommy.client.api.SummitState.Holder.OPPONENT, sm.oppHits(), sm.oppBroken()));
         if (me != null) myAnim.update(me, myRole, dt);
         if (opp != null) oppAnim.update(opp, oppRole, dt);
         chase.step(now);
@@ -980,8 +1007,13 @@ public class GamePanel extends JPanel {
             g.transform(cam.worldToScreen(w, h));
             devices.paint(g, map, game, me, opp, TerrainPainter.viewRect(cam, w, h, 1.0), now);
             TerrainPainter.paintCheckpoints(g, map, reached, now);
+            if (sm != null) paintSummitGround(g, sm, me, opp, now); // 대개편: 바닥의 큰 망치·깨진 옹기 조각
             if (opp != null) CharacterPainter.paint(g, oppAnim, 0.88f);
             if (me != null) CharacterPainter.paint(g, myAnim, 1f);
+            if (sm != null) {
+                if (me != null) SummitArt.paintHitPuff(g, me.x(), me.y(), now - sm.myHitAt());
+                if (opp != null) SummitArt.paintHitPuff(g, opp.x(), opp.y(), now - sm.oppHitAt());
+            }
             g.setTransform(screen);
 
             // 3) 내 등불의 따뜻한 빛 (반지름은 m → px)
@@ -1012,6 +1044,10 @@ public class GamePanel extends JPanel {
                     Point2D.Double hp = cam.toScreen(helper.hammerHeadX(), helper.hammerHeadY(), w, h);
                     lights.add(DarknessPainter.Light.meters(hp.x, hp.y, 1.6, ppm, 0.75f));
                 }
+            }
+            if (sm != null && sm.holder() == mommy.client.api.SummitState.Holder.GROUND) { // 바닥의 큰 망치가 어둠 속에서도 보이게
+                Point2D.Double hp = cam.toScreen(sm.hammerX(), sm.hammerY() + 0.3, w, h);
+                lights.add(DarknessPainter.Light.meters(hp.x, hp.y, 1.6, ppm, 0.7f));
             }
             if (me != null) lights.add(new DarknessPainter.Light(mp.x, mp.y, myR, 1f));
             Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.1, w, h) : null;
@@ -1083,6 +1119,7 @@ public class GamePanel extends JPanel {
                 me != null ? (me.y() - base) / range : 0, UiStyle.roleColor(myRole),
                 opp != null ? (opp.y() - base) / range : Double.NaN, UiStyle.roleColor(oppRole), cps, reached);
         HudPainter.paintKeyGuide(g, w, h, sound.isMuted(), mash.accepting(now), now);
+        if (isSummitActive()) paintSummitPrompt(g, w, h, me, now); // 대개편: 정상 안내 ([F] 큰 망치 줍기 …)
 
         // 9) 알림·채팅·손 내밀기·CLEAR
         ToastOverlay.paintToasts(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
@@ -1098,7 +1135,7 @@ public class GamePanel extends JPanel {
         // 테스트 모드 표시
         if (testMode) {
             g.setFont(UiFonts.bold(13));
-            String t = "테스트 모드 · " + (bright ? "불 켬" : "불 끔") + " (F7) · F9 다음 체크포인트 · T 장치 켜기";
+            String t = "테스트 모드 · " + (bright ? "불 켬" : "불 끔") + " (F7) · F9 다음 체크포인트 · T 장치 켜기 · 정상에서 F 큰 망치 · R 다시";
             int tw = g.getFontMetrics().stringWidth(t);
             g.setColor(new Color(0, 0, 0, 150));
             g.fillRoundRect(w - tw - 28, HudPainter.TOP_BAR_H + 8, tw + 16, 24, 10, 10);
@@ -1108,6 +1145,78 @@ public class GamePanel extends JPanel {
 
         // 11) 링 커서 (채팅 입력 중에는 글자 커서를 쓰므로 숨김)
         if (pointerInside && cam != null && !isChatOpen()) HudPainter.paintAimRing(g, pointerX, pointerY, now);
+    }
+
+    // ==================================================================
+    // 대개편: 정상의 큰 망치 (흐름 팀)
+    // ==================================================================
+
+    /** 바닥에 놓인 큰 망치(가까우면 금빛 맥동)와 깨진 사람 둘레의 옹기 조각 (월드 좌표) */
+    private void paintSummitGround(Graphics2D g, mommy.client.api.SummitState sm, PlayerState me, PlayerState opp, long now) {
+        if (sm.myBroken() && me != null) {
+            SummitArt.paintShards(g, me.x(), SummitArt.groundOf(me.y()), 11, sm.myBrokenAt() < 0 ? 9999 : now - sm.myBrokenAt());
+        }
+        if (sm.oppBroken() && opp != null) {
+            SummitArt.paintShards(g, opp.x(), SummitArt.groundOf(opp.y()), 23, sm.oppBrokenAt() < 0 ? 9999 : now - sm.oppBrokenAt());
+        }
+        if (sm.holder() == mommy.client.api.SummitState.Holder.GROUND) {
+            boolean canPick = !sm.myBroken() && sm.nearHammer(me);
+            SummitArt.paintGroundHammer(g, sm.hammerX(), sm.hammerY(), now, canPick ? 1 : 0.35);
+        }
+    }
+
+    /** 화면 아래 가운데: 지금 할 일 한 줄 + 두 사람 항아리 금 (●●○○○) */
+    private void paintSummitPrompt(Graphics2D g, int w, int h, PlayerState me, long now) {
+        mommy.client.api.SummitState sm = summit;
+        String text = sm.prompt(me);
+        if (text == null) return;
+        boolean action = text.startsWith("[F]") || text.startsWith("망치로");
+        float pulse = (float) (0.5 + 0.5 * Math.sin(now / 170.0));
+        // 금 표시 줄의 너비를 먼저 잰다: 내 항아리 ●●○○○   상대 ●○○○○
+        g.setFont(UiFonts.plain(14));
+        FontMetrics small = g.getFontMetrics();
+        int n = GameConfig.POT_HITS_TO_BREAK;
+        String mine = "내 항아리 ", theirs = "   " + (opponent != null ? opponent.nickname() : "상대") + " ";
+        int pip = 12, gap = 4;
+        int lineW = small.stringWidth(mine) + small.stringWidth(theirs) + 2 * n * (pip + gap);
+        g.setFont(UiFonts.bold(22));
+        FontMetrics fm = g.getFontMetrics();
+        int tw = fm.stringWidth(text);
+        int bw = Math.max(tw, lineW) + 48, bh = 74;
+        int bx = (w - bw) / 2, by = h - HudPainter.BOTTOM_BAR_H - bh - 18;
+        g.setColor(new Color(10, 8, 14, 215));
+        g.fillRoundRect(bx, by, bw, bh, 16, 16);
+        g.setStroke(new BasicStroke(2f));
+        g.setColor(action ? UiStyle.mix(UiStyle.GOLD, Color.WHITE, pulse * 0.4) : new Color(255, 255, 255, 60));
+        g.drawRoundRect(bx, by, bw, bh, 16, 16);
+        g.setColor(action ? UiStyle.GOLD : UiStyle.TEXT);
+        g.drawString(text, (w - tw) / 2, by + 32);
+        g.setFont(UiFonts.plain(14));
+        fm = small;
+        int x = (w - lineW) / 2, y = by + 56;
+        x = paintPips(g, fm, x, y, mine, sm.myBroken() ? n : sm.myHits(), n, sm.myBroken(), UiStyle.roleColor(myRole));
+        Role oppRole = opponent != null && opponent.role() != null ? opponent.role() : myRole.other();
+        paintPips(g, fm, x, y, theirs, sm.oppBroken() ? n : sm.oppHits(), n, sm.oppBroken(), UiStyle.roleColor(oppRole));
+    }
+
+    /** "이름 ●●○○○" 한 묶음을 그리고 끝난 x 를 돌려준다 */
+    private static int paintPips(Graphics2D g, FontMetrics fm, int x, int y, String label, int hits, int n, boolean broken,
+                                 Color color) {
+        g.setColor(UiStyle.TEXT_DIM);
+        g.drawString(label, x, y);
+        x += fm.stringWidth(label);
+        int pip = 12, gap = 4;
+        for (int i = 0; i < n; i++) {
+            Ellipse2D e = new Ellipse2D.Double(x, y - pip + 1, pip, pip);
+            if (i < hits) {
+                g.setColor(broken ? UiStyle.GOLD : color);
+                g.fill(e);
+            }
+            g.setColor(new Color(255, 255, 255, 120));
+            g.draw(e);
+            x += pip + gap;
+        }
+        return x;
     }
 
     private static double summitY(MapData map) {

@@ -57,7 +57,7 @@
 | 송신 락 (`UserService.sendLock`) | 한 사람의 출력 스트림 | 그 사람에게 보내는 모든 스레드 |
 
 - 락은 **서버 → 방 → 송신** 순서로만 잡는다. 방 락 안에서 서버 메서드를 부르는 곳이 없고, 두 방의 락을 동시에 잡는 곳도 없다. 순서가 하나뿐이라 데드락이 생기지 않는다.
-- 방 메시지는 방 락을 쥔 채 보낸다. 그래서 두 사람이 받는 메시지 순서가 항상 같다(예: `CLEAR` 바로 다음 `SCENE_PLAY|ENDING`).
+- 방 메시지는 방 락을 쥔 채 보낸다. 그래서 두 사람이 받는 메시지 순서가 항상 같다(예: `CLEAR` 바로 다음 `SCENE_PLAY|ENDING`, `CHECKPOINT|id|4` 바로 다음 `SUMMIT_START`).
 - 보내기는 사람마다 `synchronized`. 내 스레드, 상대 스레드(STATE 중계), 타이머(DOLL·RESPAWN)가 동시에 나에게 `writeUTF` 해도 바이트가 섞이지 않는다. `UserService`가 `Thread`를 상속하므로 Thread 객체 대신 따로 만든 `sendLock`으로 잠근다.
 - 보내다 실패하면 소켓만 닫는다. 정리(방에서 빼기)는 그 사람의 `UserService`가 `readUTF` 예외를 받고 스스로 한다. 보내는 쪽이 방 락을 쥐고 있을 수 있기 때문이다.
 - 로비 방 목록(ROOM_LIST)은 서버 락 안에서 만들고 보낸다. 두 스레드가 동시에 방송해도 옛 목록이 새 목록 뒤에 도착하지 않는다. LOGIN_OK와 첫 ROOM_LIST도 서버 락 안에서 보내서 순서가 뒤집히지 않는다.
@@ -78,19 +78,23 @@
 | `ROLE\|MOM·DAD·NONE` | 상대가 고른 역할이면 거절. 바뀌면 준비가 풀림 | `ROOM_STATE` / `ERROR\|ROLE_TAKEN` |
 | `READY\|1·0` | 역할 없으면 거절. 둘 다 준비·역할 다름 → 게임 시작 | `ROOM_STATE`, `START`, `SCENE_PLAY\|PROLOGUE` / `ERROR\|ROLE_REQUIRED` |
 | `SCENE_DONE\|장면` | 지금 장면이 아니거나 중복이면 무시 | `SCENE_PROGRESS\|장면\|n\|2`, 둘 다면 다음 단계 |
-| `STATE\|x\|y\|…` | 등반 중에만. 마지막 상태·최고 높이 기록 | 상대에게만 `STATE\|보낸사람id\|…` |
-| `CHECKPOINT\|번호` | 사람마다 최고 번호만 기록 | 둘에게 `CHECKPOINT\|id\|번호`, 조건 맞으면 스토리·CLEAR |
+| `STATE\|x\|y\|…` | 등반 중·정상 단계에서만. 마지막 상태·최고 높이 기록 | 상대에게만 `STATE\|보낸사람id\|…` |
+| `CHECKPOINT\|번호` | 사람마다 최고 번호만 기록 | 둘에게 `CHECKPOINT\|id\|번호`, 조건 맞으면 스토리·정상 단계(`SUMMIT_START`) |
 | `HELP_REQ` | (E) 보낸 사람 = helper. 없으면 망치 내밀기 조건 판정, 내가 내민 중이면 거둠, 잡아 주는 중이면 놓음 | 둘에게 `HELP_STATE\|helper\|target\|OFFER\|` / `…\|NONE\|거둠·놓음` / `ERROR\|HELP_INVALID` |
 | `HELP_ACCEPT` | (F) 받은 OFFER 면 내 손~상대 망치 머리 거리 판정, 매달린 중이면 놓음 | 둘에게 `HELP_STATE\|…\|HOLD\|` / `…\|NONE\|놓음` / 나에게만 `ERROR\|HELP_INVALID` |
 | `CHAT\|내용` | 80자로 자름 | 방 안 두 사람에게 `CHAT\|id\|닉네임\|내용` |
 | `SWITCH\|장치id\|1·0` | (12주차) 사람별로 누르는 장치 기억, "둘 중 하나라도 누르면 켜짐" 계산. 빈 id·33자 이상은 거절 | 바뀌었을 때만 둘에게 `DEVICE\|id\|1·0` / `ERROR\|BAD_REQUEST` |
 | `MASH` | (12주차) 연타 중에만, 사람마다 초당 14번까지 셈 | 셀 때마다 둘에게 `MASH_PROGRESS\|지금\|필요`, 다 채우면 `MASH_RESULT\|1`, `DOLL_GONE\|id\|PUSHED` |
 | `FALL_OUT\|세이브포인트` | (12주차) 등반 중(연타 중 포함)에만. 인형·연타 취소 | `DOLL_GONE\|id\|RESET`(있으면), 둘에게 `FALL_GAMEOVER\|id\|cp`, 3초 뒤 `RESPAWN\|cp`, `CLIMB_START`, `DEVICE…` |
+| `HAMMER_PICK` | (대개편) 정상 단계에서만 → `SummitPhase`. 아무도 안 들었고 내 항아리가 멀쩡하고 항아리 바닥이 망치에서 1.2(+0.4) m 안 | 둘에게 `HAMMER_STATE\|나\|x\|y` / 나에게만 `ERROR\|HAMMER_INVALID\|이유` |
+| `HAMMER_DROP\|x\|y` | (대개편) 든 사람만. 이상하거나 3 m 넘게 먼 자리는 든 사람 항아리 바닥으로 | 둘에게 `HAMMER_STATE\|0\|x\|y` |
+| `POT_HIT` | (대개편) 든 사람만, 안 깨진 항아리만, 0.3초 간격 (아니면 조용히 버림) | 둘에게 `POT_STATE\|id\|맞은횟수\|깨짐`, 둘 다 깨지면 2초 뒤 `SCENE_PLAY\|DOOR` |
+| `FSTATE`·`KEY_PICK`·`DOOR_OPEN` | (대개편, 3D 팀 메시지) 탈출 단계에서만 → `EscapePhase.handle` | 3D 팀 문서 참고 (임시 버전: `FSTATE` 상대에게 넘김, `DOOR_OPEN` → `CLEAR`, `SCENE_PLAY\|ENDING`) |
 | `LEAVE` / 연결 끊김 | 방에서 뺌. 게임 중이면 게임 끝 | 남은 사람에게 `LEAVE\|id\|닉네임`, `ROOM_STATE`, 로비에 `ROOM_LIST` |
 | 모르는 명령, 빈 줄 | | `ERROR\|BAD_REQUEST` |
 
 방에 없는데 방 명령(ROLE, READY, SCENE_DONE, CHECKPOINT, HELP_*, CHAT)을 보내면 `ERROR|NOT_IN_ROOM`. 게임 중 ROLE·READY는 `ERROR|ROOM_PLAYING`.
-방 밖의 STATE·LEAVE·SWITCH·MASH·FALL_OUT은 조용히 무시한다(게임 루프가 보내는 메시지라 방을 나간 직후 늦게 도착할 수 있어서, 오류 창이 뜨지 않게).
+방 밖의 STATE·LEAVE·SWITCH·MASH·FALL_OUT·HAMMER_*·POT_HIT·FSTATE·KEY_PICK·DOOR_OPEN은 조용히 무시한다(게임 루프가 보내는 메시지라 방을 나간 직후 늦게 도착할 수 있어서, 오류 창이 뜨지 않게).
 로그: STATE는 5초마다 개수만, MASH는 한 줄씩 찍지 않고 연타가 끝날 때 "(24/24, 허윤 12번, 이성수 12번)"처럼 요약한다. 초당 10번 나가는 DOLL 위치와 MASH_PROGRESS도 로그에 찍지 않는다(인형 등장·사라짐, 연타 시작·결과는 찍음).
 
 ### 진행 상태 기계 (`Room.Phase`)
@@ -109,27 +113,43 @@
    │
    ├─ (12주차) FALL_OUT ─▶ GAMEOVER (FALL_GAMEOVER, 3초) ─타이머─▶ RESPAWN|cp ─▶ CLIMB_START ─▶ CLIMBING
    │
-   └─ 둘 다 정상(CHECKPOINT 4) ─▶ CLEAR|걸린ms ─▶ CUTSCENE: ENDING ─둘 다 DONE─▶ EPILOGUE
-        ─둘 다 DONE─▶ GAME_OVER ─▶ WAITING (ROOM_STATE: 준비 풀림·역할 유지, 로비에 ROOM_LIST)
+   └─ 둘 다 정상(CHECKPOINT 4) ─▶ SUMMIT_START
+   ▼
+ SUMMIT (대개편, SummitPhase: 큰 망치 하나로 차례로 항아리 깨기, STATE 계속 중계)
+   │  HAMMER_PICK → HAMMER_STATE, POT_HIT → POT_STATE, HAMMER_DROP → HAMMER_STATE|0
+   └─ 둘 다 깸 ─(2초, 타이머)─▶ CUTSCENE: DOOR ─둘 다 DONE─▶ ESCAPE_START
+   ▼
+ ESCAPE (대개편, EscapePhase: 3D 1인칭 탈출 — 3D 팀. 지금은 임시 버전)
+   └─ 탈출 ─▶ CLEAR|걸린ms ─▶ CUTSCENE: ENDING ─둘 다 DONE─▶ GAME_OVER
+        ─▶ WAITING (ROOM_STATE: 준비 풀림·역할 유지, 로비에 ROOM_LIST)        (EPILOGUE 는 없앰)
 
  CLIMB_START 바로 뒤에는 늘 알고 있는 장치마다 DEVICE|id|1/0 을 보낸다.
  어느 단계든 한 명이 LEAVE·끊김 ─▶ WAITING (남은 사람에게 [DOLL_GONE|id|RESET], LEAVE, ROOM_STATE)
 ```
 
 - 컷신: SCENE_DONE을 받을 때마다 `SCENE_PROGRESS|장면|다본인원|2`를 둘에게 보낸다(둘 다 보면 `2|2` 다음에 바로 다음 단계).
-- CLEAR의 걸린 시간은 **첫 CLIMB_START부터** 잰다(스토리 컷신 시간 포함).
+- CLEAR의 걸린 시간은 **첫 CLIMB_START부터 탈출까지** 잰다(스토리 컷신·정상 단계·DOOR 컷신 시간 포함). 대개편부터 CLEAR 는 정상이 아니라 탈출을 마친 때 보낸다.
+- (대개편) 정상 단계·탈출 단계는 따로 뺀 클래스(`SummitPhase`, `EscapePhase`)가 판정하고 `Room` 에는 연결만 있다(`startSummit`·`summitMessage`·`allPotsBroken`·`startEscape`·`escapeMessage`·`escaped`). 둘 다 방 락 안에서만 불린다.
 - 스토리 컷신 중에 늦게 도착한 CHECKPOINT도 기록한다(클라이언트는 처음 도착할 때 한 번만 보내므로 버리면 게임이 막힐 수 있다). 판정은 등반을 재개(CLIMB_START)하자마자 다시 한다.
 
 ## 4. 판정 규칙 (숫자는 `GameConfig`)
 
 ### 체크포인트 스토리 (`Room.checkClimbProgress`)
 - 두 사람의 체크포인트 중 낮은 쪽 = "둘 다 도착한 곳".
-- 그게 정상(4)이면 CLEAR.
+- 그게 정상(4)이면 정상 단계(SUMMIT_START). (대개편 전에는 CLEAR)
 - 아니면 `min(낮은 쪽, 3)`이 이미 본 스토리보다 높을 때 그 스토리 하나만 튼다. 예: A가 2, B가 곧바로 2 → STORY_2만 재생하고 STORY_1은 본 것으로 친다.
 - `GameConfig.CHECKPOINT_STORY_ENABLED`가 false면 스토리 없이 정상만 본다.
-- (12주차) 연타 중에는 도착을 기록·알리기만 하고 스토리·CLEAR 판정은 **연타가 성공으로 끝난 뒤** 한다(실패하면 어차피 맨 처음으로).
+- (12주차) 연타 중에는 도착을 기록·알리기만 하고 스토리·정상 판정은 **연타가 성공으로 끝난 뒤** 한다(실패하면 어차피 맨 처음으로).
 - (12주차) 게임오버 화면·PUSHED 컷신 중에 늦게 온 CHECKPOINT는 버린다. 곧 RESPAWN이 도착 기록을 덮어쓰기 때문이다.
 - (12주차) RESPAWN 뒤 다시 도착해도 **이미 본 스토리는 다시 틀지 않는다**(`lastStoryPlayed`는 그대로).
+
+### 정상의 큰 망치 (대개편, `SummitPhase`)
+- 망치 첫 자리 = `GameConfig.SUMMIT_HAMMER_X/Y` (22, 92). 서버는 맵을 모르므로 이 값과 맵의 정상 평지(y 92)가 맞아야 한다(맵 테스트가 확인).
+- 줍기: 아무도 안 들었고(`holder == 0`), 내 항아리가 안 깨졌고, 마지막 STATE 의 항아리 바닥(x, y + `BODY_BOTTOM`)과 망치 거리 ≤ `SUMMIT_PICK_RADIUS` 1.2 + `SUMMIT_PICK_TOLERANCE` 0.4 m. 위치를 모르면 거절.
+- 내려놓기: 든 사람만. 보낸 자리가 숫자가 아니거나 항아리 바닥에서 `SUMMIT_DROP_MAX_M` 3 m 넘게 멀면 항아리 바닥 자리.
+- 내려치기: 든 사람만, 안 깨진 항아리만, 사람마다 지난 POT_HIT 에서 `POT_HIT_INTERVAL_MS` 0.3초. `POT_HITS_TO_BREAK` 5번이면 깨짐. 깬 뒤에도 망치는 손에 남는다(내려놔야 상대가 줍는다). 깬 사람은 다시 못 줍는다.
+- 둘 다 깨진 시각부터 `SUMMIT_DOOR_DELAY_MS` 2초 뒤 타이머가 `onAllBroken` 을 한 번 부르고 방은 DOOR 컷신을 튼다.
+- "세게 내려쳤는지"는 클라이언트(`PotSmash`)가 정한다. 서버는 든 사람·간격·횟수만 본다(조작 판정은 클라이언트, 규칙 판정은 서버라는 지금까지의 나눔 그대로).
 
 ### 끌어올려주기 (`Room.helpRequest/helpAccept/endHelp/tickHelp`, `GameRules.handToHeadDistance/canGrab/holdBroken`)
 12주차 후반에 순간이동(`HELP_RESULT`)을 없애고 "망치 내밀어 잡기"로 바꿨다. 서버는 상태만 정하고 위치는 옮기지 않는다.
@@ -297,17 +317,19 @@
 | 테스트 | 확인하는 것 |
 |---|---|
 | `LobbyTest` | 로그인·닉네임 중복·길이, 끊기면 닉네임 풀림, 로그인 전 명령 거절, 잘못된 메시지에도 연결 유지, 방 만들기/입장/꽉 참/없음, 빈 방 삭제, 역할 충돌·준비 규칙, 준비 → START → PROLOGUE, 진행 중 방 입장 거절, 채팅 |
-| `GameFlowTest` | 컷신 동기화(한 명 → PROGRESS만, 중복·다른 장면 무시, 둘 → 다음), STATE가 상대에게만 id 붙어 감·컷신 중엔 버림, 체크포인트 스토리(가장 높은 것 하나만), 컷신 중 늦은 체크포인트, 정상 → CLEAR → ENDING → EPILOGUE → GAME_OVER → ROOM_STATE → 재시작, 게임 중 나가기·끊김 |
+| `GameFlowTest` | 컷신 동기화(한 명 → PROGRESS만, 중복·다른 장면 무시, 둘 → 다음), STATE가 상대에게만 id 붙어 감·컷신 중엔 버림, 체크포인트 스토리(가장 높은 것 하나만), 컷신 중 늦은 체크포인트(→ 바로 SUMMIT_START), (대개편) 정상 → 큰 망치로 둘 다 깸 → 실제 타이머로 DOOR → ESCAPE_START(임시) → DOOR_OPEN → CLEAR → ENDING → GAME_OVER → ROOM_STATE → 재시작, 게임 중 나가기·끊김 |
+| `SummitTest` | (대개편) 서버 타이머를 끄고: 한 명만 듦·내려놔야 상대가 주움, 위치 모름·멂(2 m) 거절·1.5 m 줍기, 먼·이상한 내려놓기 → 발밑, 든 사람만 깸·0.3초 간격, 깬 사람 다시 못 줍기, 한 명만 깨면 DOOR 없음·둘 다 깨면 2초 뒤 DOOR 한 번, 정상 단계 STATE 중계·등반 중 정상 메시지 무시, 임시 EscapePhase 로 FSTATE 중계·KEY_PICK 무시·DOOR_OPEN → CLEAR → ENDING → GAME_OVER, 정상 단계 중 나감 → 대기실·다음 판 처음부터, 탈출 중 끊김 |
 | `HelpTest` | (12주차 후반) 서버 타이머를 끄고: E → OFFER, 먼 F → 나에게만 ERROR(거리 표시)·OFFER 유지, 1.2m F → HOLD, 매달린 중 STATE 중계, F 다시 → `NONE\|놓음`, E 다시 → `거둠`·`놓음`, 둘이 동시에 내밀기·helper 의 F 거절, 컷신 중 거절·위치 몰라도 내밀기·높이 거리 조건 없음·정상 도착 뒤 거절, 12초 `시간 끝`, 잡은 뒤 15초 `오래 매달림`, 2.5m 넘게 벌어짐 `놓침`, 인형이 붙잡음 `인형`(DOLL → NONE → MASH_START), 떨어짐 `게임오버`, 스토리 `컷신`, 정상 `정상`, 나감 `나감` |
 | `DeviceTest` | (12주차) SWITCH → DEVICE: 둘 중 하나·둘 다·떼기, 장치마다 따로, 컷신 중 뗀 것 반영, CLIMB_START 뒤 전부 다시 보내기, RESPAWN 뒤 모두 꺼짐, 게임오버 중 무시, 빈·긴 id 거절, 방 밖·대기실 무시 |
 | `DollTest` | (12주차) 서버 타이머를 끄고 `Room.tick(미래 시각)`을 직접 불러: 45초 뒤 더 낮은 사람 8m 아래에 등장, 1m 상승 리셋·작은 움직임 무시, 정상 도착자 제외, 구간별 종류·빠르기·필요 연타(SLICE·1.4m/s·44), 지형 무시 직선 이동(대각선 0.54/0.72), 0.9m 안 → MASH_START, 연타 중 붙어 다님, 14m → ESCAPED 뒤 쿨다운 20초, 스토리 시작 → ESCAPED·컷신 중 정지·재개 시 리셋, 목표 정상 → ESCAPED |
 | `MashTest` | (12주차) 두 사람 합으로 성공 → MASH_RESULT\|1·DOLL_GONE\|PUSHED, 사람마다 초당 14번 제한(30번 보내면 14번만), 실패 → PUSHED → RESPAWN\|0 → CLIMB_START·도착 기록 0·본 스토리 안 틈·위치 다시 받기, 연타 중 스토리 미룸, 연타 중 끌어올리기 거절, RESPAWN 뒤 위치 모를 때 잡기 거절, 연타 밖 MASH 무시, 연타 중 나가기 → DOLL_GONE\|RESET·LEAVE·다시 시작 |
-| `FallOutTest` | (12주차) FALL_OUT → FALL_GAMEOVER\|id\|min(도착) → 3초 → RESPAWN\|cp → CLIMB_START, 본 스토리 안 틈·안 본 스토리는 틈, 게임오버 중 FALL_OUT·MASH·SWITCH·CHECKPOINT·STATE 무시, 연타 중 떨어짐 → DOLL_GONE\|RESET(결과 없음), 클리어 시간 계속, 컷신 중·정상 도착자 FALL_OUT 무시, 게임오버 중 끊김 |
+| `FallOutTest` | (12주차) FALL_OUT → FALL_GAMEOVER\|id\|min(도착) → 3초 → RESPAWN\|cp → CLIMB_START, 본 스토리 안 틈·안 본 스토리는 틈, 게임오버 중 FALL_OUT·MASH·SWITCH·CHECKPOINT·STATE 무시, 연타 중 떨어짐 → DOLL_GONE\|RESET(결과 없음), 클리어 시간 계속(대개편: 정상·DOOR·탈출을 거쳐 CLEAR 까지), 컷신 중·정상 도착자 FALL_OUT 무시, 게임오버 중 끊김 |
 | `DollRealTimerTest` | 정체 시간 1초 서버에서 실제 타이머(0.1초)로 DOLL이 두 사람에게 오고 위로 다가오는지 |
 | `DollMoveTest` | `Doll.chase` 직선 이동·지나치지 않음, `MashLimiter` 1초 창(15번째 버림, 1초 지나면 다시 셈) |
 | `GameRulesTest` | 판정 계산(손~망치 머리 거리, 잡기 1.3m·놓침 2.5m 경계값, OFFER 12초·HOLD 15초, 정체·쿨다운, 구간별 인형 종류·빠르기·필요 연타, 장치 id) |
 
-서버 테스트는 모두 합쳐 약 2초다(실제 타이머 테스트가 약 1.2초). 시간을 기다려야 하는 판정(45초, 5초, 3초, 20초)은 `Room.tick(미래 시각)`으로 sleep 없이 확인한다.
+시간을 기다려야 하는 판정(45초, 5초, 3초, 20초, DOOR 2초)은 `Room.tick(미래 시각)`으로 sleep 없이 확인한다.
+(대개편) 항아리 깨기의 0.3초 간격만은 서버가 실제 시각으로 보므로 `SummitSteps.smash` 가 사이에 0.33초씩 잔다(한 번 깨는 데 약 1.3초).
 
 ## 8. 발표 때 설명할 핵심 포인트
 
@@ -327,3 +349,4 @@
 - (12주차) 스토리 컷신이 시작되는 순간 떨어져서 FALL_OUT이 컷신 중에 도착하면 무시된다. 클라이언트는 FALL_OUT을 한 번만 보내므로 그 사람은 컷신 뒤 그냥 떨어진 채로 이어 간다(게임오버는 되지 않음).
 - (12주차) 연타 5초와 초당 14번 제한은 서버가 **받은 시각** 기준이다. 네트워크가 많이 늦으면 마지막 몇 번이 시간 밖으로 밀릴 수 있다.
 - (12주차) 인형은 지형을 모르고 벽을 뚫고 온다(의도한 것: 서버가 맵을 몰라도 되게).
+- (대개편) "세게 내려쳤는지"는 클라이언트가 판정한다. 조작한 클라이언트는 POT_HIT 를 마음대로 보낼 수 있지만, 서버가 든 사람·0.3초 간격·5번을 지켜서 깨는 데 최소 1.2초는 걸린다.

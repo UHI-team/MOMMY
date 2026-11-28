@@ -56,8 +56,8 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 | STATE | S→C | `STATE\|playerId\|x\|y\|몸통각\|망치각\|망치길이\|vx\|vy` | `STATE\|1\|3.200\|10.500\|…` | 상대 보간 버퍼에 넣음 (리스너로 알리지 않음) |
 | CHECKPOINT | C→S | `CHECKPOINT\|번호` | `CHECKPOINT\|2` | 처음 도착할 때 한 번. 번호 4(`SUMMIT_INDEX`) = 정상 |
 | CHECKPOINT | S→C | `CHECKPOINT\|playerId\|번호` | `CHECKPOINT\|1\|2` | "엄마가 체크포인트 2 도착" 알림 (두 사람 모두에게) |
-| CLEAR | S→C | `CLEAR\|걸린시간ms` | `CLEAR\|312000` | 둘 다 정상 도착. 등반 정지. 곧 SCENE_PLAY ENDING |
-| GAME_OVER | S→C | `GAME_OVER` | `GAME_OVER` | 에필로그까지 끝. 대기실로. 뒤이어 ROOM_STATE (준비 풀림) |
+| CLEAR | S→C | `CLEAR\|걸린시간ms` | `CLEAR\|612000` | (대개편) **3D 탈출을 마친 때** 한 번. 첫 CLIMB_START 부터 탈출까지 걸린 시간(정상 단계·DOOR 컷신 포함). 곧 SCENE_PLAY ENDING. 7장 참고 |
+| GAME_OVER | S→C | `GAME_OVER` | `GAME_OVER` | 엔딩까지 끝(대개편: 에필로그 없음). 대기실로. 뒤이어 ROOM_STATE (준비 풀림) |
 
 ### 협동·공포·채팅 (P2)
 
@@ -90,11 +90,15 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
   ▶ CLIMB_START  (등반: STATE 중계, CHECKPOINT 기록, 인형 위협 타이머)
        ├ 둘 다 체크포인트 k(1~3) 도착 ▶ SCENE_PLAY STORY_k ─ 둘 다 DONE ─▶ CLIMB_START (재개)
        └ 둘 다 정상(CHECKPOINT 4) 도착
-  ▶ CLEAR
-  ▶ SCENE_PLAY ENDING    (엔딩: 아침)            ─ 둘 다 SCENE_DONE ─▶
-  ▶ SCENE_PLAY EPILOGUE  (에필로그: 다시 밤)      ─ 둘 다 SCENE_DONE ─▶
+  ▶ SUMMIT_START (정상 단계: 큰 망치 하나로 차례로 자기 항아리 깨기, STATE 계속 중계)   ← 대개편, 7장
+       └ 둘 다 깸 ─(2초)─▶
+  ▶ SCENE_PLAY DOOR      (닫힌 문)               ─ 둘 다 SCENE_DONE ─▶
+  ▶ ESCAPE_START (3D 1인칭 탈출, 3D 팀)  ─ 둘 다 출구로 나감 ─▶
+  ▶ CLEAR (걸린 시간)
+  ▶ SCENE_PLAY ENDING    (엔딩: 남겨진 사람들)    ─ 둘 다 SCENE_DONE ─▶
   ▶ GAME_OVER ▶ ROOM_STATE (대기실, 준비 풀림)
 ```
+대개편에서 `EPILOGUE` 는 없어졌다(아이 인형을 데리고 가는 이야기가 빠짐).
 
 - 체크포인트 스토리는 둘 다 도착한 체크포인트 중 아직 안 본 가장 높은 것 하나만 재생한다(그 아래 것은 본 것으로 친다).
 - 컷신 중에는 인형 위협 타이머를 멈춘다.
@@ -107,7 +111,7 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 | 인형 위협 | 등반 중 45초 동안 두 사람 모두 최고 높이를 1.0m 이상 못 올리면 THREAT. 위치는 더 낮은 사람 위치에서 x+1.5m, y+1.0m. 한 번 나오면 20초 쉼. 정상에 도착한 사람은 계산에서 뺌 |
 
 전용 오류 코드가 없는 경우: 게임 중 ROLE·READY → `ROOM_PLAYING`, 방 안에서 ROOM_CREATE·ROOM_JOIN → `BAD_REQUEST`, 방 밖의 LEAVE·STATE → 조용히 무시.
-체크포인트 스토리 컷신 중에 도착한 CHECKPOINT 도 기록하고 CLIMB_START 직후 다시 판정하므로, CLIMB_START 바로 뒤에 CLEAR 가 올 수 있다.
+체크포인트 스토리 컷신 중에 도착한 CHECKPOINT 도 기록하고 CLIMB_START 직후 다시 판정하므로, CLIMB_START 바로 뒤에 SUMMIT_START 가 올 수 있다.
 
 ## 5. 한 판 예시 (서버 로그 모양)
 
@@ -129,8 +133,14 @@ C1→S  STATE|2.000|1.000|…           S→C2  STATE|1|2.000|1.000|…   (초�
 C1→S  CHECKPOINT|1                  S→C*  CHECKPOINT|1|1
 …
 C2→S  CHECKPOINT|4                  S→C*  CHECKPOINT|2|4
-S→C*  CLEAR|312000
-S→C*  SCENE_PLAY|ENDING  …  SCENE_PLAY|EPILOGUE  …  GAME_OVER
+S→C*  SUMMIT_START|22.000|92.000
+C1→S  HAMMER_PICK                   S→C*  HAMMER_STATE|1|22.000|92.000
+C1→S  POT_HIT  (×5, 0.3초 넘게 간격) S→C*  POT_STATE|1|1|0 … POT_STATE|1|5|1
+C1→S  HAMMER_DROP|22.500|92.000     S→C*  HAMMER_STATE|0|22.500|92.000
+C2→S  HAMMER_PICK  …  POT_HIT ×5    S→C*  HAMMER_STATE|2|…  …  POT_STATE|2|5|1
+(2초 뒤) S→C*  SCENE_PLAY|DOOR  …  S→C*  ESCAPE_START|…   (3D 탈출, 3D 팀 메시지)
+S→C*  CLEAR|612000
+S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 ```
 
 ## 6. 12주차 추가: 협동 장치·박사의 인형·게임오버
@@ -160,3 +170,37 @@ S→C*  SCENE_PLAY|ENDING  …  SCENE_PLAY|EPILOGUE  …  GAME_OVER
 - **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다. 실패하면 **둘 다 맨 처음으로**(이야기 컷신은 다시 보여 주지 않음).
 - **협동 장치**: 문(GATE)은 버튼을 망치로 누르고 있는 동안 열린다. 승강판(LIFT)·다리(BRIDGE)는 발판에 올라서 있는 동안 내려오거나 펼쳐진다. 한 사람이 눌러 줘야 다른 사람이 지나가는 자리를 구간마다 둔다.
 - **끌어올려주기**(12주차 후반, 사용자 의견: 순간이동 대신 망치로 잡아 끌어올리기): 위 사람이 E 로 망치를 평소보다 길게(1.35배) 내밀면 둘에게 `HELP_STATE|위|아래|OFFER|`. 아래 사람이 손을 그 망치 머리에 대고 F 를 누르면 서버가 거리를 보고 `HOLD` → 아래 사람은 망치 머리에 매달려 따라가고, 위 사람이 마우스로 망치를 들어 자기 쪽으로 끌어온다. 놓기·시간 끝·벌어짐·인형·게임오버·컷신·정상이면 `NONE|이유`. `HELP_RESULT`(순간이동)와 S→C `HELP_REQ` 는 더 보내지 않는다. 메시지 순서(방 락 안에서 보내서 두 사람이 같은 순서로 받음): `NONE|인형` → `MASH_START`, `DOLL_GONE`(있으면) → `NONE|게임오버` → `FALL_GAMEOVER`, `NONE|컷신` → `SCENE_PLAY`, `CHECKPOINT|id|4` → `NONE|정상`, 상대의 `STATE` 중계 → `NONE|놓침`. 잡기에 실패한 F 는 누른 사람에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (1.9 m)`.
+
+## 7. 대개편: 새 흐름과 정상의 큰 망치 (흐름 팀, 2026-11-28)
+
+사용자 요청: 정상에 큰 망치가 하나 있어 F 로 집어 자기 항아리를 깨고, 한 명이 쓰고 내려놔야 다른 사람이 쓸 수 있다.
+둘 다 깨면 DOOR 컷신(문이 쾅 닫히고 인형들·해피 박사가 달려듦) → 3D 1인칭 탈출(3D 팀) → 새 슬픈 ENDING. EPILOGUE 는 없앴다.
+
+| 명령 | 방향 | 형식 | 예 | 처리 |
+|---|---|---|---|---|
+| SUMMIT_START | S→C | `SUMMIT_START\|망치x\|망치y` | `SUMMIT_START\|22.000\|92.000` | 둘 다 정상(CHECKPOINT 4) → 정상 단계. 큰 망치가 놓인 자리(m, `GameConfig.SUMMIT_HAMMER_X/Y`). 클라이언트: 정상 고정을 풀고 정상 평지에서 다시 움직임. STATE 는 계속 보내고 서버도 계속 중계한다 |
+| HAMMER_PICK | C→S | `HAMMER_PICK` | `HAMMER_PICK` | F. 서버: 아무도 안 들었고, 내 항아리가 안 깨졌고, 항아리 바닥(마지막 STATE 의 x, y + `BODY_BOTTOM`)이 망치에서 1.2 m + 여유 0.4 m 안이면 줍는다. 안 되면 나에게만 `ERROR\|HAMMER_INVALID\|이유` (상대가 망치를 쓰는 중 / 망치가 너무 멉니다 (2.0 m) / 이미 항아리를 깼습니다 / 아직 위치 정보가 없습니다) |
+| HAMMER_DROP | C→S | `HAMMER_DROP\|x\|y` | `HAMMER_DROP\|22.500\|92.000` | F 다시(든 사람만). 클라이언트가 내 항아리 바닥에서 망치 머리 쪽 0.5 m(정상 평지 x 9.6~37.4 안)를 보낸다. 서버: 숫자가 아니거나 든 사람 항아리 바닥에서 3 m 넘게 멀면 항아리 바닥 자리로 고친다. 안 든 사람이 보내면 무시 |
+| HAMMER_STATE | S→C | `HAMMER_STATE\|들고있는playerId(0=바닥)\|x\|y` | `HAMMER_STATE\|1\|22.000\|92.000` / `HAMMER_STATE\|0\|22.500\|92.000` | 줍거나 내려놓을 때마다 둘에게. x, y 는 바닥에 놓인(놓였던) 자리. 든 사람 화면은 등반 망치 대신 큰 쇠망치를 그리고 무겁게 움직인다 |
+| POT_HIT | C→S | `POT_HIT` | `POT_HIT` | 큰 망치를 든 사람이 망치 머리를 내 항아리 둘레로 **세게** 내려쳤을 때(클라이언트 `PotSmash`: 한 프레임 0.2 m 넘게 내려오며 항아리 구역에 들어옴). 서버: 든 사람인지, 안 깨졌는지, 지난 POT_HIT 에서 `POT_HIT_INTERVAL_MS` 0.3초 지났는지 본다. 아니면 조용히 버림 |
+| POT_STATE | S→C | `POT_STATE\|playerId\|맞은횟수\|깨짐(1/0)` | `POT_STATE\|1\|3\|0` / `POT_STATE\|1\|5\|1` | 맞을 때마다 둘에게. `POT_HITS_TO_BREAK` 5번이면 깨짐. 깨진 사람은 그 자리에 서서 항아리 밖으로 나온 모습(두 다리, 흩어진 조각). 깬 뒤에도 망치는 손에 있으니 F 로 내려놔야 상대가 줍는다 |
+| SCENE_PLAY | S→C | `SCENE_PLAY\|DOOR` | | 둘 다 깨고 `SUMMIT_DOOR_DELAY_MS` 2초 뒤(깨진 모습을 잠깐 보여 줌). 둘 다 SCENE_DONE 이면 3D 탈출 |
+
+**3D 탈출 단계(ESCAPE)** 의 메시지(`ESCAPE_START`·`FSTATE`·`KEY_PICK`·`KEY_STATE`·`DOOR_OPEN`·`EXIT_STATE`·…)는 3D 팀이 이 문서에 적는다.
+흐름 팀은 서버 연결만 만들어 두었다: `UserService` 가 `FSTATE`·`KEY_PICK`·`DOOR_OPEN` 을 방으로 넘기고, 방은 ESCAPE 단계일 때만 `EscapePhase.handle` 로 보낸다
+(그 밖의 단계에서는 조용히 버림). 0.1초 타이머마다 `EscapePhase.tick`, 나가면 `playerLeft`. 지금 레포의 `EscapePhase` 는 **임시 버전**
+(`ESCAPE_START|0|0|0` 을 보내고, `FSTATE` 는 상대에게 그대로 넘기고, `DOOR_OPEN` 이면 바로 탈출)이고, 합칠 때 3D 팀 것으로 바뀐다.
+
+**CLEAR(걸린 시간)을 보내는 때 — 흐름 팀 결정**: 3D 탈출을 마친 때 **한 번**, `CLEAR|첫 CLIMB_START 부터 탈출까지 ms` → 바로 `SCENE_PLAY|ENDING`.
+정상 도착 때는 CLEAR 를 보내지 않는다(대신 SUMMIT_START). 게임이 이제 "등반 + 정상 + 탈출" 한 판이라 끝난 시점의 시간 하나로 충분하고,
+클라이언트는 그때 3D 화면에 있으므로 "탈출! 걸린 시간 mm:ss" 토스트로 보여 준다(등반 화면에 있으면 예전 CLEAR 화면).
+
+규칙 정리
+
+- 정상 단계에서 F = 큰 망치 줍기·내려놓기(등반 중 F = 상대 망치 잡기는 그대로), E(망치 내밀기)는 쓰지 않는다. 화면 안내:
+  `[F] 큰 망치 줍기` / `망치로 항아리를 세게 내려쳐!  n / 5` / `[F] 내려놓기 (상대도 써야 해요)` / `상대가 망치를 쓰는 중` / `문이 열린다…`
+- 정상 단계에서는 인형·연타·떨어져서 게임오버·끌어올리기·체크포인트가 없다. 클라이언트는 정상 평지 아래로 1.5 m 넘게 떨어지면 정상 자리로 되돌린다.
+- 정상 단계·탈출 단계 중에 한 명이 나가거나 끊기면 다른 단계처럼 게임이 끝나고 대기실로(`LEAVE` → `ROOM_STATE`). 다음 판은 망치·항아리가 처음 상태.
+- 메시지 순서(방 락 안에서 보냄): `CHECKPOINT|id|4` → (인형이 있었으면 `DOLL_GONE|id|ESCAPED`, 끌어올리기 중이었으면 `HELP_STATE|…|NONE|정상`) → `SUMMIT_START`.
+  마지막 `POT_STATE|id|5|1` → (2초) → `SCENE_PLAY|DOOR`. 탈출 → `CLEAR` → `SCENE_PLAY|ENDING`.
+
