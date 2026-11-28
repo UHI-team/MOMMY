@@ -97,12 +97,15 @@ final class EscapeView {
     private PerspectiveCamera cam;
     private SpotLight torch;
     private AmbientLight ambient;
-    private Models3D.Avatar avatar;
+    /** 상대 몸 (3D 모델 / 둥근 대체 모형) 과 손전등 빛 */
+    private mommy.client.fps.model.CharacterView avatar;
+    private SpotLight avatarLight;
     private Role avatarRole;
     private Models3D.KeyNode keyNode;
     private Models3D.KeyNode heldKey;
     private Models3D.DoorNode door;
-    private final Map<Integer, Models3D.ChaserModel> chaserModels = new HashMap<>();
+    private final Map<Integer, mommy.client.fps.model.CharacterView> chaserModels = new HashMap<>();
+    private final Map<Integer, String> chaserKinds = new HashMap<>();
     private final Group chaserGroup = new Group();
 
     // ---- HUD ----
@@ -175,6 +178,7 @@ final class EscapeView {
         door.setOpen(false);
         chaserGroup.getChildren().clear();
         chaserModels.clear();
+        chaserKinds.clear();
         running = true;
         lastFrame = 0;
         timer.start();
@@ -428,17 +432,20 @@ final class EscapeView {
         FpsState opp = game.opponent();
         if (opp != null) {
             if (avatar == null || avatarRole != game.opponentRole()) {
-                if (avatar != null) world.getChildren().removeAll(avatar.root, avatar.flashlight);
-                avatar = new Models3D.Avatar(game.opponentRole());
+                if (avatar != null) world.getChildren().removeAll(avatar.root(), avatarLight);
                 avatarRole = game.opponentRole();
-                world.getChildren().addAll(avatar.root, avatar.flashlight);
+                avatar = mommy.client.fps.model.Characters.create(avatarRole == Role.DAD ? "DAD" : "MOM");
+                avatarLight = Models3D.flashlight();
+                world.getChildren().addAll(avatar.root(), avatarLight);
             }
-            avatar.root.setVisible(true);
-            avatar.flashlight.setLightOn(true);
-            avatar.update(opp, dt);
+            avatar.root().setVisible(true);
+            avatarLight.setLightOn(true);
+            avatar.setViewer(me.x(), me.z());
+            avatar.update(opp.x(), opp.y(), opp.z(), opp.yaw(), opp.pitch(), dt, t);
+            Models3D.aimFlashlight(avatarLight, opp);
         } else if (avatar != null) {
-            avatar.root.setVisible(false);
-            avatar.flashlight.setLightOn(false);
+            avatar.root().setVisible(false);
+            avatarLight.setLightOn(false);
         }
 
         // ---- 열쇠 ----
@@ -455,9 +462,9 @@ final class EscapeView {
             keyNode.root.setTranslateZ(-spot.z());
             keyNode.animateOnSpot(t);
         } else if (holder != 0 && holder != game.myId() && avatar != null) {
-            if (keyNode.root.getParent() != avatar.keyHand) {
+            if (keyNode.root.getParent() != avatar.holdPoint()) {
                 ((Group) keyNode.root.getParent()).getChildren().remove(keyNode.root);
-                avatar.keyHand.getChildren().add(keyNode.root);
+                avatar.holdPoint().getChildren().add(keyNode.root);
             }
             keyNode.root.setTranslateX(0);
             keyNode.root.setTranslateY(0);
@@ -477,7 +484,7 @@ final class EscapeView {
         door.animate(dt);
 
         // ---- 추격자 ----
-        syncChasers(dt, t);
+        syncChasers(dt, t, me);
 
         // ---- 소리·상태 변화 ----
         reactToChanges(now);
@@ -492,25 +499,28 @@ final class EscapeView {
         }
     }
 
-    private void syncChasers(double dt, double t) {
+    private void syncChasers(double dt, double t, FpsState me) {
         Set<Integer> seen = new HashSet<>();
         for (EscapeGame.Chaser c : game.chasers()) {
             if (!c.placed) continue;
             seen.add(c.id);
-            Models3D.ChaserModel m = chaserModels.get(c.id);
-            if (m == null || !m.kind.equals(c.kind)) {
-                if (m != null) chaserGroup.getChildren().remove(m.root);
-                m = new Models3D.ChaserModel(c.kind);
+            mommy.client.fps.model.CharacterView m = chaserModels.get(c.id);
+            if (m == null || !c.kind.equals(chaserKinds.get(c.id))) {
+                if (m != null) chaserGroup.getChildren().remove(m.root());
+                m = mommy.client.fps.model.Characters.create(c.kind);
                 chaserModels.put(c.id, m);
-                chaserGroup.getChildren().add(m.root);
+                chaserKinds.put(c.id, c.kind);
+                chaserGroup.getChildren().add(m.root());
             }
-            m.update(c.x, c.y, c.z, c.yaw, dt, t);
+            m.setViewer(me.x(), me.z());
+            m.update(c.x, c.y, c.z, c.yaw, 0, dt, t);
         }
-        Iterator<Map.Entry<Integer, Models3D.ChaserModel>> it = chaserModels.entrySet().iterator();
+        Iterator<Map.Entry<Integer, mommy.client.fps.model.CharacterView>> it = chaserModels.entrySet().iterator();
         while (it.hasNext()) {
-            Map.Entry<Integer, Models3D.ChaserModel> e = it.next();
+            Map.Entry<Integer, mommy.client.fps.model.CharacterView> e = it.next();
             if (!seen.contains(e.getKey())) {
-                chaserGroup.getChildren().remove(e.getValue().root);
+                chaserGroup.getChildren().remove(e.getValue().root());
+                chaserKinds.remove(e.getKey());
                 it.remove();
             }
         }

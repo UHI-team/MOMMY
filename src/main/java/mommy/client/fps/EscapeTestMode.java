@@ -375,7 +375,33 @@ public final class EscapeTestMode {
             phase.setChaseEnabled(false);
             ghostOn = true;
             newPhase();
-            add("01_hall_start", () -> at(EscapeMap.START_X - 0.7, 0, EscapeMap.START_Z, 0, 0), null);
+            add("00a_lineup", () -> {
+                panel.view().toggleBright();
+                at(10.0, 0, 27.6, 0, -4);
+                String[] kinds = {"RABBIT", "PORCELAIN", "SLICE", "ROLYPOLY", "DOCTOR"};
+                for (int i = 0; i < kinds.length; i++) game.updateChaser(10 + i, kinds[i], 5.6 + i * 2.0, 23.0, 180);
+                ghostPinned = new FpsState(15.4, 0, 23.6, 200, 0);
+            }, null);
+            add("00b_running", () -> {
+                for (int i = 0; i < 5; i++) game.updateChaser(10 + i, EscapeRules.FDOLL_GONE, 0, 0, 0);
+                at(10.0, 0, 27.6, 0, -2);
+                moving(2, "RABBIT", 7.0, 15.0, 8.6, 23.8);
+                moving(1, Protocol.FDOLL_DOCTOR, 13.5, 14.0, 11.6, 23.2);
+                moving(4, "SLICE", 4.2, 16.0, 6.0, 22.0);
+                ghostPinned = null;
+                ghostOn = false;
+            }, null);
+            add("00c_doctor_close", () -> {
+                game.updateChaser(2, EscapeRules.FDOLL_GONE, 0, 0, 0);
+                game.updateChaser(4, EscapeRules.FDOLL_GONE, 0, 0, 0);
+                at(10.0, 0, 27.6, 0, 8);
+                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 10.1, 25.6, 180);
+            }, () -> panel.view().toggleBright());
+            add("01_hall_start", () -> {
+                game.updateChaser(1, EscapeRules.FDOLL_GONE, 0, 0, 0);
+                ghostOn = true;
+                at(EscapeMap.START_X - 0.7, 0, EscapeMap.START_Z, 0, 0);
+            }, null);
             add("02_hall_bright", () -> at(EscapeMap.START_X - 0.7, 0, EscapeMap.START_Z, 20, 0), () -> panel.view().toggleBright());
             add("03_opponent_bubble", () -> {
                 panel.view().toggleBright();
@@ -480,6 +506,19 @@ public final class EscapeTestMode {
                 Timer1.once(wait - 150, () -> panel.view().setMouseState(true, MouseLook.Mode.WARP)); // 창이 비활성이 돼도 캡처엔 안내 없이
                 Timer1.once(wait, () -> panel.snapshot(new File(dir, name + ".png"), () -> SwingUtilities.invokeLater(this::next)));
             });
+        }
+
+        /** 추격자 하나를 (x0,z0) → (x1,z1) 로 1.2초 동안 걸려 오게 (달리는 몸짓 캡처용) */
+        private void moving(int id, String kind, double x0, double z0, double x1, double z1) {
+            long t0 = System.currentTimeMillis();
+            double yaw = Math.toDegrees(Math.atan2(x1 - x0, -(z1 - z0)));
+            Timer tm = new Timer(33, null);
+            tm.addActionListener(e -> {
+                double k = Math.min(1, (System.currentTimeMillis() - t0) / 1250.0);
+                game.updateChaser(id, kind, x0 + (x1 - x0) * k, z0 + (z1 - z0) * k, yaw);
+                if (k >= 1) tm.stop();
+            });
+            tm.start();
         }
 
         private void at(double x, double y, double z, double yaw, double pitch) {
