@@ -54,16 +54,19 @@ client/fps/model/ Characters  사람·인형·박사 고르기: 3D 모델 > 스�
   맥에서 패키지 앱(`open MOMMY.app`)은 AWT Robot 이 손쉬운 사용 권한 없이는 커서를 못 옮기지만(0/5) JavaFX Robot 은 된다(3/3).
   처음 세 번 실제로 옮겨졌는지 보고 JavaFX → AWT → 가장자리 회전 순으로 내려간다.
 
-## 캐릭터 모델 (상자 대신 둥근 메시, 외부 모델로 바꿀 수 있음)
+## 캐릭터 모델
 
-- 지금은 코드로 만든 둥근 모형: 엄마(분홍 원피스·긴 머리)·아빠(파란 체크 셔츠·짙은 바지), 둘 다 오른손 손전등.
-  인형 넷은 아이 키 1.3 m에 큰 머리(점프스케어 얼굴), 뒤뚱걸음, 무기(토끼 식칼·도자기 가위·조각 쇠스랑·오뚝이 큰 식칼).
-  해피 박사는 2.15 m, 무릎까지 오는 팔, 빛나는 둥근 안경, 스톱모션처럼 덜컥거리며 목·팔꿈치가 꺾인다.
-- 파일을 넣으면 자동으로 바꿔 쓴다 (`src/main/resources/mommy/client/`):
-  - 3D 모델 `fps/model/<MOM|DAD|RABBIT|PORCELAIN|SLICE|ROLYPOLY|DOCTOR>/idle.glb`, `run_00.glb … run_NN.glb`(프레임별로 구운 파일, `.obj`도 됨), `walk_NN`(선택),
-    `model.properties`(선택: `height`, `forward=+z|-z|+x|-x`, `fps`). 뼈대·애니메이션 트랙은 안 읽는다.
-  - 스프라이트 `fps/sprite/<종류>_0..2.png` (투명 PNG, 정면 달리기 그림, 카메라를 보는 판)
-  - 박사 점프스케어 `ui/scare/DOCTOR.jpg|png`, `ui/sound/scare_DOCTOR.wav`
+- **지금 쓰는 것: 영상팀 AI 3D 모델 7종** (엄마 1.60·아빠 1.75·토끼 1.90·도자기 아기 1.00·슬라이스 1.50·오뚝이 1.10·박사 1.85 m, 각 약 1만 삼각형).
+  엄마·아빠는 상대 플레이어 모습, 인형·박사는 추격자. 서 있기 1장 + 달리기 한 바퀴 12장(정지 메시)을 바꿔 끼운다
+  (원래 속도: 사람 5.2 m/s·박사 4.3·인형 2.9 m/s 로 움직일 때 25장/초, 느리면 그만큼 느리게). 오뚝이는 서 있기 하나를 코드로 통통 튀기며 기우뚱.
+- **무기는 3D 팀이 둥근 메시로 만들어 오른손에 붙인다**: 토끼 쇠스랑, 도자기 아기·슬라이스 식칼, 박사 큰 재단 가위(벌렸다 닫음), 엄마·아빠 손전등.
+  오른손 자리는 서 있기 모습에서 찾은 손 점의 UV 로 프레임마다 같은 자리를 찾아 미리 저장했다(모든 프레임이 같은 UV).
+- **용량**: 영상팀 원본(캐릭터당 17~20 MB, 프레임마다 텍스처)을 `model.mbin`(모양만, 위치 16비트, 같은 UV·면은 한 번) + `texture.jpg`(1024) 로 줄였다.
+  일곱 종 + 박사 점프스케어가 jar 안에서 6.8 MB. 다시 만들기(새 모델이 오면):
+  `./gradlew compileTestJava` 뒤 `java -cp build/classes/java/main:build/classes/java/test mommy.client.fps.model.ModelPacker <제작/3D모델> src/main/resources/mommy/client/fps/model`
+- 고르는 순서 (`model/Characters`): `fps/model/<이름>/model.mbin` → `idle.glb`·`run_NN.glb`(또는 `.obj`, `model.properties`) → 스프라이트 `fps/sprite/<종류>_0..2.png`
+  → 코드로 만든 둥근 대체 모형(`RigCharacter`). GLB 로더는 노드 변환·텍스처까지 읽고 뼈대·애니메이션 트랙은 안 읽는다(프레임별로 구운 파일을 쓴다).
+- 박사 점프스케어: `ui/scare/DOCTOR.jpg` + `ui/sound/scare_DOCTOR.wav` (영상팀, 다른 인형과 같은 형식).
 
 ## 혼자 시험·확인
 

@@ -119,10 +119,49 @@ class ModelLoaderTest {
     }
 
     @Test
-    void fallsBackToRoundModelWhenNoResources() {
-        // 저장소에는 아직 모델·스프라이트 파일이 없다 → 대체 모형
+    void packedModelsInResourcesAreUsedForAllSeven() throws Exception {
+        // 영상팀 모델을 줄여 넣은 model.mbin 이 일곱 종 모두 있고, 프레임·손 자리가 들어 있다
         for (String n : new String[]{"MOM", "DAD", "RABBIT", "PORCELAIN", "SLICE", "ROLYPOLY", "DOCTOR"}) {
-            assertEquals("대체 모형", Characters.sourceOf(n), n);
+            try (java.io.InputStream in = Characters.class.getResourceAsStream(Characters.MODEL_ROOT + n + "/model.mbin")) {
+                assertNotNull(in, n);
+                List<ModelPack.Frame> frames = ModelPack.read(in);
+                assertEquals(ModelPack.KIND_IDLE, frames.get(0).kind, n);
+                assertEquals("ROLYPOLY".equals(n) ? 1 : 13, frames.size(), n + " 서 있기 + 달리기 12");
+                float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+                for (int i = 1; i < frames.get(0).positions.length; i += 3) {
+                    minY = Math.min(minY, frames.get(0).positions[i]);
+                    maxY = Math.max(maxY, frames.get(0).positions[i]);
+                }
+                assertEquals(0, minY, 0.03, n + " 발이 바닥");
+                assertTrue(maxY > 0.9 && maxY < 2.0, n + " 키 " + maxY);
+                float[] hand = frames.get(0).hand;
+                assertTrue(hand[0] < 0, n + " 오른손은 -x 쪽 (모델이 +z 를 봄)");
+                assertTrue(hand[1] > 0.15 * maxY && hand[1] < 0.75 * maxY, n + " 손 높이");
+            }
+            assertNotNull(Characters.class.getResource(Characters.MODEL_ROOT + n + "/texture.jpg"), n + " 텍스처");
         }
+    }
+
+    @Test
+    void packRoundTripKeepsShapeWithinQuantization() throws Exception {
+        List<ModelLoader.Part> parts = ModelLoader.readGlb(tinyGlb());
+        ModelLoader.Part p = parts.get(0);
+        float[] uvA = ModelPack.handUv(p.positions, p.uvs);
+        ModelPack.Frame idle = new ModelPack.Frame(ModelPack.KIND_IDLE, p.positions, p.uvs, p.indices,
+                ModelPack.pointAtUv(p.positions, p.uvs, uvA[0], uvA[1]), ModelPack.pointAtUv(p.positions, p.uvs, uvA[2], uvA[3]));
+        float[] moved = p.positions.clone();
+        for (int i = 0; i < moved.length; i += 3) moved[i] += 0.5f;
+        ModelPack.Frame run = new ModelPack.Frame(ModelPack.KIND_RUN, moved, p.uvs, p.indices, idle.hand, idle.forearm);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        ModelPack.write(bytes, List.of(idle, run));
+        List<ModelPack.Frame> back = ModelPack.read(new java.io.ByteArrayInputStream(bytes.toByteArray()));
+        assertEquals(2, back.size());
+        assertEquals(ModelPack.KIND_RUN, back.get(1).kind);
+        for (int i = 0; i < p.positions.length; i++) {
+            assertEquals(p.positions[i], back.get(0).positions[i], 1e-3);
+            assertEquals(moved[i], back.get(1).positions[i], 1e-3);
+        }
+        assertTrue(java.util.Arrays.equals(p.indices, back.get(1).indices), "두 번째 프레임은 같은 면을 다시 쓴다");
+        assertEquals(p.uvs[2], back.get(0).uvs[2], 1e-4);
     }
 }

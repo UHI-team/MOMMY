@@ -454,6 +454,12 @@ public final class EscapeTestMode {
                 game.updateChaser(3, "PORCELAIN", 39.2, 13.6, 90);
                 game.caught(ME);
             }, null);
+            add("22_jumpscare_doctor", () -> {
+                at(40.0, 0, 13.6, 270, 0);
+                game.updateChaser(3, EscapeRules.FDOLL_GONE, 0, 0, 0);
+                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 39.2, 13.6, 90);
+                game.caught(ME);
+            }, null);
             next();
         }
 
@@ -506,7 +512,8 @@ public final class EscapeTestMode {
             steps.add(() -> {
                 setup.run();
                 if (afterSetup != null) afterSetup.run();
-                int wait = name.equals("21_jumpscare") ? 900 : name.equals("20_key_in_hand") ? 3300 : 1300;
+                int wait = name.startsWith("21_jumpscare") || name.startsWith("22_jumpscare") ? 900
+                        : name.equals("20_key_in_hand") ? 3300 : name.startsWith("22") ? 3400 : 1300;
                 Timer1.once(wait - 150, () -> panel.view().setMouseState(true, MouseLook.Mode.WARP)); // 창이 비활성이 돼도 캡처엔 안내 없이
                 Timer1.once(wait, () -> panel.snapshot(new File(dir, name + ".png"), () -> SwingUtilities.invokeLater(this::next)));
             });

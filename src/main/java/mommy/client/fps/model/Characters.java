@@ -40,6 +40,22 @@ public final class Characters {
     private static final Map<String, LoadedSet> MODELS = new HashMap<>();
     private static final Map<String, List<Image>> SPRITES = new HashMap<>();
 
+    /** 모델 일곱 개를 배경 스레드에서 미리 읽어 둔다 (박사가 처음 나타날 때 화면이 멈칫하지 않게). 여러 번 불러도 한 번 */
+    public static synchronized void preloadAsync() {
+        if (preloading) return;
+        preloading = true;
+        Thread t = new Thread(() -> {
+            long t0 = System.nanoTime();
+            for (String n : new String[]{"MOM", "DAD", "RABBIT", "PORCELAIN", "SLICE", "ROLYPOLY", "DOCTOR"}) model(n);
+            System.out.printf("[3D] 캐릭터 모델 미리 읽기 %.0f ms%n", (System.nanoTime() - t0) / 1e6);
+        }, "model-preload");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    private static boolean preloading;
+
     /** 이름에 맞는 캐릭터 (가장 좋은 방법으로) */
     public static CharacterView create(String name) {
         LoadedSet set = model(name);
@@ -76,8 +92,24 @@ public final class Characters {
 
     /** 읽어 둔 모델 한 벌: 서 있기 + 달리기 프레임 (+ 걷기). 메시·재료는 여기서 한 번 만들어 나눠 쓴다 */
     static final class LoadedSet {
-        final List<FramePart[]> idleParts = new ArrayList<>(), runParts = new ArrayList<>(), walkParts = new ArrayList<>();
+        final List<LoadedFrame> idleParts = new ArrayList<>(), runParts = new ArrayList<>(), walkParts = new ArrayList<>();
+        String name;
         double height, fps;
+        /** 이 빠르기(m/s)로 움직일 때 달리기 프레임을 fps 로 돌린다 */
+        double refSpeed = 5.2;
+    }
+
+    /** 프레임 한 장: 재료 덩어리들 + 오른손·아래팔 자리(FX 좌표, 없으면 null → 무기 숨김) */
+    record LoadedFrame(FramePart[] parts, float[] hand, float[] forearm) {
+    }
+
+    /** 움직일 때 이 빠르기면 달리기 애니메이션이 원래 속도 (사람 달리기, 박사, 인형 쫓기) */
+    static double refSpeed(String name) {
+        return switch (name) {
+            case "MOM", "DAD" -> 5.2;
+            case "DOCTOR" -> 4.3;
+            default -> 2.9;
+        };
     }
 
     /** 프레임 한 장의 재료 한 덩어리 (나눠 쓰는 메시·재료) */
@@ -93,7 +125,7 @@ public final class Characters {
             System.err.println("[3D] 모델 " + name + " 을 읽지 못해 대체 모형을 씁니다: " + e);
         }
         MODELS.put(name, set);
-        if (set != null) System.out.printf("[3D] 모델 %s: 서 있기 %d · 달리기 %d · 걷기 %d 프레임%n", name, set.idleParts.size(), set.runParts.size(), set.walkParts.size());
+        if (set != null) System.out.printf("[3D] 모델 %s: 서 있기 %d · 달리기 %d · 걷기 %d 프레임 (키 %.2f m)%n", name, set.idleParts.size(), set.runParts.size(), set.walkParts.size(), set.height);
         return set;
     }
 
@@ -107,6 +139,8 @@ public final class Characters {
 
     private static LoadedSet loadModel(String name) throws Exception {
         String dir = MODEL_ROOT + name + "/";
+        URL packed = Characters.class.getResource(dir + "model.mbin");
+        if (packed != null) return loadPacked(name, dir, packed);
         URL idle = find(dir, "idle");
         List<URL> run = new ArrayList<>(), walk = new ArrayList<>();
         for (int i = 0; i < 64; i++) {
@@ -123,14 +157,83 @@ public final class Characters {
         double height = Double.parseDouble(props.getProperty("height", String.valueOf(defaultHeight(name))));
         String forward = props.getProperty("forward", "+z").trim();
         LoadedSet set = new LoadedSet();
+        set.name = name;
         set.height = height;
+        set.refSpeed = refSpeed(name);
         set.fps = Double.parseDouble(props.getProperty("fps", "12"));
         // 첫 프레임으로 크기·발 위치·가운데를 정하고 모든 프레임에 똑같이 쓴다 (프레임마다 맞추면 흔들린다)
         List<ModelLoader.Part> first = ModelLoader.load(idle != null ? idle : run.get(0));
         Norm norm = Norm.of(first, height, forward);
-        if (idle != null) set.idleParts.add(frame(first, norm));
-        for (URL u : run) set.runParts.add(frame(u.equals(idle) ? first : ModelLoader.load(u), norm));
-        for (URL u : walk) set.walkParts.add(frame(ModelLoader.load(u), norm));
+        if (idle != null) set.idleParts.add(new LoadedFrame(frame(first, norm), null, null));
+        for (URL u : run) set.runParts.add(new LoadedFrame(frame(u.equals(idle) ? first : ModelLoader.load(u), norm), null, null));
+        for (URL u : walk) set.walkParts.add(new LoadedFrame(frame(ModelLoader.load(u), norm), null, null));
+        return set;
+    }
+
+    /**
+     * 게임용으로 줄인 모델 (model.mbin + texture.jpg, ModelPack). 파일 좌표가 이미 m·발밑 원점·+z 앞이라 크기는 그대로,
+     * 그림 한 장(재료 하나)을 모든 프레임이 같이 쓴다. 오른손·아래팔 자리도 프레임마다 들어 있다.
+     */
+    private static LoadedSet loadPacked(String name, String dir, URL packed) throws Exception {
+        List<ModelPack.Frame> frames;
+        try (InputStream in = packed.openStream()) {
+            frames = ModelPack.read(in);
+        }
+        Image tex = null;
+        for (String t : new String[]{"texture.jpg", "texture.png"}) {
+            try (InputStream in = Characters.class.getResourceAsStream(dir + t)) {
+                if (in != null) {
+                    tex = new Image(in);
+                    break;
+                }
+            }
+        }
+        PhongMaterial mat = tex != null ? MeshKit.textured(tex, 0.2) : MeshKit.color(Color.web("#b0a090"), 0.2);
+        Norm norm = new Norm(1, 0, 0, 0, "+z");
+        LoadedSet set = new LoadedSet();
+        set.name = name;
+        set.fps = 25;
+        set.refSpeed = refSpeed(name);
+        float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        TriangleMesh lastMesh = null;
+        ModelPack.Frame lastFrame = null;
+        for (ModelPack.Frame f : frames) {
+            for (int i = 1; i < f.positions.length; i += 3) {
+                minY = Math.min(minY, f.positions[i]);
+                maxY = Math.max(maxY, f.positions[i]);
+            }
+            TriangleMesh m = new TriangleMesh();
+            float[] pts = new float[f.positions.length];
+            for (int i = 0; i + 2 < pts.length; i += 3) {
+                float[] q = norm.map(f.positions[i], f.positions[i + 1], f.positions[i + 2]);
+                pts[i] = q[0];
+                pts[i + 1] = q[1];
+                pts[i + 2] = q[2];
+            }
+            m.getPoints().setAll(pts);
+            if (lastMesh != null && lastFrame != null && lastFrame.uvs == f.uvs) {
+                m.getTexCoords().setAll(lastMesh.getTexCoords()); // 같은 모양 정보면 배열을 다시 만들지 않는다
+                m.getFaces().setAll(lastMesh.getFaces());
+            } else {
+                m.getTexCoords().setAll(f.uvs);
+                int[] faces = new int[f.indices.length * 2];
+                for (int i = 0; i < f.indices.length; i++) {
+                    faces[i * 2] = f.indices[i];
+                    faces[i * 2 + 1] = f.indices[i];
+                }
+                m.getFaces().setAll(faces);
+            }
+            LoadedFrame lf = new LoadedFrame(new FramePart[]{new FramePart(m, mat)},
+                    norm.map(f.hand[0], f.hand[1], f.hand[2]), norm.map(f.forearm[0], f.forearm[1], f.forearm[2]));
+            switch (f.kind) {
+                case ModelPack.KIND_IDLE -> set.idleParts.add(lf);
+                case ModelPack.KIND_WALK -> set.walkParts.add(lf);
+                default -> set.runParts.add(lf);
+            }
+            lastMesh = m;
+            lastFrame = f;
+        }
+        set.height = maxY - minY;
         return set;
     }
 
@@ -207,17 +310,21 @@ public final class Characters {
     /** 불러온 모델로 그리는 캐릭터: 움직이면 달리기(걷기) 프레임을 차례로 바꿔 끼운다 */
     static final class LoadedCharacter implements CharacterView {
         private final LoadedSet set;
-        private final Group root = new Group(), frames = new Group(), hold = new Group();
-        private final Rotate yawRot = new Rotate(0, Rotate.Y_AXIS);
+        private final Group root = new Group(), body = new Group(), frames = new Group(), hold = new Group();
+        private final Rotate yawRot = new Rotate(0, Rotate.Y_AXIS), hopRoll = new Rotate(0, Rotate.Z_AXIS);
         private final List<Group> idle = new ArrayList<>(), run = new ArrayList<>(), walk = new ArrayList<>();
+        private final Map<Group, LoadedFrame> frameOf = new HashMap<>();
+        /** 손에 든 것 (무기·손전등). 손 자리가 없는 모델이면 숨김 */
+        private final Weapons.Held weapon;
+        private final Rotate weaponAim = new Rotate(0, Rotate.Z_AXIS);
         private Group shown;
         private double phase, speed, lastX = Double.NaN, lastZ;
 
         LoadedCharacter(LoadedSet set) {
             this.set = set;
-            for (FramePart[] f : set.idleParts) idle.add(nodes(f));
-            for (FramePart[] f : set.runParts) run.add(nodes(f));
-            for (FramePart[] f : set.walkParts) walk.add(nodes(f));
+            for (LoadedFrame f : set.idleParts) idle.add(nodes(f));
+            for (LoadedFrame f : set.runParts) run.add(nodes(f));
+            for (LoadedFrame f : set.walkParts) walk.add(nodes(f));
             for (List<Group> l : List.of(idle, run, walk)) {
                 for (Group g : l) {
                     g.setVisible(false);
@@ -226,8 +333,53 @@ public final class Characters {
             }
             hold.setTranslateY(-set.height * 0.55);
             hold.setTranslateZ(0.25);
-            root.getChildren().addAll(frames, hold);
+            weapon = set.name != null ? Weapons.create(set.name) : null;
+            body.getChildren().addAll(frames, hold);
+            if (weapon != null) {
+                weapon.node.getTransforms().addAll(weaponAim, new Rotate(weapon.tilt, Rotate.X_AXIS)); // 먼저 앞으로 기울이고, 그다음 팔 방향으로
+                weapon.node.setVisible(false);
+                body.getChildren().add(weapon.node);
+            }
+            body.getTransforms().add(hopRoll);
+            root.getChildren().add(body);
             root.getTransforms().add(yawRot);
+        }
+
+        private Group nodes(LoadedFrame f) {
+            Group g = nodes(f.parts());
+            frameOf.put(g, f);
+            return g;
+        }
+
+        /** 무기를 이 프레임의 오른손에, 아래팔 방향(손 쪽)으로 */
+        private void placeWeapon(LoadedFrame f, double timeSec) {
+            if (weapon == null) return;
+            if (f == null || f.hand() == null) {
+                weapon.node.setVisible(false);
+                return;
+            }
+            float[] h = f.hand(), fa = f.forearm();
+            double dx = h[0] - fa[0], dy = h[1] - fa[1], dz = h[2] - fa[2], len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            weapon.node.setTranslateX(h[0]);
+            weapon.node.setTranslateY(h[1]);
+            weapon.node.setTranslateZ(h[2]);
+            if (len > 1e-4) {
+                dx /= len;
+                dy /= len;
+                dz /= len;
+                // (0,1,0) 을 (dx,dy,dz) 로 돌리는 축 = (0,1,0) × d = (dz, 0, -dx)
+                double ax = dz, az = -dx, al = Math.hypot(ax, az);
+                double angle = Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, dy))));
+                if (al > 1e-5) {
+                    weaponAim.setAxis(new javafx.geometry.Point3D(ax / al, 0, az / al));
+                    weaponAim.setAngle(angle);
+                } else {
+                    weaponAim.setAxis(Rotate.X_AXIS);
+                    weaponAim.setAngle(dy > 0 ? 0 : 180);
+                }
+            }
+            weapon.node.setVisible(true);
+            weapon.animate(timeSec, speed);
         }
 
         private static Group nodes(FramePart[] f) {
@@ -274,7 +426,7 @@ public final class Characters {
                 rate = set.fps * speed / 3.0;
             } else {
                 seq = run.isEmpty() ? idle : run;
-                rate = set.fps * Math.max(0.35, speed / 5.2);
+                rate = set.fps * Math.max(0.3, speed / set.refSpeed);
             }
             phase += dt * rate;
             Group next = seq.get((int) Math.floor(phase) % seq.size());
@@ -283,6 +435,14 @@ public final class Characters {
                 next.setVisible(true);
                 shown = next;
             }
+            // 달리기 프레임이 없는 모델(오뚝이): 통통 튀며 좌우로 기우뚱
+            if (run.isEmpty() && walk.isEmpty()) {
+                double move = Math.min(1, speed / 1.5);
+                double hop = Math.abs(Math.sin(timeSec * 7.5)) * 0.22 * move;
+                body.setTranslateY(-hop);
+                hopRoll.setAngle(Math.sin(timeSec * 7.5) * 14 * move + Math.sin(timeSec * 1.3) * 4);
+            }
+            placeWeapon(frameOf.get(next), timeSec);
         }
     }
 

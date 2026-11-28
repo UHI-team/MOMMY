@@ -74,6 +74,7 @@ public class EscapePanel extends JPanel {
         setOpaque(true);
         setFocusable(true);
         WorldAssets.prepare(); // 맵 굽기를 미리 (1초 남짓, 배경 스레드)
+        mommy.client.fps.model.Characters.preloadAsync(); // 캐릭터 3D 모델도 미리
 
         chatField.setVisible(false);
         chatField.setFont(UiFonts.plain(15));
