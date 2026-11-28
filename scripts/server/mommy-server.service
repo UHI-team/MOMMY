@@ -1,0 +1,18 @@
+# MOMMY 게임 서버 (systemd). scripts/deploy-aws.sh 가 서버의 /etc/systemd/system/ 에 넣는다.
+# 서버 컴퓨터가 다시 켜져도 게임 서버가 저절로 켜지고, 죽으면 3초 뒤 다시 켜진다.
+# 로그 보기: journalctl -u mommy-server -f
+[Unit]
+Description=MOMMY game server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/mommy
+ExecStart=/usr/bin/java -Xmx256m -Djava.awt.headless=true -cp /opt/mommy/mommy.jar:/opt/mommy/dyn4j.jar mommy.server.ServerMain --port 30000 --nogui
+StandardInput=null
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

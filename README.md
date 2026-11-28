@@ -50,7 +50,7 @@ scripts/local-demo.sh auto      # 자동 진행: 접속 → 방 → 역할 → �
 2. 각 PC에서 클라이언트를 켜고 접속 화면의 서버 IP에 그 주소를 넣는다.
 3. 접속이 안 되면 서버 PC 방화벽에서 Java(포트 30000) 수신을 허용한다. 윈도우는 처음 실행할 때 뜨는 방화벽 창에서 "허용"을 누른다.
 
-서로 다른 네트워크(각자 집)에서 하거나 서버를 클라우드에 무료로 띄우는 방법(Tailscale, Oracle Cloud 무료 서버)은 [`docs/server-hosting.md`](docs/server-hosting.md)에 있다.
+서버를 AWS(무료 요금제)에 띄우는 순서와 올리기 스크립트(`scripts/deploy-aws.sh`)는 [`docs/server-hosting.md`](docs/server-hosting.md)에 있다.
 
 ## 3. Eclipse에서 실행
 
