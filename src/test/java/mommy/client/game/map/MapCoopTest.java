@@ -28,10 +28,13 @@ import mommy.common.GameConfig;
  * 협동 장치·버튼·발판·어려운 곳 검사와 소프트락 검사.
  *
  * <h3>소프트락 검사 (그래프)</h3>
- * 맵을 "서 있을 수 있는 곳 묶음"(구역) 17 개로 나누고, 구역 사이를 잇는 길을 적는다.
+ * 맵을 "서 있을 수 있는 곳 묶음"(구역) 19 개로 나누고, 구역 사이를 잇는 길을 적는다.
  * <ul>
  *   <li>오르기·떨어지기 길: 혼자 갈 수 있다. 떨어지기는 언제든 할 수 있다(뛰어내리기). 어려운 곳 낭떠러지로 떨어지면
  *       게임오버 → 둘 다 세이브 포인트로 (둘이 같은 세이브 구역에 서는 상태로 간다).</li>
+ *   <li>대개편 잡기 길: <b>다른 사람이 위 구역에 서 있어야</b> 지나갈 수 있다(위 사람이 망치를 내밀어 끌어올림).
+ *       잡기 구간의 장치(들창·도개교)는 누르는 곳이 아래 구역에만 있어서, 먼저 간 사람은 다시 켜 줄 수 없다
+ *       → 남은 사람은 잡기 길로만 올라간다. 잡기 길을 빼면 둘이 정상에 갈 수 없다(pullIsRequired).</li>
  *   <li>장치 길: 그 장치의 버튼·발판이 있는 구역에 <b>다른 사람</b>이 서 있어야 지나갈 수 있다(누르는 사람은 지나갈 수 없다).
  *       누르는 곳은 장치마다 앞쪽(아직 안 지난 쪽)·뒤쪽(지난 쪽)에 하나씩 있다.</li>
  * </ul>
@@ -54,8 +57,14 @@ class MapCoopTest {
     record Region(String id, String name, int section, int save, Rectangle2D box) {
     }
 
-    /** 길 하나. device 가 있으면 다른 사람이 그 장치를 눌러 줘야 지나간다. hardFall = 어려운 곳 낭떠러지 */
-    record Link(String from, String to, String device, boolean hardFall) {
+    /**
+     * 길 하나. device 가 있으면 다른 사람이 그 장치를 눌러 줘야 지나간다. hardFall = 어려운 곳 낭떠러지.
+     * pull = 대개편 잡기 길: 다른 사람이 to 구역에 서서 끌어올려 줘야 지나간다
+     */
+    record Link(String from, String to, String device, boolean hardFall, boolean pull) {
+        Link(String from, String to, String device, boolean hardFall) {
+            this(from, to, device, hardFall, false);
+        }
     }
 
     static final Map<String, Region> REGIONS = new LinkedHashMap<>();
@@ -86,6 +95,11 @@ class MapCoopTest {
         LINKS.add(new Link(b, a, id, false));
     }
 
+    /** 대개편: 잡기 길 (아래 → 위, 위에 다른 사람이 있어야) */
+    private static void pull(String from, String to) {
+        LINKS.add(new Link(from, to, null, false, true));
+    }
+
     static {
         // ① 무너진 무대 밑
         region("S0", "시작 바닥·구덩이", 1, 0, 2, 0, 20.3, 6);
@@ -96,15 +110,17 @@ class MapCoopTest {
         // ② 지하 창고
         region("S1", "체크포인트 1 바닥", 2, 1, 2, 26.5, 31, 27.5);
         region("M1", "선반 M2", 2, -1, 22.4, 31.6, 32.6, 33);
-        region("T1", "윗선반 T2·LS 사다리", 2, -1, 4, 41.5, 32.6, 47.5);
+        region("T1", "윗선반 T2·창고 계단", 2, -1, 21.6, 41.5, 32.6, 45.6);
+        region("U1", "낮은 통로 (들창·처마 밑)", 2, -1, 11.4, 46.5, 21.6, 47.2);
         // ③ 환풍구
         region("S2", "체크포인트 2 바닥", 3, 2, 9, 48.5, 38, 49.5);
         region("M2", "철골 M3", 3, -1, 7, 55.8, 20.8, 57);
         region("W2", "기름 비탈 꼭대기", 3, -1, 7.5, 62.3, 9.4, 63.5);
         region("T2", "철골 통로 T3·RS 사다리", 3, -1, 12.0, 62.3, 38, 69.5);
-        // ④ 바위 절벽
-        region("S3", "체크포인트 3 바닥", 4, 3, 2, 70.5, 31, 71.5);
-        region("M3", "바위 턱 M4", 4, -1, 22.4, 77.8, 32.6, 79);
+        // ④ 얼음 동굴
+        region("S3", "체크포인트 3 바닥 (갱도 아래 낮은 길)", 4, 3, 2, 70.5, 31, 71.5);
+        region("I3", "얼음 턱·기울어진 기둥·갱도 바위 턱", 4, -1, 12.8, 72.6, 19.0, 82.2);
+        region("U3", "무너진 갱도 (도개교·처마 밑)", 4, -1, 19.0, 82.5, 30.1, 83.3);
         region("T3", "바위 띠 T4 (철문 앞)", 4, -1, 10.4, 84.6, 32.6, 86);
         region("Z3", "철문 너머 바위 사다리", 4, -1, 2, 84.6, 9.6, 91.5);
         region("S4", "정상", 5, 4, 9, 92.5, 38, 93.5);
@@ -115,18 +131,23 @@ class MapCoopTest {
         climb("F0", "B0");   // 칸막이 밑 구멍으로 걸어 나오기
         climb("D0", "S1");
         climb("M1", "T1");   // [어려움] 매달린 팔레트
-        climb("T1", "S2");
+        climb("T1", "U1");   // 창고 계단 → 낮은 통로
         climb("S2", "M2");
         climb("M2", "W2");   // [어려움] 좁은 받침·기름 비탈
         climb("T2", "S3");
-        climb("S3", "M3");
-        climb("M3", "T3");   // [어려움] 좁은 바위 기둥
+        climb("S3", "I3");   // 얼음 비탈·기울어진 기둥
+        climb("I3", "U3");   // 갱도 바위 턱 → 무너진 갱도
         climb("Z3", "S4");
-        // 장치 (다른 사람이 눌러 줘야 함)
+        // 장치 (다른 사람이 눌러 줘야 함). 잡기 구간 장치(들창·도개교)는 누르는 곳이 아래(통로) 쪽에만 있다
         device("M0", "D0", BasementCliffMap.GATE1);
         device("S1", "M1", BasementCliffMap.LIFT2);
+        device("U1", "S2", BasementCliffMap.HATCH2);
         device("W2", "T2", BasementCliffMap.BRIDGE3);
+        device("U3", "T3", BasementCliffMap.BRIDGE4);
         device("T3", "Z3", BasementCliffMap.GATE4);
+        // 대개편 잡기: 위 사람이 처마 끝에서 망치를 내밀어 끌어올림
+        pull("U1", "S2");
+        pull("U3", "T3");
         // 떨어지기·뛰어내리기 (언제든)
         fall("B0", "S0");
         fall("M0", "B0");
@@ -134,14 +155,15 @@ class MapCoopTest {
         fall("S1", "D0", "F0");              // 바닥 오른쪽 끝에서 RS 로 뛰어내리기 (세이브 위 장난)
         fall("M1", "S1");
         fall("T1", "M1", "S1");
-        fall("S2", "T1", "S1");              // 바닥 왼쪽 끝에서 LS 로
+        fall("U1", "T1", "S1");              // 통로에서 창고로 내려가기, 통로 끝(F)에서 LS 로 (창고 바닥까지)
+        fall("S2", "S1");                    // 바닥 왼쪽 끝(처마)에서 LS 로
         fall("M2", "S2");
         fall("W2", "M2");
         fall("T2", "M2", "S2");
         fall("S3", "T2", "S2");              // 바닥 오른쪽 끝에서 RS 로
-        fall("M3", "S3");
-        fall("T3", "M3", "S3");
-        fall("Z3", "S3");
+        fall("I3", "S3");
+        fall("U3", "I3");                    // 갱도 왼쪽 끝에서 동굴로
+        fall("Z3", "S3");                    // 바위 사다리에서 LS 굴로 (W4 밑 길로 걸어 나옴)
         fall("S4", "Z3", "S3");              // 정상 왼쪽 끝에서 LS 로
         // 어려운 곳 낭떠러지 (게임오버로 처리되기 전, 몸이 실제로 떨어지는 곳)
         hardFall("S0", "S0");
@@ -149,12 +171,14 @@ class MapCoopTest {
         hardFall("T1", "D0", "F0");
         hardFall("M2", "T1", "S1");
         hardFall("W2", "T1", "S1");
-        hardFall("M3", "T2", "S2");
-        hardFall("T3", "T2", "S2");
-        // 누르는 곳: 앞쪽, 뒤쪽
+        hardFall("U3", "T2", "S2");          // 갱도 끝(F)·도개교에서 RS 낭떠러지로
+        hardFall("T3", "T2", "S2");          // T4 오른쪽 끝(처마)에서 RS 로
+        // 누르는 곳: 앞쪽, 뒤쪽 (잡기 구간 장치는 앞쪽 하나뿐)
         PRESS.put(BasementCliffMap.GATE1, List.of("B0", "D0"));
         PRESS.put(BasementCliffMap.LIFT2, List.of("S1", "M1"));
+        PRESS.put(BasementCliffMap.HATCH2, List.of("U1"));
         PRESS.put(BasementCliffMap.BRIDGE3, List.of("M2", "T2"));
+        PRESS.put(BasementCliffMap.BRIDGE4, List.of("U3"));
         PRESS.put(BasementCliffMap.GATE4, List.of("T3", "Z3"));
     }
 
@@ -194,9 +218,9 @@ class MapCoopTest {
                 assertTrue(b.getWidth() >= 0.3 && b.getHeight() >= 0.3, d.id() + ": 0.3 m 보다 얇지 않다 " + b);
             }
         }
-        assertEquals(4, map.devices().size(), "구간마다 장치 하나");
-        assertEquals(Set.of(BasementCliffMap.GATE1, BasementCliffMap.LIFT2, BasementCliffMap.BRIDGE3,
-                BasementCliffMap.GATE4), ids);
+        assertEquals(6, map.devices().size(), "구간마다 장치 하나 + 잡기 구간 장치 둘");
+        assertEquals(Set.of(BasementCliffMap.GATE1, BasementCliffMap.LIFT2, BasementCliffMap.HATCH2, BasementCliffMap.BRIDGE3,
+                BasementCliffMap.BRIDGE4, BasementCliffMap.GATE4), ids);
     }
 
     @Test
@@ -242,7 +266,11 @@ class MapCoopTest {
             }
         }
         for (MapData.Device d : map.devices()) {
-            assertTrue(count.getOrDefault(d.id(), 0) >= 2, d.id() + ": 앞쪽·뒤쪽 누르는 곳 두 개 이상");
+            int need = PRESS.get(d.id()).size(); // 잡기 구간 장치는 앞쪽 하나뿐(일부러), 나머지는 앞·뒤 둘
+            assertTrue(count.getOrDefault(d.id(), 0) >= need, d.id() + ": 누르는 곳 " + need + "개 이상");
+            if (need == 1) {
+                assertEquals(1, count.get(d.id()), d.id() + ": 잡기 구간 장치는 누르는 곳이 아래 하나뿐");
+            }
         }
     }
 
@@ -291,10 +319,10 @@ class MapCoopTest {
     @Test
     void routeDeviceStepsMatchCoopPlan() {
         List<CoopPlan> plan = BasementCliffMap.coopPlan();
-        assertEquals(4, plan.size());
+        assertEquals(6, plan.size());
         for (int i = 0; i < plan.size(); i++) {
             CoopPlan p = plan.get(i);
-            assertEquals(i + 1, p.section(), "구간 순서");
+            assertTrue(i == 0 || plan.get(i - 1).section() <= p.section(), "구간 순서");
             assertNotNull(map.device(p.deviceId()), p.deviceId());
             assertEquals(map.device(p.deviceId()).kind(), p.deviceKind());
             assertFalse(p.steps().isEmpty(), p.deviceId() + ": 장치를 쓰는 걸음");
@@ -323,12 +351,20 @@ class MapCoopTest {
             if (!s.needsDevice()) continue;
             String id = s.index() + " " + s.name();
             if (s.hasHook()) {
-                // 망치 걸 곳이 사라지거나(승강판에 걸기), 망치를 걸 때 서 있던 자리가 사라진다(승강판 위에서 걸기)
+                // 망치 걸 곳이 사라지거나(승강판에 걸기), 망치를 걸 때 서 있던 자리가 사라진다(승강판 위에서 걸기),
+                // 또는 몸이 지나갈 길이 막힌다(대개편: 닫힌 들창이 위층으로 올라갈 구멍을 막음)
                 double g = BasementCliffMap.surfaceBelow(off, s.hookX(), s.hookY());
                 boolean hookGone = Double.isNaN(g) || s.hookY() - g > 1.0;
                 double pg = BasementCliffMap.surfaceBelow(off, prev.x(), prev.y());
                 boolean standGone = prev.device() != null && (Double.isNaN(pg) || prev.groundY() - pg > 1.0);
-                assertTrue(hookGone || standGone, id + ": 장치가 꺼져도 걸 수 있다");
+                boolean pathBlocked = false;
+                for (int k = 0; k <= 40 && !pathBlocked; k++) {
+                    double x = prev.x() + (s.x() - prev.x()) * k / 40.0, y = prev.y() + (s.y() - prev.y()) * k / 40.0;
+                    double up = Math.max(prev.y(), s.y()); // 위로 먼저 오르는 길 (끌어올리기)
+                    if (!BasementCliffMapTest.bodyFree(off, prev.x(), prev.y() + (up - prev.y()) * k / 40.0)
+                            && !BasementCliffMapTest.bodyFree(off, x, y)) pathBlocked = true;
+                }
+                assertTrue(hookGone || standGone || pathBlocked, id + ": 장치가 꺼져도 걸 수 있다");
             } else {
                 boolean blocked = false;
                 for (int k = 0; k <= 40 && !blocked; k++) {
@@ -435,14 +471,46 @@ class MapCoopTest {
         assertFalse(seen[idx.get("D0")] || seen[idx.get("S1")], "혼자서는 셔터 너머로 못 간다");
     }
 
+    @Test
+    void pullIsRequiredForTheSecondPlayer() {
+        // 잡기 길을 빼면 둘이 함께 정상에 갈 수 없다 = 잡기 구간은 정말 잡기로만 넘는다
+        List<String> ids = new ArrayList<>(REGIONS.keySet());
+        int n = ids.size();
+        Map<String, Integer> idx = new HashMap<>();
+        for (int i = 0; i < n; i++) idx.put(ids.get(i), i);
+        int start = idx.get("S0") * n + idx.get("S0"), goal = idx.get("S4") * n + idx.get("S4");
+        for (boolean withPull : new boolean[] {true, false}) {
+            List<List<Integer>> next = new ArrayList<>();
+            for (int st = 0; st < n * n; st++) next.add(moves(st / n, st % n, ids, idx, n, withPull));
+            boolean[] reach = bfs(start, next, n * n);
+            assertEquals(withPull, reach[goal], withPull ? "잡기로는 둘 다 정상에 간다" : "잡기 없이도 둘 다 정상에 간다");
+            if (!withPull) {
+                // 잡기 없이는 들창(②)에서 막힌다: 한 사람이 체크포인트 2 바닥에 가도 다른 사람은 통로에 남는다
+                int s2 = idx.get("S2"), u1 = idx.get("U1");
+                assertTrue(reach[s2 * n + u1] || reach[u1 * n + s2], "한 사람만 들창 위로 갈 수 있다");
+                assertFalse(reach[s2 * n + s2], "잡기 없이 둘 다 체크포인트 2 바닥에 갈 수 없다");
+            }
+        }
+        // 잡기 구간 장치는 혼자 남은 쪽(아래)에서만 켤 수 있다: 위층 구역에는 누르는 곳이 없다
+        for (BasementCliffMap.PullSpot p : BasementCliffMap.pullSpots()) {
+            assertEquals(1, PRESS.get(p.deviceId()).size(), p.deviceId());
+        }
+    }
+
     /** 한 상태(엄마 a, 아빠 b)에서 갈 수 있는 다음 상태들 */
     private static List<Integer> moves(int a, int b, List<String> ids, Map<String, Integer> idx, int n) {
+        return moves(a, b, ids, idx, n, true);
+    }
+
+    /** withPull = false 면 잡기 길을 쓰지 않는다 */
+    private static List<Integer> moves(int a, int b, List<String> ids, Map<String, Integer> idx, int n, boolean withPull) {
         List<Integer> out = new ArrayList<>();
         for (int who = 0; who < 2; who++) {
             String me = ids.get(who == 0 ? a : b), other = ids.get(who == 0 ? b : a);
             for (Link l : LINKS) {
                 if (!l.from().equals(me)) continue;
                 if (l.device() != null && !PRESS.get(l.device()).contains(other)) continue;
+                if (l.pull() && (!withPull || !other.equals(l.to()))) continue;
                 int t = idx.get(l.to());
                 out.add(who == 0 ? t * n + b : a * n + t);
                 if (l.hardFall()) {

@@ -163,6 +163,8 @@ final class DecorPainter {
                 case "fence" -> fence(g2, w, h, seed);
                 case "hazard" -> hazard(g2, w, h, seed);
                 case "crack" -> crack(g2, w, h, seed, d.angle(), false);
+                case "pillar" -> pillar(g2, w, h, seed);
+                case "icicle" -> icicles(g2, w, h, seed);
                 default -> unknown(g2, w, h);
             }
         } finally {
@@ -701,6 +703,87 @@ final class DecorPainter {
                 g.draw(new Line2D.Double(0, y - link * 0.4, 0, y + link * 0.4));
                 g.setStroke(new BasicStroke((float) (link * 0.22), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             }
+        }
+    }
+
+    /**
+     * 대개편(맵·난이도 팀): 기울어진 돌기둥 몸통 (얼음 동굴의 "기울어진 기둥 숲"). 세로 w × h, 월드 좌표(위 = +y).
+     * 북 모양 돌덩이를 쌓은 기둥에 세로 홈, 이음매, 금, 위쪽에 서리. 밟는 머리(지형)는 따로 있고 이건 뒤 장식이다.
+     */
+    private static void pillar(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        Color stone = new Color(0x4d5560), stoneLight = new Color(0x7d8996), stoneDark = new Color(0x262b33);
+        g.setPaint(new LinearGradientPaint((float) (-w / 2), 0, (float) (w / 2), 0, new float[]{0f, 0.35f, 0.7f, 1f},
+                new Color[]{stoneDark, stoneLight, stone, stoneDark}));
+        Rectangle2D body = new Rectangle2D.Double(-w / 2, -h / 2, w, h);
+        g.fill(body);
+        // 세로 홈
+        g.setStroke(new BasicStroke((float) Math.max(0.01, w * 0.03)));
+        for (int i = 1; i < 4; i++) {
+            double x = -w / 2 + w * i / 4;
+            g.setColor(new Color(20, 24, 30, 120));
+            g.draw(new Line2D.Double(x, -h / 2, x, h / 2));
+        }
+        // 돌덩이 이음매 (0.6~0.9 m 마다), 이따금 깨진 모서리
+        double y = -h / 2;
+        while (y < h / 2 - 0.3) {
+            y += 0.6 + r.nextDouble() * 0.3;
+            if (y >= h / 2) break;
+            g.setColor(stoneDark);
+            g.setStroke(new BasicStroke((float) Math.max(0.015, w * 0.05)));
+            g.draw(new Line2D.Double(-w / 2, y, w / 2, y));
+            if (r.nextInt(3) == 0) {
+                double side = r.nextBoolean() ? -1 : 1;
+                Path2D chip = new Path2D.Double();
+                chip.moveTo(side * w / 2, y - 0.12);
+                chip.lineTo(side * (w / 2 - 0.1), y);
+                chip.lineTo(side * w / 2, y + 0.1);
+                chip.closePath();
+                g.setColor(new Color(0x14171c));
+                g.fill(chip);
+            }
+        }
+        // 금 하나 (지그재그)
+        Path2D crack = new Path2D.Double();
+        double cx = -w / 4 + r.nextDouble() * w / 2, cy = -h / 2 + h * (0.2 + 0.5 * r.nextDouble());
+        crack.moveTo(cx, cy);
+        for (int i = 0; i < 4; i++) {
+            cx += (r.nextDouble() - 0.5) * w * 0.4;
+            cy += 0.15 + r.nextDouble() * 0.2;
+            crack.lineTo(cx, cy);
+        }
+        g.setColor(new Color(10, 12, 16, 200));
+        g.setStroke(new BasicStroke((float) Math.max(0.012, w * 0.03)));
+        g.draw(crack);
+        // 위쪽 서리 (얼음 동굴)
+        g.setPaint(new LinearGradientPaint(0, (float) (h / 2), 0, (float) (h / 2 - Math.min(1.2, h * 0.4)),
+                new float[]{0f, 1f}, new Color[]{new Color(200, 230, 255, 120), new Color(200, 230, 255, 0)}));
+        g.fill(body);
+        g.setColor(OUTLINE);
+        g.setStroke(new BasicStroke(0.02f));
+        g.draw(new Line2D.Double(-w / 2, -h / 2, -w / 2, h / 2));
+        g.draw(new Line2D.Double(w / 2, -h / 2, w / 2, h / 2));
+    }
+
+    /** 대개편(맵·난이도 팀): 천장·턱 밑에 매달린 고드름 몇 개 (w × h 안, 위쪽이 붙은 쪽) */
+    private static void icicles(Graphics2D g, double w, double h, long seed) {
+        Random r = new Random(seed);
+        int n = Math.max(2, (int) Math.round(w / 0.18));
+        for (int i = 0; i < n; i++) {
+            double x = -w / 2 + w * (i + 0.5) / n + (r.nextDouble() - 0.5) * 0.05;
+            double len = h * (0.35 + 0.65 * r.nextDouble());
+            double half = Math.min(0.06, w / n * 0.45);
+            Path2D ice = new Path2D.Double();
+            ice.moveTo(x - half, h / 2);
+            ice.lineTo(x + half, h / 2);
+            ice.lineTo(x + half * 0.2, h / 2 - len);
+            ice.closePath();
+            g.setPaint(new LinearGradientPaint((float) x, (float) (h / 2), (float) x, (float) (h / 2 - len),
+                    new float[]{0f, 1f}, new Color[]{new Color(210, 235, 255, 230), new Color(150, 200, 240, 140)}));
+            g.fill(ice);
+            g.setColor(new Color(255, 255, 255, 170));
+            g.setStroke(new BasicStroke(0.01f));
+            g.draw(new Line2D.Double(x - half * 0.4, h / 2 - 0.02, x, h / 2 - len * 0.7));
         }
     }
 
@@ -1420,5 +1503,5 @@ final class DecorPainter {
     /** 그림 확인용: 장식 kind 목록 (테스트·미리보기에서 씀) */
     static final String[] KNOWN_KINDS = {"pizza_box", "pipe", "sign", "lamp", "curtain", "chair", "table", "arcade",
             "poster", "chain", "crate", "mushroom", "plant", "window", "fan", "vent", "balloon", "cable", "cobweb",
-            "valve", "ladder", "fence", "hazard", "crack"};
+            "valve", "ladder", "fence", "hazard", "crack", "pillar", "icicle"};
 }
