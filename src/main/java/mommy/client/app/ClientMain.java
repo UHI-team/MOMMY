@@ -35,6 +35,9 @@ import mommy.common.Role;
  *   --chat 여기!         등반이 시작되면 이 채팅을 한 번 보냄
  *   --no-mash            인형에게 붙잡혀도 연타하지 않음 (실패 → 맨 처음으로 흐름 확인)
  *   --test               테스트 모드: 서버 없이 바로 진짜 맵에서 혼자 오르기, 불 환하게(F7 로 켜고 끔). TestMode 참고
+ *   --escape-test        3D 탈출 혼자 시험: 서버 없이 바로 3D 건물로 (mommy.client.fps.EscapeTestMode)
+ *   --escape-shots 폴더  3D 탈출 화면 여러 곳을 PNG 로 저장하고 끝냄
+ *   --escape-robot-check 파일  Robot 으로 마우스를 옮길 수 있는지(맥 권한) 확인해 파일에 쓰고 끝냄
  *
  * 담당: 팀장
  */
@@ -56,6 +59,8 @@ public class ClientMain {
         String chat = null;
         boolean noMash = false;
         boolean testMode = false;
+        boolean escapeTest = false;
+        File escapeShots = null;
 
         for (int i = 0; i < args.length; i++) {
             String a = args[i];
@@ -76,10 +81,17 @@ public class ClientMain {
                 case "--chat" -> { chat = v; i++; }
                 case "--no-mash" -> noMash = true;
                 case "--test" -> testMode = true;
+                case "--escape-test" -> escapeTest = true;
+                case "--escape-shots" -> { escapeShots = new File(v); escapeTest = true; i++; }
+                case "--escape-robot-check" -> { mommy.client.fps.EscapeTestMode.robotCheck(new File(v)); return; }
                 default -> System.err.println("모르는 옵션 무시: " + a);
             }
         }
 
+        if (escapeTest) { // 서버 없이 바로 3D 탈출 맵으로
+            mommy.client.fps.EscapeTestMode.open(role, escapeShots);
+            return;
+        }
         if (testMode) { // 서버 없이 바로 맵으로 (불 환하게)
             TestMode.open(role);
             return;

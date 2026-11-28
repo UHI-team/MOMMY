@@ -119,4 +119,13 @@ public interface ClientUi {
     /** 세이브 포인트로 되돌아감 알림 (0 = 맨 처음) */
     default void showRespawn(int checkpointIndex) {
     }
+
+    // ===== 3D 탈출 (ESCAPE) =====  (3D 팀)
+
+    /**
+     * 3D 탈출 화면으로 전환 (ESCAPE_START). 화면은 매 프레임 game 의 상태(내 몸·상대·열쇠·문·추격자)를 그리고,
+     * 키·마우스를 game 에 넘긴다. 열쇠·문·잡힘 알림은 game 상태가 바뀌는 것을 보고 화면이 알아서 띄운다.
+     */
+    default void showEscape(mommy.client.fps.EscapeGame game, String myNickname, Role myRole) {
+    }
 }

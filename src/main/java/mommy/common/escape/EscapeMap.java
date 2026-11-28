@@ -103,8 +103,11 @@ public final class EscapeMap {
     public record Part(Box box, Surface surface, int facing) {
     }
 
-    /** 고정 전등 (그림에 미리 구워 넣는 빛). rgb = 0xRRGGBB, intensity 0~2, radius = 빛이 닿는 거리 (m) */
-    public record Lamp(double x, double y, double z, int rgb, double intensity, double radius) {
+    /**
+     * 고정 전등 (그림에 미리 구워 넣는 빛). rgb = 0xRRGGBB, intensity 0~2, radius = 빛이 닿는 거리 (m).
+     * level = 이 전등이 있는 층 (지하 천장 전구는 y 가 -1.0 쯤이라 발 높이 기준 levelOf 로는 1층이 돼 버려서 따로 적는다)
+     */
+    public record Lamp(double x, double y, double z, int rgb, double intensity, double radius, int level) {
     }
 
     /** 열쇠 후보 자리 (y = 열쇠가 놓인 면 높이) */
@@ -415,8 +418,11 @@ public final class EscapeMap {
         solid(x0, y0, z0, x1, y1, z1);
     }
 
+    /** 지금 만드는 층 (lamp 가 층을 적을 때 쓴다) */
+    private int buildingLevel = F1;
+
     private void lamp(double x, double y, double z, int rgb, double intensity, double radius) {
-        lamps.add(new Lamp(x, y, z, rgb, intensity, radius));
+        lamps.add(new Lamp(x, y, z, rgb, intensity, radius, buildingLevel));
     }
 
     /** 천장 전구 (그림 + 빛). 지하는 천장이 낮다 */
@@ -470,15 +476,16 @@ public final class EscapeMap {
         for (int i = 0; i < levels; i++) {
             double by = y + 0.08 + i * step;
             part(s, x0, by - 0.03, z0, x1, by, z1);
-            if (dollsFacing.length == 0 || i == levels - 1) continue;
+            // 인형은 맨 아래·맨 위 단을 빼고 앉힌다 (너무 많으면 그리기가 무거워짐)
+            if (dollsFacing.length == 0 || i == levels - 1 || (i == 0 && levels > 3)) continue;
             boolean alongX = (x1 - x0) >= (z1 - z0);
             double len = alongX ? (x1 - x0) : (z1 - z0);
-            int count = (int) Math.floor((len - 0.2) / 0.42);
+            int count = (int) Math.floor((len - 0.2) / 0.55);
             for (int f : dollsFacing) {
                 for (int k = 0; k < count; k++) {
                     int seed = dollSeed + i * 7 + k * 3 + f;
-                    if (Math.floorMod(seed * 31 + 7, 5) == 0) continue; // 빈자리도 조금
-                    double t = 0.31 + k * 0.42;
+                    if (Math.floorMod(seed * 31 + 7, 4) == 0) continue; // 빈자리도 조금
+                    double t = 0.35 + k * 0.55;
                     double px = alongX ? x0 + t : (f == 1 ? (x0 + x1) / 2 + 0.12 : (x0 + x1) / 2 - 0.12);
                     double pz = alongX ? (f == 2 ? (z0 + z1) / 2 + 0.12 : (z0 + z1) / 2 - 0.12) : z0 + t;
                     dolls.add(new DecorDoll(px, by, pz, f, Math.floorMod(seed, 4), 0.85 + Math.floorMod(seed, 3) * 0.08));
@@ -538,8 +545,6 @@ public final class EscapeMap {
                 if (!(row == 1 && col == 1)) chair(cx + 0.5, cz + 0.95, 2, cs, L); // 하나는 넘어져 사라진 자리
             }
         }
-        // 넘어진 의자 (바닥에 누움)
-        part(Surface.PLASTIC_RED, 11.2, 0, 22.4, 11.7, 0.45, 22.9);
         // 오락기 셋 (서쪽 벽, 화면이 동쪽을 봄)
         for (int i = 0; i < 3; i++) {
             double z0 = 22.0 + i * 1.3;
@@ -648,6 +653,7 @@ public final class EscapeMap {
 
     private void buildBasement() {
         final int L = B1;
+        buildingLevel = B1;
         final double y = B1_FLOOR;
         carve(L, 8, 27, 43, 28, Zone.B_CORRIDOR);
         carve(L, 33, 30, 43, 37, Zone.BOILER);
@@ -719,6 +725,7 @@ public final class EscapeMap {
 
     /** 계단 칸은 두 층 모두에 같은 자리로 판다 */
     private void buildStair() {
+        buildingLevel = F1;
         carve(F1, stair.x0(), stair.z0(), stair.x1(), stair.z1(), Zone.STAIR);
         carve(B1, stair.x0(), stair.z0(), stair.x1(), stair.z1(), Zone.STAIR);
         // 계단 중간 벽등 (어둡지만 발밑은 보이게)

@@ -160,3 +160,42 @@ S→C*  SCENE_PLAY|ENDING  …  SCENE_PLAY|EPILOGUE  …  GAME_OVER
 - **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다. 실패하면 **둘 다 맨 처음으로**(이야기 컷신은 다시 보여 주지 않음).
 - **협동 장치**: 문(GATE)은 버튼을 망치로 누르고 있는 동안 열린다. 승강판(LIFT)·다리(BRIDGE)는 발판에 올라서 있는 동안 내려오거나 펼쳐진다. 한 사람이 눌러 줘야 다른 사람이 지나가는 자리를 구간마다 둔다.
 - **끌어올려주기**(12주차 후반, 사용자 의견: 순간이동 대신 망치로 잡아 끌어올리기): 위 사람이 E 로 망치를 평소보다 길게(1.35배) 내밀면 둘에게 `HELP_STATE|위|아래|OFFER|`. 아래 사람이 손을 그 망치 머리에 대고 F 를 누르면 서버가 거리를 보고 `HOLD` → 아래 사람은 망치 머리에 매달려 따라가고, 위 사람이 마우스로 망치를 들어 자기 쪽으로 끌어온다. 놓기·시간 끝·벌어짐·인형·게임오버·컷신·정상이면 `NONE|이유`. `HELP_RESULT`(순간이동)와 S→C `HELP_REQ` 는 더 보내지 않는다. 메시지 순서(방 락 안에서 보내서 두 사람이 같은 순서로 받음): `NONE|인형` → `MASH_START`, `DOLL_GONE`(있으면) → `NONE|게임오버` → `FALL_GAMEOVER`, `NONE|컷신` → `SCENE_PLAY`, `CHECKPOINT|id|4` → `NONE|정상`, 상대의 `STATE` 중계 → `NONE|놓침`. 잡기에 실패한 F 는 누른 사람에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (1.9 m)`.
+
+## 8. 3D 탈출 (ESCAPE) — 3D 1인칭 팀
+
+정상에서 둘 다 항아리를 깨면 `SCENE_PLAY|DOOR`(문이 쾅 닫힘) → 둘 다 다 보면 서버가 탈출을 시작한다. 1인칭 3D 건물(1층 + 지하)에서 열쇠를 찾아 출구 문을 열고 둘 다 뒷골목으로 나가면 `SCENE_PLAY|ENDING`.
+판정은 `server/EscapePhase`(Room 을 모르는 클래스, Room 이 메시지를 넘긴다), 추격은 `server/EscapeChase`, 맵·숫자는 `common/escape/EscapeMap`·`EscapeRules`.
+좌표는 m: x 동쪽, **y 위쪽(발바닥, 1층 바닥 0, 지하 바닥 -3.6)**, z 남쪽. 각도는 도: yaw 0 = 북쪽(-z)을 봄, 오른쪽으로 돌면 +(90 = 동쪽), pitch + = 위를 봄(±85).
+
+| 명령 | 방향 | 형식 | 예 | 처리 |
+|---|---|---|---|---|
+| ESCAPE_START | S→C | `ESCAPE_START\|열쇠자리번호\|시작x\|시작z` | `ESCAPE_START\|3\|10.000\|26.600` | 탈출 시작. 열쇠 자리는 후보 8곳(`EscapeMap.keySpots`) 중 서버가 무작위. 엄마는 시작 자리 왼쪽(x−0.7), 아빠는 오른쪽(x+0.7)에 북쪽을 보고 선다 |
+| FSTATE | C→S | `FSTATE\|x\|y\|z\|yaw\|pitch` | `FSTATE\|38.500\|0.000\|12.000\|90.000\|-5.000` | 내 위치·시선, 초당 30번(대기 중인 FSTATE 는 최신 1개만). NaN·맵 밖 값은 서버가 버린다 |
+| FSTATE | S→C | `FSTATE\|playerId\|x\|y\|z\|yaw\|pitch` | | 상대에게만 중계. 클라이언트는 100ms 과거를 보간해서 그린다(`FpsInterpolator`) |
+| KEY_PICK | C→S | `KEY_PICK` | | E. 서버가 그 사람의 마지막 FSTATE 로 열쇠까지 수평 1.8 m 안, 높이 차 2 m 안(같은 층)이면 줍게 한다 |
+| KEY_STATE | S→C | `KEY_STATE\|들고있는playerId` | `KEY_STATE\|2` | 0 = 제자리. 둘에게. 처음 0 → 누구 로 바뀌면 화면이 광란 연출(불빛 깜빡임·"…마미?"·흔들림 2.5초) |
+| DOOR_OPEN | C→S | `DOOR_OPEN` | | 열쇠 든 사람이 1층 출구 문(동쪽 복도 끝) 가운데에서 2.2 m 안일 때만. 아니면 무시 |
+| EXIT_STATE | S→C | `EXIT_STATE\|1/0` | `EXIT_STATE\|1` | 1 = 문 열림(밖으로 젖혀짐). 잡히면 0 으로 다시 잠김 |
+| FDOLL | S→C | `FDOLL\|id\|종류\|x\|z\|yaw` | `FDOLL\|1\|DOCTOR\|26.500\|8.200\|90.000` | 추격자 위치, 초당 10번. 종류: DOCTOR(해피 박사) / RABBIT / PORCELAIN / SLICE / ROLYPOLY, **GONE = 치움**. y 는 보내지 않는다: 처음엔 `EscapeMap.chaserSpawns` 의 그 id 층 바닥, 그 뒤로는 직전 높이의 층 바닥(계단이면 비탈)으로 이어서 정한다 |
+| ESCAPE_CAUGHT | S→C | `ESCAPE_CAUGHT\|잡힌playerId` | `ESCAPE_CAUGHT\|1` | 점프스케어(2.2초) 뒤 **둘 다 시작 자리로**. 이어서 열쇠를 들고 있었으면 `KEY_STATE\|0`, 문이 열려 있었으면 `EXIT_STATE\|0` |
+
+탈출 끝: 문이 열린 뒤 두 사람이 모두 출구 구역(문 밖 뒷골목, `EscapeMap.EXIT_ZONE`)에 한 번씩 들어가면 `onEscaped` → 흐름 팀이 `SCENE_PLAY|ENDING`. 한 사람이 나가면(끊김) 남은 사람만 나가도 된다. 열쇠를 든 사람이 나가면 열쇠는 제자리(`KEY_STATE|0`).
+
+추격 (서버가 움직임, `EscapeChase`)
+
+- **조용함(열쇠 전)**: 인형 셋(2 RABBIT 1층 파티룸·홀, 3 PORCELAIN 지하 인형 창고, 4 SLICE 지하 작업실 쪽)이 자기 구역을 느리게(0.9 m/s) 돌아다닌다. 같은 층 7 m 안에서 벽에 안 가린 사람을 보면 2.2 m/s 로 쫓고, 4.5초 못 보면 포기. 시작 뒤 10초는 안 움직임.
+- **광란(열쇠를 집고 2.5초 뒤)**: 인형 셋이 더 나오고(5·6·7), 모두 빨라진다(쫓기 2.9 m/s, 14 m 안을 봄). **해피 박사(1)** 가 열쇠 든 사람과 같은 층의 길로 12~24칸 떨어진 곳에 나타나 보든 안 보든 끝까지 쫓는다(3.7 m/s, 멈칫했다 튀어나가기). 인형은 자기 층만, 박사는 계단으로 층을 넘나든다.
+- **잡힘**: 0.85 m 안(높이 차 1.2 m 안) → `ESCAPE_CAUGHT` → 조용함으로 되돌림(박사·추가 인형은 `FDOLL|id|GONE`), 5.2초 동안 아무도 안 움직이고 아무도 안 잡힌다. 뒷골목(출구 구역)에 나간 사람은 안 잡힌다.
+- 배경음: 조용함 `escape_dread`(없으면 드론), 광란 `escape_chase`(없으면 `chase`, 그것도 없으면 심장 소리).
+
+한 판 예시
+
+```
+S→C*  SCENE_PLAY|DOOR  …  C1,C2→S SCENE_DONE|DOOR
+S→C*  ESCAPE_START|5|10.000|26.600
+C1→S  FSTATE|9.300|0.000|26.600|0.000|0.000      S→C2  FSTATE|1|9.300|0.000|26.600|0.000|0.000   (초당 30번씩 서로)
+S→C*  FDOLL|2|RABBIT|16.000|7.500|180.000 …     (초당 10번)
+C2→S  KEY_PICK                                   S→C*  KEY_STATE|2      (2.5초 뒤 박사 등장: FDOLL|1|DOCTOR|…)
+C2→S  DOOR_OPEN                                  S→C*  EXIT_STATE|1
+(둘 다 뒷골목)                                   S→C*  SCENE_PLAY|ENDING   ← 흐름 팀
+```

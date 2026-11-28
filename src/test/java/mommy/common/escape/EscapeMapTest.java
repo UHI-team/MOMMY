@@ -103,6 +103,19 @@ class EscapeMapTest {
     }
 
     @Test
+    void lampsKnowTheirFloor() {
+        // 지하 천장 전구는 y 가 -1.0 쯤이지만 지하 전등이다 (빛 굽기가 1층 바닥을 물들이지 않게)
+        long basement = map.lamps().stream().filter(l -> l.level() == EscapeMap.B1).count();
+        assertTrue(basement >= 8, "지하 전등: " + basement);
+        for (EscapeMap.Lamp l : map.lamps()) {
+            if (l.level() == EscapeMap.B1) {
+                assertTrue(l.y() < EscapeMap.B1_CEIL && l.y() > EscapeMap.B1_FLOOR, "지하 전등 높이: " + l);
+                assertNotEquals(Zone.SOLID, map.zone(EscapeMap.B1, (int) Math.floor(l.x()), (int) Math.floor(l.z())), "지하 방 안: " + l);
+            }
+        }
+    }
+
+    @Test
     void asciiShowsBothFloors() {
         String f1 = map.toAscii(EscapeMap.F1), b1 = map.toAscii(EscapeMap.B1);
         assertEquals(EscapeMap.H, f1.lines().count());

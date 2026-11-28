@@ -130,6 +130,8 @@ public class ServerConnection implements NetworkClient {
 
     /** 상대 STATE 보간 버퍼 (수신 스레드가 넣고 EDT 가 꺼냄) */
     private final OpponentInterpolator opponent = new OpponentInterpolator();
+    /** 3D 탈출: 상대 FSTATE 보간 버퍼 */
+    private final mommy.client.fps.FpsInterpolator escapeOpponent = new mommy.client.fps.FpsInterpolator();
     private final NetStats stats = new NetStats(System.nanoTime());
     private volatile boolean statsLogging = true;
 
@@ -194,6 +196,7 @@ public class ServerConnection implements NetworkClient {
         if (!s.markClosed()) return; // 서버 쪽에서 이미 끊겨 정리된 연결
 
         stopStateStream();
+        stopEscapeStream();
         // 큐에 남은 메시지(예: 종료 직전에 넣은 LEAVE)는 보내고 끝내도록 표시를 넣고 잠깐 기다린다
         s.sendQueue.offer(CLOSE_MARK);
         joinQuietly(s.sendThread, CLOSE_FLUSH_WAIT_MS);
@@ -201,6 +204,7 @@ public class ServerConnection implements NetworkClient {
         closeQuietly(s.socket);
         s.sendThread.interrupt();
         opponent.clear();
+        escapeOpponent.clear();
         log("접속 끊음 (사용자 요청)");
     }
 
@@ -209,9 +213,11 @@ public class ServerConnection implements NetworkClient {
         if (!s.markClosed()) return; // 이미 정리됨 (disconnect() 했거나 다른 스레드가 먼저 처리)
 
         stopStateStream();
+        stopEscapeStream();
         closeQuietly(s.socket);    // 다른 쪽 스레드(수신 또는 송신)도 예외로 빠져나오게
         s.sendThread.interrupt();  // take() 에서 기다리는 송신 스레드 깨우기
         opponent.clear();
+        escapeOpponent.clear();
         log("연결 끊김: " + reason);
         // 예약해 둔 알림이 EDT 에서 실행되기 전에 사용자가 disconnect() 를 불렀다면 post 가 알아서 건너뛴다
         post(s, l -> l.onDisconnected(reason));
@@ -239,7 +245,10 @@ public class ServerConnection implements NetworkClient {
     private void handleLine(Session s, String line) {
         try {
             Message m = Message.parse(line);
-            if (m.is(Protocol.STATE)) {
+            if (m.is(Protocol.FSTATE)) {
+                // 3D 탈출: 상대 FSTATE 도 초당 30번 오므로 STATE 처럼 보간 버퍼에만 넣는다
+                escapeOpponent.add(System.nanoTime(), Protocol.parseRelayedFstate(m));
+            } else if (m.is(Protocol.STATE)) {
                 // 초당 30번 오므로 EDT 로 보내지 않고 받은 시각과 함께 보간 버퍼에만 넣는다
                 PlayerState state = Protocol.parseRelayedState(m);
                 long now = System.nanoTime();
@@ -390,6 +399,33 @@ public class ServerConnection implements NetworkClient {
                 int checkpoint = checkpointArg(m, 0);
                 post(s, l -> l.onRespawn(checkpoint));
             }
+            // ===== 3D 탈출 (ESCAPE) =====
+            case Protocol.ESCAPE_START -> {
+                int keySpot = m.intArg(0);
+                double x = finiteArg(m, 1);
+                double z = finiteArg(m, 2);
+                post(s, l -> l.onEscapeStart(keySpot, x, z));
+            }
+            case Protocol.KEY_STATE -> {
+                int holder = m.intArg(0);
+                post(s, l -> l.onKeyState(holder));
+            }
+            case Protocol.EXIT_STATE -> {
+                boolean open = flagArg(m, 0);
+                post(s, l -> l.onExitState(open));
+            }
+            case Protocol.FDOLL -> {
+                int id = m.intArg(0);
+                String kind = textArg(m, 1);
+                double x = finiteArg(m, 2);
+                double z = finiteArg(m, 3);
+                double yaw = finiteArg(m, 4);
+                post(s, l -> l.onFDoll(id, kind, x, z, yaw));
+            }
+            case Protocol.ESCAPE_CAUGHT -> {
+                int playerId = m.intArg(0);
+                post(s, l -> l.onEscapeCaught(playerId));
+            }
             default -> log("모르는 메시지 건너뜀: \"" + m.raw() + "\"");
         }
     }
@@ -441,6 +477,10 @@ public class ServerConnection implements NetworkClient {
 
     private static boolean isStateLine(String line) {
         return line.startsWith(Protocol.STATE + Protocol.SEPARATOR);
+    }
+
+    private static boolean isFstateLine(String line) {
+        return line.startsWith(Protocol.FSTATE + Protocol.SEPARATOR);
     }
 
     // ==================================================================
@@ -739,6 +779,81 @@ public class ServerConnection implements NetworkClient {
         } catch (IOException ignored) {
             // 닫다가 난 오류는 더 할 수 있는 게 없다
         }
+    }
+
+    // ==================================================================
+    // ===== 3D 탈출 (ESCAPE) =====  내 FSTATE 송신(초당 30번, 최신 1개만), 상대 보간, KEY_PICK·DOOR_OPEN
+    // ==================================================================
+
+    private final Object escapeLock = new Object();
+    private ScheduledExecutorService escapeTimer;
+    private volatile Supplier<mommy.common.escape.FpsState> escapeSource;
+
+    @Override
+    public void startEscapeStream(Supplier<mommy.common.escape.FpsState> source) {
+        if (source == null) return;
+        synchronized (escapeLock) {
+            escapeSource = source;
+            if (escapeTimer != null) return;
+            if (!isConnected()) {
+                log("연결 안 됨, FSTATE 송신을 시작하지 않음");
+                return;
+            }
+            escapeTimer = Executors.newSingleThreadScheduledExecutor(r -> newDaemonThread(r, "net-fstate-timer"));
+            long period = 1_000_000_000L / mommy.common.escape.EscapeRules.FSTATE_HZ;
+            escapeTimer.scheduleAtFixedRate(this::sendEscapeTick, 0, period, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    @Override
+    public void stopEscapeStream() {
+        synchronized (escapeLock) {
+            escapeSource = null;
+            if (escapeTimer != null) {
+                escapeTimer.shutdownNow();
+                escapeTimer = null;
+            }
+        }
+    }
+
+    private void sendEscapeTick() {
+        try {
+            Supplier<mommy.common.escape.FpsState> src = escapeSource;
+            Session s = session;
+            if (src == null || s == null || s.isClosed()) return;
+            mommy.common.escape.FpsState st = src.get();
+            if (st == null || !st.isFinite()) return;
+            putLatestFstate(s.sendQueue, Protocol.fstate(st));
+        } catch (RuntimeException e) {
+            log("FSTATE 만들기 실패: " + e);
+        }
+    }
+
+    /** 못 보낸 FSTATE 가 큐에 있으면 빼고 새 것을 넣는다 (STATE 와 같은 방식, 다른 메시지 순서는 그대로) */
+    static boolean putLatestFstate(BlockingQueue<String> queue, String line) {
+        boolean dropped = queue.removeIf(ServerConnection::isFstateLine);
+        if (!queue.offer(line)) log("송신 큐가 가득 차서 FSTATE 버림");
+        return dropped;
+    }
+
+    @Override
+    public mommy.common.escape.FpsState sampleEscapeOpponent(long nowNanos) {
+        return escapeOpponent.sample(nowNanos);
+    }
+
+    @Override
+    public void clearEscapeOpponent() {
+        escapeOpponent.clear();
+    }
+
+    @Override
+    public void sendKeyPick() {
+        send(Protocol.keyPick());
+    }
+
+    @Override
+    public void sendDoorOpen() {
+        send(Protocol.doorOpen());
     }
 
     static void log(String msg) {

@@ -126,4 +126,26 @@ public interface NetEventListener {
     /** 서버와 연결이 끊김 (서버 종료, 네트워크 오류) */
     default void onDisconnected(String reason) {
     }
+
+    // ===== 3D 탈출 (ESCAPE) =====  (3D 팀. FSTATE 는 여기로 오지 않는다: NetworkClient.sampleEscapeOpponent)
+
+    /** ESCAPE_START|열쇠자리번호|시작x|시작z */
+    default void onEscapeStart(int keySpot, double startX, double startZ) {
+    }
+
+    /** KEY_STATE|들고있는playerId (0 = 제자리) */
+    default void onKeyState(int holderPlayerId) {
+    }
+
+    /** EXIT_STATE|1/0 */
+    default void onExitState(boolean open) {
+    }
+
+    /** FDOLL|id|종류|x|z|yaw (초당 10번. 종류 GONE = 치움) */
+    default void onFDoll(int id, String kind, double x, double z, double yaw) {
+    }
+
+    /** ESCAPE_CAUGHT|잡힌playerId */
+    default void onEscapeCaught(int playerId) {
+    }
 }
