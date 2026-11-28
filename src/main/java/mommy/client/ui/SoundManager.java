@@ -30,7 +30,8 @@ import javax.sound.sampled.LineEvent;
  * - 오디오 장치가 없거나 실패해도 예외를 밖으로 던지지 않는다(게임은 소리 없이 계속).
  * - [M] 음소거: 반복 소리는 멈추되 "틀어야 하는 반복 소리" 목록은 기억했다가 음소거를 풀면 다시 튼다.
  * - 조작 소리(playGame): 망치가 닿거나 항아리가 착지할 때 게임에서 오는 소리 신호(hit, clunk 등).
- *   sound/<이름>1~4.wav 가 있으면 그중 하나를 무작위로, 없으면 sound/<이름>.wav, 그것도 없으면 합성 소리 4가지 중 하나.
+ *   sound/<이름>1~9.wav 가 있으면 그중 하나를 무작위로, 없으면 sound/<이름>.wav, 그것도 없으면 합성 소리 4가지 중 하나.
+ *   (3D 탈출 발소리는 재질마다 6개라서 4개에서 9개까지로 늘렸다)
  *   세기(0~1)에 따라 크기를 줄이고, 한꺼번에 너무 많이 울리면(8개 넘게) 건너뛴다.
  *
  * 담당: 연출·UI팀
@@ -74,6 +75,8 @@ public class SoundManager {
     private final Random random = new Random();
     /** 동시에 울릴 수 있는 조작 소리 수 */
     private static final int MAX_GAME_CLIPS = 8;
+    /** 조작 소리 변형 파일 <이름>1 ~ <이름>9 */
+    static final int MAX_VARIANTS = 9;
     // 배경음악 (sound 스레드에서만). 한 번에 한 곡만 반복한다
     private String musicRequest;   // 마지막으로 받은 요청 (같은 요청이 또 오면 무시)
     private Sound musicSound;      // 지금 고른 곡 (null = 조용히)
@@ -349,12 +352,12 @@ public class SoundManager {
                 || SoundManager.class.getResource("sound/" + name + "1.wav") != null;
     }
 
-    /** 조작 소리 데이터: <이름>1~4.wav → <이름>.wav → 합성 4가지. 한 번 만들면 저장해 둔다 */
+    /** 조작 소리 데이터: <이름>1~9.wav → <이름>.wav → 합성 4가지. 한 번 만들면 저장해 둔다 */
     private List<Sound> loadGame(String name) throws Exception {
         List<Sound> list = gameCache.get(name);
         if (list != null) return list;
         list = new ArrayList<>();
-        for (int k = 1; k <= 4; k++) {
+        for (int k = 1; k <= MAX_VARIANTS; k++) {
             Sound s = loadWav("sound/" + name + k + ".wav");
             if (s != null) list.add(s);
         }

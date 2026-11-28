@@ -49,9 +49,12 @@
   방(구역 색)·벽(밝은 선)·높은 선반(진한 칸)·계단(줄무늬)·출구 문(초록, 누가 열쇠를 들면 깜빡임, 멀면 가장자리 화살표),
   나 = 보는 방향 화살표, 상대 = 역할 색 점(다른 층이면 빈 동그라미 ↑↓). 열쇠·인형은 그리지 않는다. Tab 을 누르는 동안 그 층 전체 + 방 이름.
 - **열쇠 반짝임**: 놓인 열쇠 위에 스스로 빛나는 별이 1.6초마다 커졌다 작아진다(늘 작게는 보임). 벽 너머로는 안 보이고 12 m 넘게 멀면 숨긴다.
-- **소리 파일** (`src/main/resources/mommy/client/ui/sound/`, 팀장이 Epidemic Sound 에서 받아 넣음, 각 1~4 변형):
-  `step_재질N.wav`, `land_재질N.wav`(재질 6가지), `swingN.wav`, `punch_wood|metal|box|wall|soft|plastic N.wav`.
-  없으면 `SoundSynth` 가 재질마다 다른 임시 소리를 합성한다(발소리는 망치 소리로 대신하지 않는다. 주먹은 `hit_재질` 파일이 있으면 그것으로).
+- **소리 파일** (`src/main/resources/mommy/client/ui/sound/`, 팀장이 Epidemic Sound 에서 받아 main 206b220 에 넣음, 44.1 kHz 스테레오):
+  `step_재질1~6.wav`, `land_재질1~3.wav`(재질 6가지), `swing1~3.wav`, `punch_wood|metal|box|wall|soft|plastic 1~3.wav`.
+  `SoundManager` 는 변형을 1~9번까지 읽는다(전에는 4번까지라 발소리 5·6번을 못 읽었음, `EscapeSoundFilesTest`).
+  발소리 파일은 주먹 소리보다 7 dB 쯤 작게 다듬어져 있어서 코드에서는 걷기 약 −7 dB, 달리기 약 −1 dB 만 줄인다.
+  휘두르는 소리의 봉우리가 80~140 ms 뒤라서, 타격음·화면 흔들림·부스러기는 좌클릭 0.1초 뒤(`SWING_HIT_DELAY_MS`, 팔 몸짓 정점)에 낸다.
+  파일이 없으면 `SoundSynth` 가 재질마다 다른 임시 소리를 합성한다(발소리는 망치 소리로 대신하지 않는다).
 
 ## 구조
 

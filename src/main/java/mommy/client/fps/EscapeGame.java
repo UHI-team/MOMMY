@@ -142,6 +142,8 @@ public class EscapeGame {
     private boolean oppAirborne;
     /** 화면이 꺼내 가는 상대 휘두르기 (FX 스레드) */
     private final List<RemoteSwing> pendingRemoteSwings = new ArrayList<>();
+    /** 조금 뒤에 낼 소리 (주먹이 닿는 순간의 타격음). FX 스레드 */
+    private final List<Object[]> delayedSounds = new ArrayList<>();
 
     public void setListener(Listener l) {
         this.listener = l;
@@ -366,8 +368,9 @@ public class EscapeGame {
         if (stepDistance > stride) {
             stepDistance = 0;
             String floor = FpsSounds.floorUnder(map, body.x, body.y, body.z);
-            if (running) sound.play(FpsSounds.stepSound(floor), 0.75, 0.95, 0);
-            else sound.play(FpsSounds.stepSound(floor), 0.3, 0.55, 0);
+            // 발소리 파일은 주먹 소리보다 7 dB 쯤 작게 다듬어져 있어서 많이 줄이지 않는다 (걷기 약 -7 dB, 달리기 약 -1 dB)
+            if (running) sound.play(FpsSounds.stepSound(floor), 0.8, 1.0, 0);
+            else sound.play(FpsSounds.stepSound(floor), 0.45, 0.75, 0);
         }
 
         updateChasers(dt, now);
@@ -376,6 +379,7 @@ public class EscapeGame {
         boolean wantSwing = swingRequest.getAndSet(false);
         if (wantSwing && active && !frozen) swing(now);
         opponentSounds(dt);
+        flushDelayedSounds(now);
 
         boolean outside = exitOpen && EscapeMap.inExitZone(body.x, body.y, body.z);
         if (outside && !wasOutside) noticeSink.accept("밖으로 나왔다! " + oppName + "을(를) 기다린다…");
@@ -395,12 +399,28 @@ public class EscapeGame {
         double[] eye = {body.x, body.y + EscapeRules.EYE_HEIGHT, body.z};
         FpsRaycast.Hit hit = FpsRaycast.cast(map, eye, yaw, pitch, EscapeRules.SWING_REACH, exitOpen, swingTargets());
         lastSwing = new Swing(now, hit);
-        sound.play("swing", hit != null ? 0.3 : 0.6, hit != null ? 0.5 : 0.9, 0.15);
+        sound.play("swing", hit != null ? 0.4 : 0.7, hit != null ? 0.6 : 0.95, 0.15);
         String kind = hit != null ? hit.kind() : EscapeRules.SWING_NONE;
         double[] at = hit != null ? new double[]{hit.x(), hit.y(), hit.z()} : FpsRaycast.reachPoint(eye, yaw, pitch, EscapeRules.SWING_REACH);
-        if (hit != null) sound.play(FpsSounds.swingSound(kind), 0.85, 1.0, 0.15);
+        // 타격음은 팔이 다 뻗은 순간(휘두르는 소리의 봉우리)에
+        if (hit != null) playLater(now, FpsSounds.swingSound(kind), 0.85, 1.0, 0.15);
         Listener l = listener;
         if (l != null) l.swingRequested(kind, at[0], at[1], at[2]);
+    }
+
+    /** 주먹이 닿는 순간(SWING_HIT_DELAY_MS 뒤)에 낼 소리를 맡겨 둔다 */
+    private void playLater(long fromNanos, String name, double strength, double volume, double pan) {
+        delayedSounds.add(new Object[]{fromNanos + EscapeRules.SWING_HIT_DELAY_MS * 1_000_000L, name, strength, volume, pan});
+    }
+
+    /** 때가 된 소리를 낸다 */
+    private void flushDelayedSounds(long now) {
+        for (java.util.Iterator<Object[]> it = delayedSounds.iterator(); it.hasNext(); ) {
+            Object[] d = it.next();
+            if (now < (long) d[0]) continue;
+            sound.play((String) d[1], (double) d[2], (double) d[3], (double) d[4]);
+            it.remove();
+        }
     }
 
     /** 주먹에 맞을 수 있는 사람·인형 (상대, 추격자) */
@@ -433,7 +453,9 @@ public class EscapeGame {
             double vol = FpsSounds.distanceVolume(d, same, clear);
             if (vol > 0.02) {
                 double pan = FpsSounds.pan(yaw, rs.x() - body.x, rs.z() - body.z);
-                sound.play(FpsSounds.swingSound(rs.kind()), 0.7, vol, pan);
+                boolean miss = EscapeRules.SWING_NONE.equals(rs.kind());
+                sound.play("swing", miss ? 0.7 : 0.4, vol * (miss ? 0.95 : 0.6), pan);
+                if (!miss) playLater(System.nanoTime(), FpsSounds.swingSound(rs.kind()), 0.8, vol, pan);
             }
             pendingRemoteSwings.add(rs);
             while (pendingRemoteSwings.size() > 8) pendingRemoteSwings.remove(0);
@@ -471,7 +493,7 @@ public class EscapeGame {
         boolean running = speed > EscapeRules.WALK_SPEED + 0.6;
         if (oppStepDistance > (running ? 1.5 : 1.1)) {
             oppStepDistance = 0;
-            if (vol > 0.02) sound.play(FpsSounds.stepSound(floor), running ? 0.75 : 0.3, vol * (running ? 0.95 : 0.55), pan);
+            if (vol > 0.02) sound.play(FpsSounds.stepSound(floor), running ? 0.8 : 0.45, vol * (running ? 1.0 : 0.75), pan);
         }
     }
 

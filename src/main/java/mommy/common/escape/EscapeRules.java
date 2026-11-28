@@ -43,6 +43,11 @@ public final class EscapeRules {
     public static final double SWING_REACH = 1.5;
     /** 연달아 휘두를 수 있는 간격 (ms) */
     public static final int SWING_COOLDOWN_MS = 300;
+    /**
+     * 좌클릭부터 주먹이 닿기까지 (ms). 팔 몸짓의 정점·휘두르는 소리(swing*.wav)의 봉우리(80~140 ms)에 맞춰
+     * 타격음·화면 흔들림·부스러기를 이만큼 늦게 낸다
+     */
+    public static final int SWING_HIT_DELAY_MS = 100;
     /** 서버가 FSWING 을 중계하는 최소 간격 (ms). 이보다 자주 오면 버린다 (도배 막기) */
     public static final int SWING_RELAY_MIN_MS = 150;
     /** FSWING 분류: 아무것도 안 맞음 (휘두르는 소리만) */

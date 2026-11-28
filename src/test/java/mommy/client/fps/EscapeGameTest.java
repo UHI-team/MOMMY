@@ -222,7 +222,7 @@ class EscapeGameTest {
         List<Object[]> walk = soundsStarting("step_");
         assertTrue(walk.size() >= 4 && walk.size() <= 7, "걸음 1.1 m 마다: " + walk.size());
         assertEquals("step_" + floor, walk.get(0)[0]);
-        assertEquals(0.3, (double) walk.get(0)[1], 1e-9, "걷기는 작게");
+        assertEquals(0.45, (double) walk.get(0)[1], 1e-9, "걷기는 작게");
         assertTrue(sounds.stream().noneMatch(x -> ((String) x[0]).startsWith("hit_")), "망치 소리는 안 씀");
         game.teleport(31.0, 0, 44.0, 0, 0);
         sounds.clear();
@@ -230,7 +230,7 @@ class EscapeGameTest {
         step(60); // 1초 달리기 ≈ 5 m (가속 포함)
         List<Object[]> run = soundsStarting("step_");
         assertTrue(run.size() >= 2 && run.size() <= 4, "달리기는 1.5 m 마다: " + run.size());
-        assertEquals(0.75, (double) run.get(run.size() - 1)[1], 1e-9, "달리기는 크게");
+        assertEquals(0.8, (double) run.get(run.size() - 1)[1], 1e-9, "달리기는 크게");
     }
 
     @Test
@@ -279,7 +279,10 @@ class EscapeGameTest {
         game.requestSwing();
         step(1);
         assertEquals(List.of("wall"), swings);
-        assertEquals(1, soundsStarting("punch_wall").size());
+        assertEquals(1, soundsStarting("swing").size(), "휘두르는 소리는 바로");
+        assertTrue(soundsStarting("punch_").isEmpty(), "타격음은 아직 (팔이 다 뻗기 전)");
+        step((int) Math.ceil(EscapeRules.SWING_HIT_DELAY_MS / 1000.0 * 60));
+        assertEquals(1, soundsStarting("punch_wall").size(), "팔이 다 뻗은 순간 타격음");
         assertEquals("wall", game.lastSwing().hit().kind());
         assertEquals(14.0, game.lastSwing().hit().x(), 0.03, "벽 면에서 맞음");
         game.requestSwing();
@@ -306,7 +309,7 @@ class EscapeGameTest {
         game.teleport(32.2, EscapeMap.B1_FLOOR, 39.55, 90, -55); // 지하 복도 종이 상자를 내려다보며
         step(1);
         game.requestSwing();
-        step(1);
+        step(8);
         assertEquals(List.of("box"), swings);
         assertEquals(EscapeMap.Surface.CARDBOARD, game.lastSwing().hit().surface());
         assertTrue(sounds.stream().anyMatch(x -> "punch_box".equals(x[0])));
@@ -321,6 +324,8 @@ class EscapeGameTest {
         game.remoteSwing(OPP, "wood", 31.0, 1.5, 37.0 + EscapeRules.HEAR_RANGE_M + 5); // 너무 멂
         game.remoteSwing(ME, "wall", 31.0, 1.5, 36.0); // 내 것은 무시
         step(1);
+        assertEquals(1, soundsStarting("swing").size(), "가까운 쪽 휘두르는 소리는 바로");
+        step(8);
         List<Object[]> heard = soundsStarting("punch_");
         assertEquals(1, heard.size());
         assertEquals("punch_metal", heard.get(0)[0]);

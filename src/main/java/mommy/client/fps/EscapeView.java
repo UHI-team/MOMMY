@@ -436,9 +436,9 @@ final class EscapeView {
         double scareT = scaring ? (now - game.caughtNanos()) / 1e9 : -1;
         if (scaring && game.caughtWasMe() && scareT > 0.35) shake = Math.max(shake, 2.5 * Math.max(0, 1 - (scareT - 0.35) / 1.5));
 
-        // ---- 내 휘두르기: 맞았으면 화면 살짝 흔들림 + 부스러기 (종이 상자는 흔들림) ----
+        // ---- 내 휘두르기: 맞았으면 주먹이 닿는 순간(0.1초 뒤) 화면 살짝 흔들림 + 부스러기 (종이 상자는 흔들림) ----
         EscapeGame.Swing sw = game.lastSwing();
-        if (sw != null && sw.nanos() != seenSwing) {
+        if (sw != null && sw.nanos() != seenSwing && now - sw.nanos() >= EscapeRules.SWING_HIT_DELAY_MS * 1_000_000L) {
             seenSwing = sw.nanos();
             FpsRaycast.Hit hit = sw.hit();
             if (hit != null) {
