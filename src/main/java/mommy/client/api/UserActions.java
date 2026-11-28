@@ -20,8 +20,22 @@ public interface UserActions {
     /** 로비의 [방 만들기] */
     void createRoom(String roomName);
 
+    /** 로비의 [방 만들기] (비밀번호 칸을 채웠을 때. 비면 누구나 들어올 수 있는 방) */
+    default void createRoom(String roomName, String password) {
+        createRoom(roomName);
+    }
+
     /** 로비에서 방 선택 후 [입장] */
     void joinRoom(int roomId);
+
+    /** 비밀번호가 걸린 방에 [입장] */
+    default void joinRoom(int roomId, String password) {
+        joinRoom(roomId);
+    }
+
+    /** 대기실에서 방장이 [걸기]·[바꾸기] (비밀번호) 또는 [풀기] (빈 값) */
+    default void setRoomPassword(String password) {
+    }
 
     /** 대기실의 [나가기] */
     void leaveRoom();

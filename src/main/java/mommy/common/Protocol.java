@@ -39,14 +39,20 @@ public final class Protocol {
     public static final String LOGIN_OK = "LOGIN_OK";
     /** S→C LOGIN_FAIL|이유 */
     public static final String LOGIN_FAIL = "LOGIN_FAIL";
-    /** C→S ROOM_LIST  /  S→C ROOM_LIST|방개수|{방번호|방이름|인원|진행중(1/0)}×방개수 */
+    /** C→S ROOM_LIST  /  S→C ROOM_LIST|방개수|{방번호|방이름|인원|진행중(1/0)|비밀번호있음(1/0)}×방개수 */
     public static final String ROOM_LIST = "ROOM_LIST";
-    /** C→S ROOM_CREATE|방이름  (만든 사람은 자동 입장) */
+    /** C→S ROOM_CREATE|방이름|비밀번호  (만든 사람은 자동 입장. 비밀번호가 비면 누구나 들어올 수 있는 방) */
     public static final String ROOM_CREATE = "ROOM_CREATE";
-    /** C→S ROOM_JOIN|방번호 */
+    /** C→S ROOM_JOIN|방번호|비밀번호  (비밀번호 없는 방이면 비워 둔다) */
     public static final String ROOM_JOIN = "ROOM_JOIN";
-    /** S→C ROOM_STATE|방번호|방이름|인원|{playerId|닉네임|역할|준비(1/0)}×인원 */
+    /**
+     * S→C ROOM_STATE|방번호|방이름|비밀번호|인원|{playerId|닉네임|역할|준비(1/0)}×인원
+     * 방 안 사람에게만 가므로 비밀번호를 그대로 보낸다(친구에게 알려 줄 수 있게). 빈 값 = 비밀번호 없음.
+     * 플레이어는 들어온 순서이고, 맨 앞 사람이 방장(비밀번호를 걸고 풀 수 있음)이다.
+     */
     public static final String ROOM_STATE = "ROOM_STATE";
+    /** C→S ROOM_PASSWORD|비밀번호  (대기실에서 방장만. 빈 값 = 비밀번호 풀기. 바뀌면 ROOM_STATE·로비 ROOM_LIST 가 다시 간다) */
+    public static final String ROOM_PASSWORD = "ROOM_PASSWORD";
     /** C→S ROLE|MOM 또는 ROLE|DAD */
     public static final String ROLE = "ROLE";
     /** C→S READY|1 (준비) / READY|0 (준비 취소) */
@@ -138,6 +144,8 @@ public final class Protocol {
     public static final String ERR_ROOM_PLAYING = "ROOM_PLAYING";
     public static final String ERR_NOT_IN_ROOM = "NOT_IN_ROOM";
     public static final String ERR_ROLE_TAKEN = "ROLE_TAKEN";
+    public static final String ERR_WRONG_PASSWORD = "WRONG_PASSWORD";
+    public static final String ERR_NOT_ROOM_OWNER = "NOT_ROOM_OWNER";
     public static final String ERR_ROLE_REQUIRED = "ROLE_REQUIRED";
     public static final String ERR_HELP_INVALID = "HELP_INVALID";
     public static final String ERR_HELP_EXPIRED = "HELP_EXPIRED";
@@ -198,11 +206,30 @@ public final class Protocol {
     }
 
     public static String roomCreate(String roomName) {
-        return build(ROOM_CREATE, clean(roomName, GameConfig.ROOM_NAME_MAX));
+        return roomCreate(roomName, "");
+    }
+
+    /** 비밀번호가 비거나 null 이면 누구나 들어올 수 있는 방 */
+    public static String roomCreate(String roomName, String password) {
+        return build(ROOM_CREATE, clean(roomName, GameConfig.ROOM_NAME_MAX), cleanPassword(password));
     }
 
     public static String roomJoin(int roomId) {
-        return build(ROOM_JOIN, roomId);
+        return roomJoin(roomId, "");
+    }
+
+    public static String roomJoin(int roomId, String password) {
+        return build(ROOM_JOIN, roomId, cleanPassword(password));
+    }
+
+    /** 대기실에서 방장이 비밀번호를 걸거나(바꾸거나) 푼다(빈 값) */
+    public static String roomPassword(String password) {
+        return build(ROOM_PASSWORD, cleanPassword(password));
+    }
+
+    /** 비밀번호 다듬기: '|'·줄바꿈 없애고 앞뒤 공백 빼고 최대 길이로 자름. null 은 "" */
+    public static String cleanPassword(String password) {
+        return clean(password, GameConfig.ROOM_PASSWORD_MAX);
     }
 
     public static String leave() {
@@ -275,7 +302,8 @@ public final class Protocol {
             sb.append(SEPARATOR).append(r.roomId())
               .append(SEPARATOR).append(clean(r.name()))
               .append(SEPARATOR).append(r.playerCount())
-              .append(SEPARATOR).append(r.playing() ? "1" : "0");
+              .append(SEPARATOR).append(r.playing() ? "1" : "0")
+              .append(SEPARATOR).append(r.locked() ? "1" : "0");
         }
         return sb.toString();
     }
@@ -284,6 +312,7 @@ public final class Protocol {
         StringBuilder sb = new StringBuilder(ROOM_STATE)
                 .append(SEPARATOR).append(room.roomId())
                 .append(SEPARATOR).append(clean(room.name()))
+                .append(SEPARATOR).append(cleanPassword(room.password()))
                 .append(SEPARATOR).append(room.players().size());
         for (RoomState.Player p : room.players()) {
             sb.append(SEPARATOR).append(p.playerId())
@@ -426,8 +455,9 @@ public final class Protocol {
         int n = m.intArg(0);
         List<RoomSummary> list = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
-            int base = 1 + i * 4;
-            list.add(new RoomSummary(m.intArg(base), m.arg(base + 1), m.intArg(base + 2), m.boolArg(base + 3)));
+            int base = 1 + i * 5;
+            list.add(new RoomSummary(m.intArg(base), m.arg(base + 1), m.intArg(base + 2), m.boolArg(base + 3),
+                    m.boolArg(base + 4)));
         }
         return list;
     }
@@ -436,13 +466,14 @@ public final class Protocol {
     public static RoomState parseRoomState(Message m) {
         int roomId = m.intArg(0);
         String name = m.arg(1);
-        int n = m.intArg(2);
+        String password = m.arg(2);
+        int n = m.intArg(3);
         List<RoomState.Player> players = new ArrayList<>(n);
         for (int i = 0; i < n; i++) {
-            int base = 3 + i * 4;
+            int base = 4 + i * 4;
             players.add(new RoomState.Player(m.intArg(base), m.arg(base + 1),
                     Role.parse(m.arg(base + 2)), m.boolArg(base + 3)));
         }
-        return new RoomState(roomId, name, players);
+        return new RoomState(roomId, name, players, password);
     }
 }

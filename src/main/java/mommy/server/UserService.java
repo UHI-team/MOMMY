@@ -151,6 +151,7 @@ public class UserService extends Thread {
             case Protocol.ROOM_LIST -> server.sendRoomListTo(this);
             case Protocol.ROOM_CREATE -> onRoomCreate(m);
             case Protocol.ROOM_JOIN -> onRoomJoin(m);
+            case Protocol.ROOM_PASSWORD -> onRoomPassword(m);
             case Protocol.LEAVE -> onLeave();
             case Protocol.ROLE -> onRole(m);
             case Protocol.READY -> onReady(m);
@@ -186,7 +187,7 @@ public class UserService extends Thread {
         }
     }
 
-    /** ROOM_CREATE|방이름 → 방을 만들고 바로 들어간다 (ROOM_STATE 는 Room.join 이 보냄) */
+    /** ROOM_CREATE|방이름|비밀번호 → 방을 만들고 바로 들어간다 (ROOM_STATE 는 Room.join 이 보냄) */
     private void onRoomCreate(Message m) {
         if (room != null) {
             sendError(Protocol.ERR_BAD_REQUEST, "이미 방에 있습니다. 먼저 나가세요");
@@ -196,11 +197,11 @@ public class UserService extends Thread {
         if (name.isEmpty()) {
             name = Protocol.clean(nickname + "의 방", GameConfig.ROOM_NAME_MAX);
         }
-        room = server.createRoom(this, name);
+        room = server.createRoom(this, name, Protocol.cleanPassword(m.argOr(1, "")));
         server.sendRoomListToLobby();
     }
 
-    /** ROOM_JOIN|방번호 */
+    /** ROOM_JOIN|방번호|비밀번호 */
     private void onRoomJoin(Message m) {
         if (room != null) {
             sendError(Protocol.ERR_BAD_REQUEST, "이미 방에 있습니다. 먼저 나가세요");
@@ -208,7 +209,8 @@ public class UserService extends Thread {
         }
         int roomId = m.intArg(0);
         Room target = server.findRoom(roomId);
-        String error = (target == null) ? Protocol.ERR_ROOM_NOT_FOUND : target.join(this);
+        String given = Protocol.cleanPassword(m.argOr(1, ""));
+        String error = (target == null) ? Protocol.ERR_ROOM_NOT_FOUND : target.join(this, given);
         if (error != null) {
             sendError(error, joinErrorText(error));
             return;
@@ -221,8 +223,21 @@ public class UserService extends Thread {
         return switch (code) {
             case Protocol.ERR_ROOM_FULL -> "방이 꽉 찼습니다";
             case Protocol.ERR_ROOM_PLAYING -> "이미 게임 중인 방입니다";
+            case Protocol.ERR_WRONG_PASSWORD -> "비밀번호가 틀렸습니다";
             default -> "없는 방입니다";
         };
+    }
+
+    /** ROOM_PASSWORD|비밀번호 (빈 값 = 풀기). 방장만, 대기실에서만 */
+    private void onRoomPassword(Message m) {
+        Room r = room;
+        if (r == null) {
+            sendError(Protocol.ERR_NOT_IN_ROOM, "방에 들어가 있지 않습니다");
+            return;
+        }
+        if (r.setPassword(this, m.argOr(0, ""))) {
+            server.sendRoomListToLobby(); // 자물쇠 표시가 바뀜
+        }
     }
 
     /** LEAVE (방 나가기). 방에 없으면 무시한다. */

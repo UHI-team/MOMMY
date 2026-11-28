@@ -1,6 +1,7 @@
 package mommy.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +49,29 @@ class ProtocolTest {
         List<RoomSummary> back = Protocol.parseRoomList(Message.parse(Protocol.roomList(rooms)));
         assertEquals(rooms, back);
         assertEquals(0, Protocol.parseRoomList(Message.parse(Protocol.roomList(List.of()))).size());
+    }
+
+    @Test
+    void roomPasswordGoesOnlyToMembersAndListShowsLock() {
+        RoomState room = new RoomState(4, "비밀 방", List.of(new RoomState.Player(7, "허윤", null, false)), "1234");
+        RoomState back = Protocol.parseRoomState(Message.parse(Protocol.roomState(room)));
+        assertEquals("1234", back.password());
+        assertTrue(back.locked());
+        assertTrue(back.isOwner(7));
+        assertFalse(new RoomState(4, "열린 방", List.of()).locked());
+
+        // 로비 목록에는 자물쇠 표시만 가고 비밀번호 글자는 안 간다
+        String list = Protocol.roomList(List.of(new RoomSummary(4, "비밀 방", 1, false, true)));
+        assertFalse(list.contains("1234"));
+        assertTrue(Protocol.parseRoomList(Message.parse(list)).get(0).locked());
+
+        // 다듬기: '|' 는 '/', 최대 길이, null 은 빈 값(= 비밀번호 없음)
+        assertEquals("ROOM_CREATE|방|a/b", Protocol.roomCreate("방", "a|b"));
+        assertEquals("ROOM_CREATE|방|", Protocol.roomCreate("방"));
+        assertEquals(GameConfig.ROOM_PASSWORD_MAX, Protocol.cleanPassword("12345678901234567890").length());
+        assertEquals("ROOM_JOIN|3|", Protocol.roomJoin(3));
+        assertEquals("ROOM_JOIN|3|abc", Protocol.roomJoin(3, " abc "));
+        assertEquals("ROOM_PASSWORD|", Protocol.roomPassword(null));
     }
 
     @Test

@@ -72,8 +72,8 @@ abstract class ServerTestBase {
         a.send(Protocol.roomCreate("테스트 방"));
         roomId = a.waitFor(Protocol.ROOM_STATE).intArg(0);
         b.send(Protocol.roomJoin(roomId));
-        a.waitFor(Protocol.ROOM_STATE, m -> m.intArg(2) == 2);
-        b.waitFor(Protocol.ROOM_STATE, m -> m.intArg(2) == 2);
+        a.waitFor(Protocol.ROOM_STATE, m -> Protocol.parseRoomState(m).players().size() == 2);
+        b.waitFor(Protocol.ROOM_STATE, m -> Protocol.parseRoomState(m).players().size() == 2);
     }
 
     /** 방에 둘이 들어가서 a=엄마, b=아빠로 준비 → START → SCENE_PLAY|PROLOGUE 까지 */

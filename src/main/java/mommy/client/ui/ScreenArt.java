@@ -430,7 +430,7 @@ final class ScreenArt {
 
     // ---------------- 작은 선 아이콘 ----------------
 
-    enum Glyph { PERSON, SERVER, PLUG, CHECK, DOOR, REFRESH, HEART, WRENCH, CLOCK, CHAT, ENTER, PLUS }
+    enum Glyph { PERSON, SERVER, PLUG, CHECK, DOOR, REFRESH, HEART, WRENCH, CLOCK, CHAT, ENTER, PLUS, LOCK, UNLOCK }
 
     /** 선으로 그린 작은 아이콘 */
     static Icon icon(Glyph kind, int size, Color color) {
@@ -541,6 +541,27 @@ final class ScreenArt {
                 g.setStroke(new BasicStroke((float) Math.max(2, s * 0.14), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
                 g.draw(new Line2D.Double(s * 0.5, s * 0.14, s * 0.5, s * 0.86));
                 g.draw(new Line2D.Double(s * 0.14, s * 0.5, s * 0.86, s * 0.5));
+            }
+            case LOCK, UNLOCK -> {
+                // 자물쇠: 고리(위) + 몸통. 풀린 자물쇠는 고리 한쪽이 들려 있다
+                g.setStroke(new BasicStroke((float) Math.max(1.6, s * 0.11), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                double lift = kind == Glyph.UNLOCK ? s * 0.12 : 0;
+                Path2D p = new Path2D.Double();
+                p.moveTo(s * 0.32, s * 0.46);
+                p.lineTo(s * 0.32, s * 0.30);
+                p.curveTo(s * 0.32, s * 0.06, s * 0.68, s * 0.06, s * 0.68, s * 0.30);
+                p.lineTo(s * 0.68, s * 0.46 - lift * 1.6);
+                if (lift > 0) {
+                    p = new Path2D.Double();
+                    p.moveTo(s * 0.32, s * 0.46);
+                    p.lineTo(s * 0.32, s * 0.22);
+                    p.curveTo(s * 0.32, s * 0.0, s * 0.68, s * 0.0, s * 0.68, s * 0.20);
+                }
+                g.draw(p);
+                g.fill(new RoundRectangle2D.Double(s * 0.18, s * 0.44, s * 0.64, s * 0.48, s * 0.12, s * 0.12));
+                g.setColor(new Color(0x1a1512));
+                g.fill(new Ellipse2D.Double(s * 0.45, s * 0.58, s * 0.10, s * 0.10));
+                g.fill(new Rectangle2D.Double(s * 0.475, s * 0.64, s * 0.05, s * 0.14));
             }
         }
     }

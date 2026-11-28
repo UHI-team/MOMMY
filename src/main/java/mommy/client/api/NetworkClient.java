@@ -41,9 +41,22 @@ public interface NetworkClient {
 
     void requestRoomList();
 
-    void createRoom(String roomName);
+    /** 방 만들기. password 가 비면 누구나 들어올 수 있는 방 */
+    void createRoom(String roomName, String password);
 
-    void joinRoom(int roomId);
+    default void createRoom(String roomName) {
+        createRoom(roomName, "");
+    }
+
+    /** 방 들어가기. 비밀번호 없는 방이면 password 는 "" */
+    void joinRoom(int roomId, String password);
+
+    default void joinRoom(int roomId) {
+        joinRoom(roomId, "");
+    }
+
+    /** 대기실에서 방장이 비밀번호를 걸거나 바꾸거나 푼다(빈 값) */
+    void setRoomPassword(String password);
 
     void leaveRoom();
 

@@ -181,12 +181,19 @@ public class GameServer {
     // 방 목록 (서버 락)
     // ==================================================================
 
-    /** 방을 만들고 만든 사람을 넣은 뒤 목록에 올린다 */
+    /** 방을 만들고 만든 사람을 넣은 뒤 목록에 올린다 (비밀번호 없는 방) */
     public synchronized Room createRoom(UserService creator, String name) {
+        return createRoom(creator, name, "");
+    }
+
+    /** 방을 만들고 만든 사람을 넣은 뒤 목록에 올린다. password 가 비면 누구나 들어올 수 있는 방 */
+    public synchronized Room createRoom(UserService creator, String name, String password) {
         Room room = new Room(nextRoomId++, name, log, threatIdleSeconds * 1000L);
-        room.join(creator); // 목록에 올리기 전에 넣으므로 다른 사람이 먼저 들어올 틈이 없다
+        room.initPassword(password);
+        room.join(creator, Protocol.cleanPassword(password)); // 만든 사람은 정한 비밀번호로. 목록에 올리기 전이라 다른 사람이 먼저 들어올 틈이 없다
         rooms.put(room.id(), room);
-        log("방 만들기: " + room.id() + "번 \"" + name + "\" (" + creator.label() + ")");
+        boolean locked = !Protocol.cleanPassword(password).isEmpty();
+        log("방 만들기: " + room.id() + "번 \"" + name + "\" (" + creator.label() + ")" + (locked ? " 비밀번호 있음" : ""));
         return room;
     }
 

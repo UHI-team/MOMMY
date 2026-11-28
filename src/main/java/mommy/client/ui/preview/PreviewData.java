@@ -192,7 +192,8 @@ public final class PreviewData {
                 new RoomSummary(1, "허윤의 방", 1, false),
                 new RoomSummary(2, "무서운 거 못 봐요", 2, false),
                 new RoomSummary(3, "테스트", 2, true),
-                new RoomSummary(4, "같이 하실 분", 0, false));
+                new RoomSummary(4, "같이 하실 분", 0, false),
+                new RoomSummary(5, "우리끼리만", 1, false, true)); // 비밀번호 방
     }
 
     /** 대기실 예: 나(1, 엄마, 준비 완료), 상대(2, 아빠, 대기 중) */

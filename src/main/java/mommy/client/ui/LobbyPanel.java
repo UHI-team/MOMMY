@@ -33,8 +33,9 @@ import mommy.common.RoomSummary;
  * 로비 화면 (Grok 초안 lobby_mock_2 배치).
  * 배경: 인형들이 웅크린 피자 가게 창고(bg/lobby.jpg). 왼쪽 위 MOMMY 로고,
  * 가운데 "방 목록" 판(방 번호·이름·인원·상태 알약, [입장] [새로고침]),
- * 오른쪽 판(초안의 채팅 자리)에는 내 이름 + 새 방 이름 + [방 만들기] + 안내.
+ * 오른쪽 판(초안의 채팅 자리)에는 내 이름 + 새 방 이름 + 비밀번호(선택) + [방 만들기] + 안내.
  * 꽉 찼거나 게임 중인 방은 흐리게 표시하고 들어갈 수 없게 막는다. 방을 두 번 누르면 바로 입장.
+ * 비밀번호가 걸린 방은 이름 앞에 자물쇠를 그리고, 고르면 [입장] 위에 "이 방 비밀번호" 칸이 나온다.
  *
  * 담당: 연출·UI팀
  */
@@ -46,6 +47,10 @@ public class LobbyPanel extends JPanel {
     private final JTable table;
     private final JScrollPane scroll;
     private final JTextField roomNameField = new ScreenArt.LabeledField("", ScreenArt.Glyph.PLUS, "새 방 이름 (비우면 자동)", 0, true);
+    private final JTextField createPwField = new ScreenArt.LabeledField("", ScreenArt.Glyph.LOCK, "비밀번호 (선택 · 비우면 누구나)", 0, true);
+    private final JTextField joinPwField = new ScreenArt.LabeledField("", ScreenArt.Glyph.LOCK, "이 방 비밀번호", 0, true);
+    /** 비밀번호 칸을 띄워 둔 방 번호 (다른 방을 고르면 칸을 비운다) */
+    private int joinPwRoomId = -1;
     private final DarkButton refreshButton = new DarkButton("새로고침", 19);
     private final DarkButton createButton = new DarkButton("방 만들기", 19);
     private final DarkButton joinButton = new DarkButton("입장", 19);
@@ -129,11 +134,16 @@ public class LobbyPanel extends JPanel {
         add(joinButton);
         add(refreshButton);
         add(roomNameField);
+        add(createPwField);
         add(createButton);
+        joinPwField.setVisible(false);
+        add(joinPwField);
 
         refreshButton.addActionListener(e -> actions.refreshRooms());
         createButton.addActionListener(e -> createRoom());
         roomNameField.addActionListener(e -> createRoom());
+        createPwField.addActionListener(e -> createRoom());
+        joinPwField.addActionListener(e -> joinSelected());
         joinButton.addActionListener(e -> joinSelected());
         table.getSelectionModel().addListSelectionListener(e -> updateJoinButton());
         // 방을 고른 채 Enter 로도 입장 (버튼·두 번 누르기와 같은 동작)
@@ -167,15 +177,18 @@ public class LobbyPanel extends JPanel {
         sideH = listH - (int) (h * 0.015);
 
         int pad = 20, buttonH = 54;
-        scroll.setBounds(listX + pad, listY + 66, listW - pad * 2, listH - 66 - buttonH - pad * 2);
+        int pwH = joinPwField.isVisible() ? 52 : 0; // 비밀번호 칸이 뜨면 표를 그만큼 줄인다
+        scroll.setBounds(listX + pad, listY + 66, listW - pad * 2, listH - 66 - buttonH - pad * 2 - pwH);
         int bw = (listW - pad * 2 - 16) / 2;
         int by = listY + listH - pad - buttonH;
+        joinPwField.setBounds(listX + pad, by - 52, listW - pad * 2, 44);
         joinButton.setBounds(listX + pad, by, bw, buttonH);
         refreshButton.setBounds(listX + pad + bw + 16, by, bw, buttonH);
 
         int fy = sideY + 150;
         roomNameField.setBounds(sideX + pad, fy, sideW - pad * 2, 44);
-        createButton.setBounds(sideX + pad, fy + 56, sideW - pad * 2, 50);
+        createPwField.setBounds(sideX + pad, fy + 52, sideW - pad * 2, 44);
+        createButton.setBounds(sideX + pad, fy + 108, sideW - pad * 2, 50);
     }
 
     /** 배경 + 로고 + 두 판 + 글자 (부품은 그 위에 그려진다) */
@@ -218,13 +231,14 @@ public class LobbyPanel extends JPanel {
         ScreenArt.text(g, who, sideX + pad, sideY + 92, nameFont, new Color(0xd98b8b));
         ScreenArt.text(g, "함께할 방을 고르거나 새로 만드세요.", sideX + pad, sideY + 120, UiFonts.plain(14), ScreenArt.BONE_DIM);
 
-        int ty = sideY + 150 + 56 + 50 + 36;
+        int ty = sideY + 150 + 108 + 50 + 36;
         g.setColor(new Color(ScreenArt.FRAME.getRed(), ScreenArt.FRAME.getGreen(), ScreenArt.FRAME.getBlue(), 120));
         g.draw(new Line2D.Double(sideX + 12, ty - 18, sideX + sideW - 12, ty - 18));
         String[] tips = {
                 "방을 두 번 누르면 바로 들어가요.",
                 "한 방에 두 사람: 엄마와 아빠.",
                 "꽉 찼거나 게임 중인 방은 못 들어가요.",
+                "자물쇠 방은 비밀번호가 맞아야 들어가요.",
                 "어둠 속에서는 서로를 놓치지 마세요."};
         Font tipFont = UiFonts.plain(14);
         g.setFont(tipFont);
@@ -269,18 +283,57 @@ public class LobbyPanel extends JPanel {
     private void updateJoinButton() {
         RoomSummary r = selectedRoom();
         joinButton.setEnabled(r != null && r.joinable());
+        // 비밀번호 방을 고르면 [입장] 위에 비밀번호 칸
+        boolean needPw = r != null && r.joinable() && r.locked();
+        if (!needPw || r.roomId() != joinPwRoomId) joinPwField.setText("");
+        joinPwRoomId = needPw ? r.roomId() : -1;
+        if (joinPwField.isVisible() != needPw) {
+            joinPwField.setVisible(needPw);
+            doLayout();
+            repaint();
+        }
     }
 
     private void joinSelected() {
         RoomSummary r = selectedRoom();
-        if (r != null && r.joinable()) actions.joinRoom(r.roomId());
+        if (r == null || !r.joinable()) return;
+        if (!r.locked()) {
+            actions.joinRoom(r.roomId());
+            return;
+        }
+        String pw = joinPwField.getText().trim();
+        if (pw.isEmpty()) {
+            joinPwField.requestFocusInWindow(); // 비밀번호부터 넣게
+            return;
+        }
+        actions.joinRoom(r.roomId(), pw);
     }
 
     private void createRoom() {
         String name = roomNameField.getText().trim();
         if (name.length() > GameConfig.ROOM_NAME_MAX) name = name.substring(0, GameConfig.ROOM_NAME_MAX);
-        actions.createRoom(name); // 비어 있으면 컨트롤러가 "닉네임의 방" 으로 만든다
+        String pw = createPwField.getText().trim();
+        if (pw.length() > GameConfig.ROOM_PASSWORD_MAX) pw = pw.substring(0, GameConfig.ROOM_PASSWORD_MAX);
+        // 이름이 비어 있으면 컨트롤러가 "닉네임의 방" 으로 만든다
+        if (pw.isEmpty()) actions.createRoom(name);
+        else actions.createRoom(name, pw);
         roomNameField.setText("");
+        createPwField.setText("");
+    }
+
+    /** 테스트용 */
+    JTextField createPasswordField() {
+        return createPwField;
+    }
+
+    /** 테스트용 */
+    JTextField joinPasswordField() {
+        return joinPwField;
+    }
+
+    /** 테스트용: [입장] 누르기 */
+    void clickJoin() {
+        joinSelected();
     }
 
     /** 테스트용: 첫 줄 선택 */
@@ -369,8 +422,16 @@ public class LobbyPanel extends JPanel {
                 g.setFont(f);
                 FontMetrics fm = g.getFontMetrics();
                 Color fg = col == 0 ? new Color(0x8f8473) : ok ? ScreenArt.BONE : new Color(0x7a7064);
-                String s = col == 1 ? ScreenArt.ellipsize(text, fm, w - 16) : text;
-                int x = col == 1 ? 8 : (w - fm.stringWidth(s)) / 2;
+                int lockW = 0;
+                if (col == 1 && room.locked()) { // 비밀번호 방: 이름 앞 자물쇠
+                    g.translate(8, (h - 16) / 2.0);
+                    ScreenArt.drawGlyph(g, ScreenArt.Glyph.LOCK, 16, ok ? UiStyle.GOLD : new Color(0x7a7064));
+                    g.translate(-8, -(h - 16) / 2.0);
+                    g.setFont(f);
+                    lockW = 22;
+                }
+                String s = col == 1 ? ScreenArt.ellipsize(text, fm, w - 16 - lockW) : text;
+                int x = col == 1 ? 8 + lockW : (w - fm.stringWidth(s)) / 2;
                 ScreenArt.text(g, s, x, (h - fm.getHeight()) / 2.0 + fm.getAscent(), f, fg);
             }
             g.dispose();

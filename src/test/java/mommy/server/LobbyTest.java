@@ -126,6 +126,69 @@ class LobbyTest extends ServerTestBase {
     }
 
     @Test
+    void passwordRoomJoinChangeAndClear() throws Exception {
+        TestClient a = login("허윤");
+        TestClient b = login("이성수");
+        TestClient c = login("구경꾼");
+
+        a.send(Protocol.roomCreate("비밀 방", "mommy"));
+        RoomState rs = Protocol.parseRoomState(a.waitFor(Protocol.ROOM_STATE));
+        assertEquals("mommy", rs.password());
+        assertTrue(rs.isOwner(a.id));
+
+        // 로비 목록에는 자물쇠 표시만 가고 비밀번호 글자는 안 간다
+        Message list = c.waitFor(Protocol.ROOM_LIST, m -> m.intArg(0) == 1);
+        assertTrue(Protocol.parseRoomList(list).get(0).locked());
+        assertFalse(list.raw().contains("mommy"));
+
+        // 틀리면 못 들어온다 (빈 값, 대소문자 다름)
+        b.send(Protocol.roomJoin(rs.roomId()));
+        b.waitForError(Protocol.ERR_WRONG_PASSWORD);
+        b.send(Protocol.roomJoin(rs.roomId(), "MOMMY"));
+        b.waitForError(Protocol.ERR_WRONG_PASSWORD);
+        b.send(Protocol.roomJoin(rs.roomId(), "mommy"));
+        RoomState both = Protocol.parseRoomState(b.waitFor(Protocol.ROOM_STATE));
+        assertEquals(2, both.players().size());
+        assertEquals("mommy", both.password()); // 들어온 사람도 비밀번호를 본다 (친구에게 알려 줄 수 있게)
+
+        // 방장이 아니면 못 바꾼다
+        b.send(Protocol.roomPassword("hack"));
+        b.waitForError(Protocol.ERR_NOT_ROOM_OWNER);
+
+        // 방장이 바꾸면 둘 다 새 비밀번호를 받는다
+        a.send(Protocol.roomPassword("new1"));
+        a.waitFor(Protocol.ROOM_STATE, m -> m.arg(2).equals("new1"));
+        b.waitFor(Protocol.ROOM_STATE, m -> m.arg(2).equals("new1"));
+
+        // 방장이 나가면 남은 사람이 방장이 되고, 풀면 누구나 들어온다
+        a.send(Protocol.leave());
+        RoomState alone = Protocol.parseRoomState(b.waitFor(Protocol.ROOM_STATE, m -> m.intArg(3) == 1));
+        assertTrue(alone.isOwner(b.id));
+        b.send(Protocol.roomPassword(""));
+        assertFalse(Protocol.parseRoomState(b.waitFor(Protocol.ROOM_STATE, m -> m.arg(2).isEmpty())).locked());
+        c.waitFor(Protocol.ROOM_LIST, m -> m.intArg(0) == 1 && !m.boolArg(5));
+        c.send(Protocol.roomJoin(rs.roomId()));
+        assertEquals(2, Protocol.parseRoomState(c.waitFor(Protocol.ROOM_STATE)).players().size());
+    }
+
+    @Test
+    void cannotChangePasswordWhilePlaying() throws Exception {
+        TestClient a = login("허윤");
+        TestClient b = login("이성수");
+        a.send(Protocol.roomCreate("방", "1"));
+        int roomId = Protocol.parseRoomState(a.waitFor(Protocol.ROOM_STATE)).roomId();
+        b.send(Protocol.roomJoin(roomId, "1"));
+        b.waitFor(Protocol.ROOM_STATE);
+        a.send(Protocol.role(Role.MOM));
+        b.send(Protocol.role(Role.DAD));
+        a.send(Protocol.ready(true));
+        b.send(Protocol.ready(true));
+        a.waitFor(Protocol.START);
+        a.send(Protocol.roomPassword(""));
+        a.waitForError(Protocol.ERR_ROOM_PLAYING);
+    }
+
+    @Test
     void emptyRoomNameGetsDefault() throws Exception {
         TestClient a = login("허윤");
         a.send("ROOM_CREATE|");
@@ -143,7 +206,7 @@ class LobbyTest extends ServerTestBase {
         Message left = b.waitFor(Protocol.LEAVE);
         assertEquals(a.id, left.intArg(0));
         assertEquals("허윤", left.arg(1));
-        assertEquals(1, b.next().intArg(2), "LEAVE 다음에 1명짜리 ROOM_STATE");
+        assertEquals(1, Protocol.parseRoomState(b.next()).players().size(), "LEAVE 다음에 1명짜리 ROOM_STATE");
         a.waitFor(Protocol.ROOM_LIST); // 나간 사람은 로비에서 목록을 받는다
 
         b.send(Protocol.leave());

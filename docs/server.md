@@ -72,8 +72,9 @@
 | (로그인 전 LOGIN 외 전부) | 거절 | `ERROR\|NOT_LOGGED_IN` |
 | `LOGIN\|닉네임` | 1~12자, 중복 검사 후 번호 발급 | `LOGIN_OK` 다음 `ROOM_LIST` / `LOGIN_FAIL\|이유` |
 | `ROOM_LIST` | | 요청한 사람에게 `ROOM_LIST` |
-| `ROOM_CREATE\|이름` | 방을 만들고 만든 사람 입장(이름이 비면 "닉네임의 방") | 방에 `ROOM_STATE`, 로비에 `ROOM_LIST` |
-| `ROOM_JOIN\|번호` | 없음 → 진행 중 → 꽉 참 순서로 확인 | 방에 `ROOM_STATE`, 로비에 `ROOM_LIST` / `ERROR\|ROOM_NOT_FOUND·ROOM_PLAYING·ROOM_FULL` |
+| `ROOM_CREATE\|이름\|비밀번호` | 방을 만들고 만든 사람 입장(이름이 비면 "닉네임의 방", 비밀번호가 비면 누구나) | 방에 `ROOM_STATE`, 로비에 `ROOM_LIST` |
+| `ROOM_JOIN\|번호\|비밀번호` | 없음 → 진행 중 → 꽉 참 → 비밀번호 순서로 확인 | 방에 `ROOM_STATE`, 로비에 `ROOM_LIST` / `ERROR\|ROOM_NOT_FOUND·ROOM_PLAYING·ROOM_FULL·WRONG_PASSWORD` |
+| `ROOM_PASSWORD\|비밀번호` | 대기실에서 방장(맨 먼저 들어와 있는 사람)만. 빈 값이면 풀기. 방장이 나가면 남은 사람이 방장 | 방에 `ROOM_STATE`, 걸림/풀림이 바뀌면 로비에 `ROOM_LIST` / `ERROR\|NOT_ROOM_OWNER·ROOM_PLAYING` |
 | `ROLE\|MOM·DAD·NONE` | 상대가 고른 역할이면 거절. 바뀌면 준비가 풀림 | `ROOM_STATE` / `ERROR\|ROLE_TAKEN` |
 | `READY\|1·0` | 역할 없으면 거절. 둘 다 준비·역할 다름 → 게임 시작 | `ROOM_STATE`, `START`, `SCENE_PLAY\|PROLOGUE` / `ERROR\|ROLE_REQUIRED` |
 | `SCENE_DONE\|장면` | 지금 장면이 아니거나 중복이면 무시 | `SCENE_PROGRESS\|장면\|n\|2`, 둘 다면 다음 단계 |

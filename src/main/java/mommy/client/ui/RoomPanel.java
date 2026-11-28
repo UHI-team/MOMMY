@@ -50,7 +50,9 @@ import mommy.common.RoomState;
  *  - 역할 카드 = 역할 버튼: 누르면 그 역할을 고른다. 상대가 고른 역할은 못 누르고 상대 이름·준비 상태가 보인다.
  *    카드 초상은 카드 전용으로 새로 그린 상반신 흉상(Bust). 빈 자리는 점선 테두리 + 어두운 실루엣 + 물음표.
  *    준비하면 초상 위에 초록 "준비 완료" 도장이 찍힌다.
- *  - 왼쪽 위 방 이름 판, 오른쪽 위 조작 안내
+ *  - 왼쪽 위 방 이름 판(방 번호·인원·비밀번호 상태), 오른쪽 위 조작 안내
+ *  - 방 이름 판 아래: 방장(먼저 들어와 있는 사람)에게만 비밀번호 칸 + [걸기]/[바꾸기] + [풀기].
+ *    비밀번호는 방 안 두 사람 모두 판에서 볼 수 있다(친구에게 알려 줄 수 있게).
  *  - 아래: [준비] 토글 (역할을 골라야 누를 수 있음), 가운데 채팅(위: 상태 안내 + 최근 대화, 아래: 입력칸), [나가기]
  * ROOM_STATE 가 올 때마다 update() 로 전체를 다시 채운다. 채팅은 addChat() 으로 한 줄씩 쌓인다.
  *
@@ -73,6 +75,12 @@ public class RoomPanel extends JPanel {
     private final DarkButton readyButton = new DarkButton("준비", 22);
     private final DarkButton leaveButton = new DarkButton("나가기", 20);
     private final ChatField chatField = new ChatField();
+    private final JTextField pwField = new ScreenArt.LabeledField("", ScreenArt.Glyph.LOCK, "새 비밀번호", 0, true);
+    private final DarkButton pwSetButton = new DarkButton("걸기", 16);
+    private final DarkButton pwClearButton = new DarkButton("풀기", 16);
+    /** 지금 방 비밀번호 ("" = 없음)와 내가 방장인지 */
+    private String password = "";
+    private boolean iAmOwner;
     private final ScreenArt.Cover background = new ScreenArt.Cover("room", 0.5, 0.40f);
     private String roomTitle = " ";
     private String roomSub = " ";
@@ -117,6 +125,19 @@ public class RoomPanel extends JPanel {
         add(readyButton);
         add(leaveButton);
         add(chatField);
+        pwSetButton.setBaseFill(new Color(0x3a2a24));
+        pwSetButton.setForeground(ScreenArt.BONE);
+        pwClearButton.setBaseFill(new Color(0x3a2a24));
+        pwClearButton.setForeground(ScreenArt.BONE);
+        pwField.setVisible(false);
+        pwSetButton.setVisible(false);
+        pwClearButton.setVisible(false);
+        add(pwField);
+        add(pwSetButton);
+        add(pwClearButton);
+        pwField.addActionListener(e -> submitPassword());
+        pwSetButton.addActionListener(e -> submitPassword());
+        pwClearButton.addActionListener(e -> actions.setRoomPassword(""));
 
         momButton.addActionListener(e -> actions.selectRole(Role.MOM));
         dadButton.addActionListener(e -> actions.selectRole(Role.DAD));
@@ -207,6 +228,18 @@ public class RoomPanel extends JPanel {
         momButton.update(room, myId, myRole);
         dadButton.update(room, myId, myRole);
 
+        // 비밀번호: 방장만 걸고 바꾸고 풀 수 있다
+        password = room.password();
+        iAmOwner = room.isOwner(myId);
+        boolean showClear = iAmOwner && room.locked();
+        pwSetButton.setText(room.locked() ? "바꾸기" : "걸기");
+        if (pwField.isVisible() != iAmOwner || pwClearButton.isVisible() != showClear) {
+            pwField.setVisible(iAmOwner);
+            pwSetButton.setVisible(iAmOwner);
+            pwClearButton.setVisible(showClear);
+            doLayout();
+        }
+
         readyButton.setEnabled(myRole != null);
         readyButton.setHighlighted(myReady);
         readyButton.setText(myReady ? "준비 취소" : "준비");
@@ -223,6 +256,34 @@ public class RoomPanel extends JPanel {
         clearChat();
         chatRoomId = -1;
         chatField.setText("");
+        pwField.setText("");
+    }
+
+    /** [걸기]/[바꾸기] 또는 비밀번호 칸에서 Enter */
+    private void submitPassword() {
+        String pw = pwField.getText().trim();
+        if (pw.isEmpty()) {
+            pwField.requestFocusInWindow();
+            return;
+        }
+        if (pw.length() > GameConfig.ROOM_PASSWORD_MAX) pw = pw.substring(0, GameConfig.ROOM_PASSWORD_MAX);
+        actions.setRoomPassword(pw);
+        pwField.setText("");
+    }
+
+    /** 테스트용 */
+    JTextField passwordField() {
+        return pwField;
+    }
+
+    /** 테스트용 */
+    DarkButton passwordSetButton() {
+        return pwSetButton;
+    }
+
+    /** 테스트용 */
+    DarkButton passwordClearButton() {
+        return pwClearButton;
     }
 
     /** 채팅 한 줄 추가 (서버가 돌려준 것: 내가 보낸 것도 여기로 온다) */
@@ -276,6 +337,13 @@ public class RoomPanel extends JPanel {
         barH = bottomH - 8;
         chatField.setBounds(barX, barY, barW, barH);
 
+        // 방 이름 판 바로 아래: 방장용 비밀번호 칸과 버튼
+        int pwY = m + plaqueH + 8, pwH = 36, btnW = 76, gap = 8;
+        int fieldW = plaqueW - (btnW + gap) * (pwClearButton.isVisible() ? 2 : 1);
+        pwField.setBounds(m, pwY, fieldW, pwH);
+        pwSetButton.setBounds(m + fieldW + gap, pwY, btnW, pwH);
+        pwClearButton.setBounds(m + fieldW + gap + btnW + gap, pwY, btnW, pwH);
+
         int rows = h >= 700 ? 4 : 3;
         logH = 34 + rows * 20 + 8;
         logY = bottomY - 6 - logH;
@@ -303,7 +371,21 @@ public class RoomPanel extends JPanel {
         g.setFont(tf);
         String title = ScreenArt.ellipsize(roomTitle, g.getFontMetrics(), plaqueW - 40);
         ScreenArt.text(g, title, m + 20, m + 36, tf, ScreenArt.BONE);
-        ScreenArt.text(g, roomSub, m + 22, m + 62, UiFonts.plain(14), ScreenArt.BONE_DIM);
+        Font sf = UiFonts.plain(14);
+        ScreenArt.text(g, roomSub, m + 22, m + 62, sf, ScreenArt.BONE_DIM);
+        // 같은 줄 오른쪽: 비밀번호 상태 (방 안 사람에게만 보이는 화면이라 비밀번호를 그대로 보여 준다)
+        g.setFont(sf);
+        FontMetrics sfm = g.getFontMetrics();
+        int lx = m + 22 + sfm.stringWidth(roomSub) + 16;
+        boolean locked = !password.isEmpty();
+        g.translate(lx, m + 49);
+        ScreenArt.drawGlyph(g, locked ? ScreenArt.Glyph.LOCK : ScreenArt.Glyph.UNLOCK, 15, locked ? UiStyle.GOLD : ScreenArt.BONE_DIM);
+        g.translate(-lx, -(m + 49));
+        String lockText = locked ? "비밀번호 " + password : "비밀번호 없음";
+        Font lf = locked ? UiFonts.bold(14) : sf;
+        g.setFont(lf);
+        lockText = ScreenArt.ellipsize(lockText, g.getFontMetrics(), m + plaqueW - 14 - (lx + 20));
+        ScreenArt.text(g, lockText, lx + 20, m + 62, lf, locked ? UiStyle.GOLD : ScreenArt.BONE_DIM);
 
         // 오른쪽 위: 조작 안내 (두 줄씩)
         ScreenArt.panel(g, guideX, m, guideW, guideH, 10, new Color(16, 12, 10, 190));

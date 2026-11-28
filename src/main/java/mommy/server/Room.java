@@ -116,6 +116,8 @@ public class Room {
     private final List<RoomPlayer> players = new ArrayList<>();
     /** 마지막 사람이 나가서 없어진 방이면 true (그 뒤로는 아무도 못 들어옴) */
     private boolean closed;
+    /** 방 비밀번호. 빈 문자열이면 누구나 들어올 수 있다. 방장(맨 앞 사람)만 대기실에서 바꾼다 */
+    private String password = "";
 
     // ---- 게임 진행 ----
     private Phase phase = Phase.WAITING;
@@ -183,7 +185,7 @@ public class Room {
 
     /** 로비 방 목록(ROOM_LIST)에 들어갈 한 줄 */
     public synchronized RoomSummary summary() {
-        return new RoomSummary(id, name, players.size(), phase != Phase.WAITING);
+        return new RoomSummary(id, name, players.size(), phase != Phase.WAITING, !password.isEmpty());
     }
 
     /** 대기실 상태(ROOM_STATE) */
@@ -192,18 +194,24 @@ public class Room {
         for (RoomPlayer p : players) {
             list.add(p.toWire());
         }
-        return new RoomState(id, name, list);
+        return new RoomState(id, name, list, password);
     }
 
     // ==================================================================
     // 입장·퇴장
     // ==================================================================
 
+    /** 비밀번호 없이 들어간다 (방을 만든 사람, 비밀번호 없는 방) */
+    public synchronized String join(UserService user) {
+        return join(user, "");
+    }
+
     /**
      * 방에 들어간다. 성공하면 방 안 모두에게 ROOM_STATE.
-     * @return 성공하면 null, 실패하면 ERROR 코드 (ROOM_NOT_FOUND / ROOM_PLAYING / ROOM_FULL)
+     * 비밀번호가 걸린 방이면 given 이 같아야 한다 (꽉 참·게임 중 검사가 먼저).
+     * @return 성공하면 null, 실패하면 ERROR 코드 (ROOM_NOT_FOUND / ROOM_PLAYING / ROOM_FULL / WRONG_PASSWORD)
      */
-    public synchronized String join(UserService user) {
+    public synchronized String join(UserService user, String given) {
         if (closed) {
             return Protocol.ERR_ROOM_NOT_FOUND; // 찾은 직후 마지막 사람이 나가서 없어진 방
         }
@@ -212,6 +220,10 @@ public class Room {
         }
         if (players.size() >= GameConfig.MAX_PLAYERS) {
             return Protocol.ERR_ROOM_FULL;
+        }
+        if (!password.isEmpty() && !password.equals(given == null ? "" : given)) {
+            log(user.label() + " 입장 거절: 비밀번호가 틀림");
+            return Protocol.ERR_WRONG_PASSWORD;
         }
         players.add(new RoomPlayer(user));
         log(user.label() + " 입장 (" + players.size() + "/" + GameConfig.MAX_PLAYERS + ")");
@@ -250,6 +262,41 @@ public class Room {
         sendAll(Protocol.left(me.id(), me.nickname()));
         sendRoomState();
         return false;
+    }
+
+    // ==================================================================
+    // 대기실: 비밀번호
+    // ==================================================================
+
+    /** 방을 만들 때 처음 비밀번호를 정한다 (만든 사람이 들어가기 전, GameServer.createRoom 이 부름) */
+    synchronized void initPassword(String pw) {
+        password = Protocol.cleanPassword(pw);
+    }
+
+    /**
+     * ROOM_PASSWORD. 대기실에서 방장(맨 앞 사람)만 비밀번호를 걸거나 바꾸거나 푼다(빈 값).
+     * 바뀌면 방 안 모두에게 ROOM_STATE.
+     * @return 걸림/풀림이 바뀌었으면 true (로비 방 목록의 자물쇠 표시가 바뀜)
+     */
+    public synchronized boolean setPassword(UserService user, String pw) {
+        RoomPlayer me = find(user);
+        if (me == null) {
+            return false;
+        }
+        if (phase != Phase.WAITING) {
+            user.sendError(Protocol.ERR_ROOM_PLAYING, "게임 중에는 비밀번호를 바꿀 수 없습니다");
+            return false;
+        }
+        if (players.get(0) != me) {
+            user.sendError(Protocol.ERR_NOT_ROOM_OWNER, "방장만 비밀번호를 바꿀 수 있습니다");
+            return false;
+        }
+        String next = Protocol.cleanPassword(pw);
+        boolean wasLocked = !password.isEmpty();
+        password = next;
+        log(user.label() + (next.isEmpty() ? " 비밀번호 풂" : wasLocked ? " 비밀번호 바꿈" : " 비밀번호 걺"));
+        sendRoomState();
+        return wasLocked != !next.isEmpty();
     }
 
     // ==================================================================

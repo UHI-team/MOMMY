@@ -33,10 +33,11 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 | LOGIN_OK | S→C | `LOGIN_OK\|playerId\|닉네임` | `LOGIN_OK\|1\|허윤` | 내 번호 저장, 로비 화면. 서버는 곧 ROOM_LIST 를 보냄 |
 | LOGIN_FAIL | S→C | `LOGIN_FAIL\|이유` | `LOGIN_FAIL\|이미 쓰는 닉네임` | 접속 화면으로 |
 | ROOM_LIST | C→S | `ROOM_LIST` | `ROOM_LIST` | 서버: 방 목록 보내기 |
-| ROOM_LIST | S→C | `ROOM_LIST\|방개수\|{방번호\|방이름\|인원\|진행중}…` | `ROOM_LIST\|2\|1\|허윤의 방\|1\|0\|2\|테스트\|2\|1` | 로비 목록 갱신. 서버는 방이 바뀔 때마다 로비에 있는 사람 모두에게 보냄 |
-| ROOM_CREATE | C→S | `ROOM_CREATE\|방이름` | `ROOM_CREATE\|허윤의 방` | 서버: 방 만들고 만든 사람 입장 → ROOM_STATE |
-| ROOM_JOIN | C→S | `ROOM_JOIN\|방번호` | `ROOM_JOIN\|1` | 서버: 인원·진행 여부 확인 → ROOM_STATE 또는 ERROR |
-| ROOM_STATE | S→C | `ROOM_STATE\|방번호\|방이름\|인원\|{playerId\|닉네임\|역할\|준비}…` | `ROOM_STATE\|1\|허윤의 방\|2\|1\|허윤\|MOM\|1\|2\|이성수\|NONE\|0` | 대기실 갱신. 상대가 고른 역할 버튼 비활성화 |
+| ROOM_LIST | S→C | `ROOM_LIST\|방개수\|{방번호\|방이름\|인원\|진행중\|비밀번호있음}…` | `ROOM_LIST\|2\|1\|허윤의 방\|1\|0\|1\|2\|테스트\|2\|1\|0` | 로비 목록 갱신. 서버는 방이 바뀔 때마다(비밀번호를 걸거나 풀 때 포함) 로비에 있는 사람 모두에게 보냄. 비밀번호 글자는 보내지 않고 걸렸는지(1/0)만 보냄 → 자물쇠 표시 |
+| ROOM_CREATE | C→S | `ROOM_CREATE\|방이름\|비밀번호` | `ROOM_CREATE\|허윤의 방\|1234` | 서버: 방 만들고 만든 사람 입장 → ROOM_STATE. 비밀번호가 비면(`ROOM_CREATE\|허윤의 방\|`) 누구나 들어올 수 있는 방. 최대 12자 |
+| ROOM_JOIN | C→S | `ROOM_JOIN\|방번호\|비밀번호` | `ROOM_JOIN\|1\|1234` | 서버: 없음 → 진행 중 → 꽉 참 → 비밀번호 순서로 확인 → ROOM_STATE 또는 ERROR. 비밀번호 없는 방이면 비워 둠 |
+| ROOM_STATE | S→C | `ROOM_STATE\|방번호\|방이름\|비밀번호\|인원\|{playerId\|닉네임\|역할\|준비}…` | `ROOM_STATE\|1\|허윤의 방\|1234\|2\|1\|허윤\|MOM\|1\|2\|이성수\|NONE\|0` | 대기실 갱신. 상대가 고른 역할 버튼 비활성화. 플레이어는 들어온 순서이고 맨 앞이 방장. 방 안 사람에게만 가므로 비밀번호를 그대로 보냄(빈 값 = 없음) |
+| ROOM_PASSWORD | C→S | `ROOM_PASSWORD\|비밀번호` | `ROOM_PASSWORD\|5678` / `ROOM_PASSWORD\|` | 서버: 대기실에서 방장만. 걸기·바꾸기, 빈 값이면 풀기 → 방에 ROOM_STATE, 걸림/풀림이 바뀌면 로비에 ROOM_LIST. 방장이 아니면 ERROR NOT_ROOM_OWNER, 게임 중이면 ERROR ROOM_PLAYING |
 | ROLE | C→S | `ROLE\|MOM` / `ROLE\|DAD` | `ROLE\|DAD` | 서버: 상대가 이미 골랐으면 ERROR ROLE_TAKEN, 아니면 ROOM_STATE. 준비 상태면 준비가 풀림 |
 | READY | C→S | `READY\|1` / `READY\|0` | `READY\|1` | 서버: 역할이 없으면 ERROR ROLE_REQUIRED. 두 명 모두 준비 → START |
 | START | S→C | `START\|방번호` | `START\|1` | 클라이언트: 게임 준비(물리 월드 생성). 곧 SCENE_PLAY 가 옴 |
@@ -77,7 +78,7 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 |---|---|---|---|
 | ERROR | S→C | `ERROR\|코드\|설명` | `ERROR\|ROLE_TAKEN\|상대가 이미 고른 역할입니다` |
 
-코드: `BAD_REQUEST`, `NOT_LOGGED_IN`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `ROOM_PLAYING`, `NOT_IN_ROOM`, `ROLE_TAKEN`, `ROLE_REQUIRED`, `HELP_INVALID`, `HELP_EXPIRED`(12주차 후반부터 안 씀: 시간이 지나면 `HELP_STATE|…|NONE|시간 끝`)
+코드: `BAD_REQUEST`, `NOT_LOGGED_IN`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `ROOM_PLAYING`, `NOT_IN_ROOM`, `ROLE_TAKEN`, `ROLE_REQUIRED`, `WRONG_PASSWORD`(비밀번호가 틀림), `NOT_ROOM_OWNER`(방장만 비밀번호를 바꿀 수 있음), `HELP_INVALID`, `HELP_EXPIRED`(12주차 후반부터 안 씀: 시간이 지나면 `HELP_STATE|…|NONE|시간 끝`)
 
 ## 3. 장면(SceneId)과 진행 순서
 
@@ -112,9 +113,9 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 
 ```
 C1→S  LOGIN|허윤                    S→C1  LOGIN_OK|1|허윤
-C1→S  ROOM_CREATE|허윤의 방          S→C1  ROOM_STATE|1|허윤의 방|1|1|허윤|NONE|0
+C1→S  ROOM_CREATE|허윤의 방|         S→C1  ROOM_STATE|1|허윤의 방||1|1|허윤|NONE|0
 C2→S  LOGIN|이성수                   S→C2  LOGIN_OK|2|이성수
-C2→S  ROOM_JOIN|1                   S→C*  ROOM_STATE|1|허윤의 방|2|1|허윤|NONE|0|2|이성수|NONE|0
+C2→S  ROOM_JOIN|1|                  S→C*  ROOM_STATE|1|허윤의 방||2|1|허윤|NONE|0|2|이성수|NONE|0
 C1→S  ROLE|MOM                      S→C*  ROOM_STATE|…|1|허윤|MOM|0|2|이성수|NONE|0
 C2→S  ROLE|DAD   C1→S READY|1   C2→S READY|1
 S→C*  START|1

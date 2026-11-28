@@ -7,10 +7,17 @@ package mommy.common;
  * @param name        방 이름
  * @param playerCount 들어와 있는 인원 (0~2)
  * @param playing     게임 진행 중이면 true (들어갈 수 없음)
+ * @param locked      비밀번호가 걸린 방이면 true (들어갈 때 비밀번호가 맞아야 함)
  *
  * 담당: 팀장(공통 코드)
  */
-public record RoomSummary(int roomId, String name, int playerCount, boolean playing) {
+public record RoomSummary(int roomId, String name, int playerCount, boolean playing, boolean locked) {
+
+    /** 비밀번호 없는 방 */
+    public RoomSummary(int roomId, String name, int playerCount, boolean playing) {
+        this(roomId, name, playerCount, playing, false);
+    }
+
 
     /** 들어갈 수 있는 방인지 */
     public boolean joinable() {

@@ -567,13 +567,18 @@ public class ServerConnection implements NetworkClient {
     }
 
     @Override
-    public void createRoom(String roomName) {
-        send(Protocol.roomCreate(roomName));
+    public void createRoom(String roomName, String password) {
+        send(Protocol.roomCreate(roomName, password));
     }
 
     @Override
-    public void joinRoom(int roomId) {
-        send(Protocol.roomJoin(roomId));
+    public void joinRoom(int roomId, String password) {
+        send(Protocol.roomJoin(roomId, password));
+    }
+
+    @Override
+    public void setRoomPassword(String password) {
+        send(Protocol.roomPassword(password));
     }
 
     @Override

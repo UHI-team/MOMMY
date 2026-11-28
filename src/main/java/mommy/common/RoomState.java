@@ -7,11 +7,12 @@ import java.util.List;
  *
  * @param roomId  방 번호
  * @param name    방 이름
- * @param players 방 안의 플레이어 (0~2명, 들어온 순서)
+ * @param players  방 안의 플레이어 (0~2명, 들어온 순서). 맨 앞 사람이 방장
+ * @param password 방 비밀번호 (빈 문자열 = 비밀번호 없음). ROOM_STATE 는 방 안 사람에게만 간다
  *
  * 담당: 팀장(공통 코드)
  */
-public record RoomState(int roomId, String name, List<Player> players) {
+public record RoomState(int roomId, String name, List<Player> players, String password) {
 
     /**
      * 방 안의 플레이어 한 명.
@@ -26,6 +27,28 @@ public record RoomState(int roomId, String name, List<Player> players) {
 
     public RoomState {
         players = List.copyOf(players);
+        password = password == null ? "" : password;
+    }
+
+    /** 비밀번호 없는 방 */
+    public RoomState(int roomId, String name, List<Player> players) {
+        this(roomId, name, players, "");
+    }
+
+    /** 비밀번호가 걸려 있는지 */
+    public boolean locked() {
+        return !password.isEmpty();
+    }
+
+    /** 방장 (맨 먼저 들어와 있는 사람). 아무도 없으면 null */
+    public Player owner() {
+        return players.isEmpty() ? null : players.get(0);
+    }
+
+    /** playerId 가 방장인지 */
+    public boolean isOwner(int playerId) {
+        Player o = owner();
+        return o != null && o.playerId() == playerId;
     }
 
     /** playerId 로 찾기. 없으면 null. */

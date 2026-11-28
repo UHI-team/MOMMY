@@ -143,15 +143,34 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void createRoom(String roomName) {
-        uiLog("방 만들기 " + roomName);
+        createRoom(roomName, "");
+    }
+
+    @Override
+    public void createRoom(String roomName, String password) {
+        String pw = Protocol.cleanPassword(password);
+        uiLog("방 만들기 " + roomName + (pw.isEmpty() ? "" : " (비밀번호)"));
         String name = (roomName == null || roomName.isBlank()) ? myNickname + "의 방" : roomName;
-        net.createRoom(name);
+        net.createRoom(name, pw);
     }
 
     @Override
     public void joinRoom(int roomId) {
-        uiLog("입장 " + roomId);
-        net.joinRoom(roomId);
+        joinRoom(roomId, "");
+    }
+
+    @Override
+    public void joinRoom(int roomId, String password) {
+        String pw = Protocol.cleanPassword(password);
+        uiLog("입장 " + roomId + (pw.isEmpty() ? "" : " (비밀번호)"));
+        net.joinRoom(roomId, pw);
+    }
+
+    @Override
+    public void setRoomPassword(String password) {
+        String pw = Protocol.cleanPassword(password);
+        uiLog(pw.isEmpty() ? "비밀번호 풀기" : "비밀번호 걸기");
+        net.setRoomPassword(pw);
     }
 
     @Override

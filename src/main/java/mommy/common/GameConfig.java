@@ -22,6 +22,8 @@ public final class GameConfig {
     // ---------------- 글자 수 제한 ----------------
     public static final int NICKNAME_MAX = 12;
     public static final int ROOM_NAME_MAX = 20;
+    /** 방 비밀번호 최대 글자 수 (빈 문자열 = 비밀번호 없음) */
+    public static final int ROOM_PASSWORD_MAX = 12;
     public static final int CHAT_MAX = 80;
 
     // ---------------- 주기 ----------------

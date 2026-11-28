@@ -91,6 +91,67 @@ class ScreensRenderTest {
     }
 
     @Test
+    void roomPasswordScreens() {
+        onEdt(() -> {
+            RecordingActions actions = new RecordingActions();
+
+            // 로비: 비밀번호 방(자물쇠)을 고르면 [입장] 위에 비밀번호 칸이 뜨고, 비워 두면 들어가지 않는다
+            LobbyPanel lobby = new LobbyPanel(actions);
+            lobby.setMe("허윤");
+            lobby.setSize(W, H);
+            lobby.setRooms(PreviewData.rooms());
+            lobby.selectRow(0);
+            assertFalse(lobby.joinPasswordField().isVisible());
+            lobby.clickJoin();
+            assertEquals("join 1", actions.calls.get(actions.calls.size() - 1));
+            lobby.selectRow(4); // "우리끼리만" (비밀번호 방)
+            assertTrue(lobby.joinPasswordField().isVisible());
+            int before = actions.calls.size();
+            lobby.clickJoin();
+            assertEquals(before, actions.calls.size()); // 비밀번호를 안 넣으면 보내지 않는다
+            lobby.joinPasswordField().setText("1234");
+            save(UiTestSupport.paint(lobby, W, H), "screen_lobby_password");
+            lobby.clickJoin();
+            assertEquals("join 5 pw=1234", actions.calls.get(actions.calls.size() - 1));
+
+            // 방 만들기: 비밀번호 칸을 채우면 함께 보낸다
+            lobby.createPasswordField().setText("mommy");
+            lobby.createPasswordField().postActionEvent();
+            assertEquals("create  pw=mommy", actions.calls.get(actions.calls.size() - 1));
+            assertEquals("", lobby.createPasswordField().getText());
+
+            // 대기실: 방장에게만 비밀번호 칸·[걸기], 걸려 있으면 [바꾸기]·[풀기]
+            List<RoomState.Player> two = List.of(new RoomState.Player(1, "허윤", Role.MOM, false),
+                    new RoomState.Player(2, "이성수", null, false));
+            RoomPanel room = new RoomPanel(actions);
+            room.setSize(W, H);
+            room.update(new RoomState(5, "우리끼리만", two, ""), 1);
+            assertTrue(room.passwordField().isVisible());
+            assertEquals("걸기", room.passwordSetButton().getText());
+            assertFalse(room.passwordClearButton().isVisible());
+            room.passwordField().setText("1234");
+            room.passwordSetButton().doClick();
+            assertEquals("password 1234", actions.calls.get(actions.calls.size() - 1));
+
+            room.update(new RoomState(5, "우리끼리만", two, "1234"), 1);
+            assertEquals("바꾸기", room.passwordSetButton().getText());
+            assertTrue(room.passwordClearButton().isVisible());
+            save(UiTestSupport.paint(room, W, H), "screen_room_password_owner");
+            room.passwordClearButton().doClick();
+            assertEquals("password ", actions.calls.get(actions.calls.size() - 1));
+
+            // 방장이 아닌 사람: 칸·버튼 없이 판에 상태만
+            RoomPanel guest = new RoomPanel(actions);
+            guest.setSize(W, H);
+            guest.update(new RoomState(5, "우리끼리만", two, "1234"), 2);
+            assertFalse(guest.passwordField().isVisible());
+            assertFalse(guest.passwordSetButton().isVisible());
+            assertFalse(guest.passwordClearButton().isVisible());
+            save(UiTestSupport.paint(guest, W, H), "screen_room_password_guest");
+        });
+    }
+
+    @Test
     void toasts() {
         onEdt(() -> {
             AtomicLong now = new AtomicLong(5000);

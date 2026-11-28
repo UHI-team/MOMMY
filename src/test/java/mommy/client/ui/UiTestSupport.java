@@ -118,6 +118,21 @@ final class UiTestSupport {
         }
 
         @Override
+        public void createRoom(String roomName, String password) {
+            calls.add("create " + roomName + " pw=" + password);
+        }
+
+        @Override
+        public void joinRoom(int roomId, String password) {
+            calls.add("join " + roomId + " pw=" + password);
+        }
+
+        @Override
+        public void setRoomPassword(String password) {
+            calls.add("password " + password);
+        }
+
+        @Override
         public void leaveRoom() {
             calls.add("leave");
         }
