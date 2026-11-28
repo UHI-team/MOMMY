@@ -61,6 +61,8 @@ Pro 플랜으로 만든 곡은 만든 사람이 곡을 소유하고 상업적 �
 | `sound/climb4.wav` | Fragile Glimmer | 등반 구간 4 (정상 직전) | 0:22.9 ~ 1:00.6 반복 |
 | `sound/chase.wav` | Something Chases You | 박사의 인형 추격·스페이스 연타 | 0:49.6 ~ 1:37.4 반복 (조금 더 크게 -18 LUFS) |
 | `sound/gameover.wav` | The Lullaby Ends | 떨어져서 게임오버 (한 번) | 0:14.3 ~ 0:17.3 |
+| `sound/escape_dread.wav` | Escape Dread (2026-11-28) | 3D 탈출: 열쇠를 찾는 동안 | 0:18.4 ~ 1:00.6 반복 (끝 1.5초 크로스페이드, -20 LUFS, 44.1 kHz) |
+| `sound/escape_chase.wav` | Escape Chase (2026-11-28) | 3D 탈출: 열쇠를 집은 뒤 해피 박사·인형 추격 | 0:53.7 ~ 1:27.6 반복 (170 BPM 24마디, -17 LUFS, 44.1 kHz) |
 
 ## 효과음
 
