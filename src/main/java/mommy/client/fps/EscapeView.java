@@ -64,8 +64,10 @@ import mommy.common.escape.FpsState;
  *
  *   3D : 맵 메시 두 개(1층·지하, 전등 빛은 텍스처에 구움) + 출구 문 + 열쇠 + 상대 사람 + 추격자
  *        조명 = 은은한 주변광 + 내 손전등(카메라에 붙은 SpotLight) + 상대 손전등 (물체마다 실시간 조명 3개 제한 안)
+ *   팔 : 오른쪽 아래 내 팔(FirstPersonArm, 카메라에 붙음, 몸 반지름 안이라 벽에 안 파묻힘) — 걸음에 출렁, 좌클릭에 휘두름, 열쇠를 들면 주먹에
  *   HUD: 십자선, 안내("E 열쇠 줍기"), 목표·열쇠 상태, 알림, 채팅, 상대 이름표·말풍선, 가장자리 어둠,
- *        열쇠 집은 뒤 불빛 깜빡임·흔들림, 잡혔을 때 점프스케어
+ *        오른쪽 아래 미니맵(Tab 을 누르는 동안 크게, MiniMap), 열쇠 집은 뒤 불빛 깜빡임·흔들림, 잡혔을 때 점프스케어
+ *   주먹이 닿으면: 화면 살짝 흔들림 + 부스러기, 종이 상자는 잠깐 흔들림 (PunchEffects, 내 화면에서만)
  *
  * 프레임: AnimationTimer(FX 스레드, 초당 60번) 가 EscapeGame.update → 카메라·모형·HUD 를 맞춘다.
  * Swing 쪽(EDT)에서 부르는 메서드는 모두 Platform.runLater 로 넘긴다.
@@ -104,6 +106,14 @@ final class EscapeView {
     private Models3D.KeyNode keyNode;
     private Models3D.KeyNode heldKey;
     private Models3D.DoorNode door;
+    private FirstPersonArm arm;
+    private MiniMap miniMap;
+    private final PunchEffects punchFx = new PunchEffects();
+    /** 이미 처리한 내 휘두르기 (nanoTime) */
+    private long seenSwing;
+    /** 주먹이 닿아 화면이 흔들리기 시작한 시각 (nanoTime, 없으면 -1) */
+    private long punchKickNanos = -1;
+    private boolean bigMap;
     private final Map<Integer, mommy.client.fps.model.CharacterView> chaserModels = new HashMap<>();
     private final Map<Integer, String> chaserKinds = new HashMap<>();
     private final Group chaserGroup = new Group();
@@ -176,6 +186,11 @@ final class EscapeView {
         lastCaught = -1;
         frenzyMusic = false;
         door.setOpen(false);
+        punchFx.clear();
+        EscapeGame.Swing sw = game.lastSwing();
+        seenSwing = sw != null ? sw.nanos() : 0;
+        punchKickNanos = -1;
+        bigMap = false;
         chaserGroup.getChildren().clear();
         chaserModels.clear();
         chaserKinds.clear();
@@ -238,6 +253,11 @@ final class EscapeView {
         Platform.runLater(() -> showDebug = !showDebug);
     }
 
+    /** Tab 을 누르는 동안 큰 지도 */
+    void setBigMap(boolean on) {
+        Platform.runLater(() -> bigMap = on);
+    }
+
     /** 지금 화면을 PNG 로 (FX 스레드에서 다음 프레임 뒤). done 은 FX 스레드에서 불린다 */
     void snapshot(File file, Runnable done) {
         Platform.runLater(() -> pendingShot = img -> {
@@ -273,7 +293,7 @@ final class EscapeView {
         world.getChildren().addAll(DecorDolls.build(EscapeMap.get())); // 장식 인형 (둥근 메시, 층마다 한 덩어리)
         door = new Models3D.DoorNode(EscapeMap.DOOR_CX, EscapeMap.DOOR_CZ0, EscapeMap.DOOR_CZ1 + 1, EscapeMap.DOOR_H);
         keyNode = new Models3D.KeyNode();
-        world.getChildren().addAll(door.root, keyNode.root, chaserGroup);
+        world.getChildren().addAll(door.root, keyNode.root, chaserGroup, punchFx.root);
 
         cam = new PerspectiveCamera(true);
         cam.setFieldOfView(FOV);
@@ -298,7 +318,8 @@ final class EscapeView {
         heldKey.root.setScaleY(0.6);
         heldKey.root.setScaleZ(0.6);
         heldKey.root.setVisible(false);
-        camRig.getChildren().setAll(cam, torch, heldKey.root);
+        arm = new FirstPersonArm();
+        camRig.getChildren().setAll(cam, torch, heldKey.root, arm.root);
         camRig.getTransforms().setAll(camYaw, camPitch, shakeRoll);
         ambient = new AmbientLight(Color.rgb(24, 22, 30));
         world.getChildren().addAll(camRig, ambient);
@@ -307,6 +328,7 @@ final class EscapeView {
         sub.setFill(Color.BLACK);
         sub.setCamera(cam);
 
+        miniMap = new MiniMap(EscapeMap.get());
         buildHud();
         Pane root = new Pane(sub, hud);
         scene = new Scene(root, 800, 600, Color.BLACK);
@@ -348,8 +370,7 @@ final class EscapeView {
         hint = hudLabel("", 18, Color.web("#f4efe6"));
         hint.setStyle("-fx-background-color: rgba(0,0,0,0.6); -fx-background-radius: 10; -fx-padding: 10 20 10 20;");
         hint.setTextAlignment(TextAlignment.CENTER);
-        help = hudLabel("WASD 이동 · Shift 달리기 · E 줍기/열기 · Enter 채팅 · 1/2 빠른 말 · [ ] 감도 · F4 마우스 방식 · Esc 마우스 풀기", 13,
-                Color.rgb(220, 214, 228, 0.7));
+        help = hudLabel(HELP, 13, Color.rgb(220, 214, 228, 0.7));
         fpsLabel = hudLabel("", 13, Color.web("#9ad89a"));
         subtitle = hudLabel("", 26, Color.web("#f2e6e6"));
         subtitle.setFont(Font.font(UiFonts.family(), FontWeight.BOLD, 26));
@@ -370,8 +391,12 @@ final class EscapeView {
         scareView.setPreserveRatio(false);
         scareView.setVisible(false);
         hud.getChildren().addAll(vignette, crosshair, nameTag, bubble, objective, status, notices, chatBox, prompt, help,
-                fpsLabel, subtitle, fade, scareView, redFlash, hint);
+                fpsLabel, subtitle, miniMap.canvas, fade, scareView, redFlash, hint);
     }
+
+    /** 화면 아래 조작 안내 (docs/gameplay.md 의 3D 조작과 같게) */
+    static final String HELP = "WASD 이동 · Shift 달리기 · Space 점프 · 좌클릭 휘두르기 · E 줍기/열기 · Tab 큰 지도 · Enter 채팅 · 1/2 빠른 말"
+            + " · [ ] 감도 · F4 마우스 방식 · Esc 마우스 풀기";
 
     private static Label hudLabel(String text, double size, Color color) {
         Label l = new Label(text);
@@ -411,14 +436,50 @@ final class EscapeView {
         double scareT = scaring ? (now - game.caughtNanos()) / 1e9 : -1;
         if (scaring && game.caughtWasMe() && scareT > 0.35) shake = Math.max(shake, 2.5 * Math.max(0, 1 - (scareT - 0.35) / 1.5));
 
+        // ---- 내 휘두르기: 맞았으면 화면 살짝 흔들림 + 부스러기 (종이 상자는 흔들림) ----
+        EscapeGame.Swing sw = game.lastSwing();
+        if (sw != null && sw.nanos() != seenSwing) {
+            seenSwing = sw.nanos();
+            FpsRaycast.Hit hit = sw.hit();
+            if (hit != null) {
+                punchKickNanos = now;
+                double yawR = Math.toRadians(me.yaw());
+                punchFx.dust(hit.x(), hit.y(), hit.z(), hit.kind(), Math.sin(yawR), -Math.cos(yawR));
+                if (hit.surface() == EscapeMap.Surface.CARDBOARD && hit.box() != null) punchFx.wobble(hit.box());
+            }
+        }
+        // ---- 상대 휘두르기: 상대 모델이 든 것을 내려치고, 가까우면 부스러기 ----
+        for (EscapeGame.RemoteSwing rs : game.takeRemoteSwings()) {
+            if (avatar != null) avatar.swing(t);
+            if (!EscapeRules.SWING_NONE.equals(rs.kind()) && Math.hypot(rs.x() - me.x(), rs.z() - me.z()) < 12) {
+                FpsState o = game.opponent();
+                double yawR = Math.toRadians(o != null ? o.yaw() : 0);
+                punchFx.dust(rs.x(), rs.y(), rs.z(), rs.kind(), Math.sin(yawR), -Math.cos(yawR));
+            }
+        }
+        punchFx.update(dt);
+        double kick = 0;
+        if (punchKickNanos >= 0) {
+            double age = (now - punchKickNanos) / 1e9;
+            kick = age < 0.18 ? Math.exp(-age / 0.05) : 0;
+            if (kick == 0) punchKickNanos = -1;
+        }
+        // 착지: 무릎을 굽히듯 눈이 잠깐 내려갔다 올라옴
+        double landDip = 0;
+        long ln = game.landNanos();
+        if (ln >= 0) {
+            double age = (now - ln) / 1e9;
+            if (age < 0.35) landDip = 0.07 * Math.min(1, game.landSpeed() / 6.0) * Math.sin(Math.PI * age / 0.35);
+        }
+
         // ---- 카메라 ----
-        double eye = me.y() + EscapeRules.EYE_HEIGHT + game.headBob();
+        double eye = me.y() + EscapeRules.EYE_HEIGHT + game.headBob() - landDip;
         camRig.setTranslateX(me.x());
         camRig.setTranslateY(-eye);
         camRig.setTranslateZ(-me.z());
-        camYaw.setAngle(me.yaw() + (shake > 0 ? (rnd.nextDouble() - 0.5) * shake : 0));
-        camPitch.setAngle(me.pitch() + (shake > 0 ? (rnd.nextDouble() - 0.5) * shake : 0));
-        shakeRoll.setAngle(shake > 0 ? (rnd.nextDouble() - 0.5) * shake * 1.5 : 0);
+        camYaw.setAngle(me.yaw() + (shake > 0 ? (rnd.nextDouble() - 0.5) * shake : 0) + (rnd.nextDouble() - 0.5) * 0.8 * kick);
+        camPitch.setAngle(me.pitch() + (shake > 0 ? (rnd.nextDouble() - 0.5) * shake : 0) - 0.7 * kick);
+        shakeRoll.setAngle((shake > 0 ? (rnd.nextDouble() - 0.5) * shake * 1.5 : 0) + (rnd.nextDouble() - 0.5) * 1.2 * kick);
 
         // 손전등: 광란 연출 동안 깜빡깜빡
         double torchK = 1;
@@ -459,7 +520,7 @@ final class EscapeView {
             keyNode.root.setTranslateX(spot.x());
             keyNode.root.setTranslateY(-(spot.y() + 0.02));
             keyNode.root.setTranslateZ(-spot.z());
-            keyNode.animateOnSpot(t);
+            keyNode.animateOnSpot(t, me.x(), eye, me.z());
         } else if (holder != 0 && holder != game.myId() && avatar != null) {
             if (keyNode.root.getParent() != avatar.holdPoint()) {
                 ((Group) keyNode.root.getParent()).getChildren().remove(keyNode.root);
@@ -473,10 +534,15 @@ final class EscapeView {
         } else {
             keyNode.root.setVisible(false);
         }
-        heldKey.root.setVisible(game.iHoldKey());
-        if (game.iHoldKey()) {
-            heldKey.root.setTranslateY(0.17 + Math.sin(t * 2) * 0.004 + game.headBob() * 0.5);
-        }
+        heldKey.root.setVisible(false); // 내 열쇠는 1인칭 팔의 주먹에 보인다
+
+        // ---- 1인칭 팔 ----
+        double swingAge = sw != null ? (now - sw.nanos()) / 1e9 : -1;
+        double landAge = ln >= 0 ? (now - ln) / 1e9 : -1;
+        arm.setRole(game.myRole());
+        arm.setVisible(!scaring);
+        arm.update(t, game.speedNow(), game.bobPhase(), !game.isOnGround(), swingAge, sw != null && sw.hit() != null, landAge,
+                game.landSpeed(), game.iHoldKey());
 
         // ---- 출구 문 ----
         door.setOpen(game.isExitOpen());
@@ -669,11 +735,16 @@ final class EscapeView {
         }
         fade.setOpacity(fadeK);
 
+        // 미니맵 (오른쪽 아래, Tab 을 누르는 동안 크게)
+        miniMap.setBig(bigMap && !scaring);
+        miniMap.canvas.setVisible(!scaring || !game.caughtWasMe());
+        miniMap.draw(w, h, me, opp, game.opponentRole(), game.keyHolder() != 0, game.isExitOpen(), now / 1e9);
+
         fpsLabel.setVisible(showDebug || testMode);
         if (fpsLabel.isVisible()) {
             fpsLabel.setText(String.format("%.0f fps  ·  (%.1f, %.2f, %.1f)  yaw %.0f  pitch %.0f%s", fps, me.x(), me.y(), me.z(),
                     me.yaw(), me.pitch(), bright ? "  · 불 켬(F7)" : ""));
-            fpsLabel.relocate(w - 430, 14);
+            fpsLabel.relocate(w - 470, 14);
         }
         help.toFront();
     }

@@ -324,6 +324,63 @@ class EscapePhaseTest {
     }
 
     @Test
+    void jumpingOrStandingOnPropsDoesNotAvoidCatch() {
+        // 점프 꼭대기(+0.55)나 상자 위에서 뛴 높이(+1.75)여도 같은 층이면 잡힌다
+        phase.setChaseEnabled(true);
+        long t = 0;
+        phase.tick(t);
+        t += EscapeRules.CHASE_GRACE_MS;
+        EscapeChase.Chaser rabbit = phase.chasers().stream().filter(c -> c.spawn.id() == 2).findFirst().orElseThrow();
+        boolean caught = false;
+        double[] heights = {EscapeRules.JUMP_HEIGHT, 1.2 + EscapeRules.JUMP_HEIGHT};
+        for (int i = 0; i < 400 && !caught; i++) {
+            at(MOM, rabbit.spawn.x() + 1.5, heights[i % 2], rabbit.spawn.z());
+            t += 100;
+            phase.tick(t);
+            caught = all.contains(Protocol.escapeCaught(MOM));
+        }
+        assertTrue(caught, "점프로 잡힘을 피할 수 없음");
+    }
+
+    @Test
+    void swingIsRelayedToOthersOnly() {
+        at(MOM, 31.0, 0, 37.0);
+        toOthers.clear();
+        cmd(MOM, Protocol.fswing("wood", 31.2, 1.5, 36.0));
+        assertEquals(List.of(MOM + ">" + Protocol.relayFswing(MOM, "wood", 31.2, 1.5, 36.0)), toOthers);
+        assertEquals(1, all.size(), "모두에게는 안 감 (ESCAPE_START 만)");
+        Message m = Message.parse(toOthers.get(0).substring(2));
+        assertEquals(Protocol.FSWING, m.command());
+        assertEquals(MOM, m.intArg(0));
+        assertEquals("wood", m.arg(1));
+        assertEquals(36.0, m.doubleArg(4), 1e-3);
+    }
+
+    @Test
+    void strangeOrTooFrequentSwingsAreDropped() {
+        long[] clock = {1000};
+        phase.setClock(() -> clock[0]);
+        cmd(MOM, Protocol.fswing("wall", 31, 1.5, 36));            // 아직 FSTATE 가 없음
+        at(MOM, 31.0, 0, 37.0);
+        toOthers.clear();
+        cmd(MOM, Protocol.fswing("laser", 31, 1.5, 36));           // 모르는 분류
+        cmd(MOM, Protocol.fswing("wall", 50, 1.5, 36));            // 주먹이 닿을 수 없는 먼 곳
+        assertTrue(phase.handle(MOM, Message.parse("FSWING|wall|NaN|1|2")));
+        assertTrue(phase.handle(MOM, Message.parse("FSWING|wall")));  // 값이 모자람
+        assertTrue(toOthers.isEmpty(), "이상한 휘두르기는 버림: " + toOthers);
+        cmd(MOM, Protocol.fswing(EscapeRules.SWING_NONE, 31, 1.5, 36));
+        clock[0] += EscapeRules.SWING_RELAY_MIN_MS - 1;
+        cmd(MOM, Protocol.fswing("wall", 31, 1.5, 36));            // 너무 잦음
+        assertEquals(1, toOthers.size());
+        clock[0] += 1;
+        cmd(MOM, Protocol.fswing("wall", 31, 1.5, 36));
+        assertEquals(2, toOthers.size(), "간격이 지나면 다시 중계");
+        // 단계 밖 사람·끝난 뒤는 무시
+        cmd(9, Protocol.fswing("wall", 31, 1.5, 36));
+        assertEquals(2, toOthers.size());
+    }
+
+    @Test
     void calmDollsDoNotSeePlayerOnOtherFloor() {
         phase.setChaseEnabled(true);
         long t = 0;

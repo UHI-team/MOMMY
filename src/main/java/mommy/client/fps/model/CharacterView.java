@@ -31,4 +31,8 @@ public interface CharacterView {
     /** 보는 사람(카메라) 자리 (스프라이트 판이 카메라를 보게). 다른 방법은 무시 */
     default void setViewer(double x, double z) {
     }
+
+    /** 팔(든 것)을 한 번 휘두른다 (상대가 좌클릭했을 때). 못 하는 모형은 무시 */
+    default void swing(double timeSec) {
+    }
 }

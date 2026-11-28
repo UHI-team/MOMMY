@@ -32,6 +32,23 @@ class EscapeProtocolTest {
     }
 
     @Test
+    void swingRoundTrip() {
+        Message c2s = Message.parse(Protocol.fswing("box", 33.25, -2.9, 39.5));
+        assertEquals(Protocol.FSWING, c2s.command());
+        assertEquals(4, c2s.argCount());
+        assertEquals("box", c2s.arg(0));
+        assertEquals(-2.9, c2s.doubleArg(2), 1e-3);
+        Message s2c = Message.parse(Protocol.relayFswing(7, EscapeRules.SWING_NONE, 1.5, 2.5, 3.5));
+        assertEquals(5, s2c.argCount());
+        assertEquals(7, s2c.intArg(0));
+        assertEquals(EscapeRules.SWING_NONE, s2c.arg(1));
+        assertEquals(3.5, s2c.doubleArg(4), 1e-3);
+        for (String k : EscapeRules.SWING_KINDS) {
+            assertFalse(k.contains(Protocol.SEPARATOR), "분류에 구분자 없음: " + k);
+        }
+    }
+
+    @Test
     void escapeMessagesRoundTrip() {
         Message start = Message.parse(Protocol.escapeStart(5, 10.0, 26.6));
         assertEquals(Protocol.ESCAPE_START, start.command());

@@ -119,7 +119,20 @@ public class SoundManager {
     public void playGame(String name, double strength) {
         if (name == null || name.isBlank()) return;
         double s = Math.max(0, Math.min(1, strength));
-        run(() -> startGameClip(name, s));
+        run(() -> startGameClip(name, s, 1, 0));
+    }
+
+    /**
+     * 3D 탈출: 거리·방향이 있는 조작 소리 (상대 발소리, 멀리서 난 타격음 등).
+     * @param volume 거리에 따른 크기 0~1 (세기로 정한 크기에 곱한다. 0 이면 안 낸다)
+     * @param pan    좌우 -1(왼쪽) ~ 1(오른쪽). 장치가 지원할 때만 (모노 파일 PAN, 스테레오 파일 BALANCE)
+     */
+    public void playGame(String name, double strength, double volume, double pan) {
+        if (name == null || name.isBlank() || !(volume > 0.001)) return;
+        double s = Math.max(0, Math.min(1, strength));
+        double v = Math.min(1, volume);
+        double p = Math.max(-1, Math.min(1, pan));
+        run(() -> startGameClip(name, s, v, p));
     }
 
     /**
@@ -296,7 +309,7 @@ public class SoundManager {
     }
 
     /** sound 스레드에서: 조작 소리 하나 재생 */
-    private void startGameClip(String name, double strength) {
+    private void startGameClip(String name, double strength, double volume, double pan) {
         if (muted || broken || activeGameClips >= MAX_GAME_CLIPS) return;
         try {
             List<Sound> variants = loadGame(name);
@@ -305,9 +318,14 @@ public class SoundManager {
             clip.open(s.format(), s.data(), 0, s.data().length);
             if (clip.isControlSupported(FloatControl.Type.MASTER_GAIN)) {
                 FloatControl gain = (FloatControl) clip.getControl(FloatControl.Type.MASTER_GAIN);
-                // 세기 0 → 약 -12 dB, 세기 1 → 0 dB
-                float db = (float) (20 * Math.log10(0.25 + 0.75 * strength));
+                // 세기 0 → 약 -12 dB, 세기 1 → 0 dB (거리 크기 volume 을 곱한다)
+                float db = (float) (20 * Math.log10((0.25 + 0.75 * strength) * volume));
                 gain.setValue(Math.max(gain.getMinimum(), Math.min(gain.getMaximum(), db)));
+            }
+            if (pan != 0) {
+                FloatControl.Type side = clip.isControlSupported(FloatControl.Type.PAN) ? FloatControl.Type.PAN
+                        : clip.isControlSupported(FloatControl.Type.BALANCE) ? FloatControl.Type.BALANCE : null;
+                if (side != null) ((FloatControl) clip.getControl(side)).setValue((float) pan);
             }
             activeGameClips++;
             clip.addLineListener(e -> {
@@ -345,7 +363,8 @@ public class SoundManager {
             if (s != null) list.add(s);
         }
         int us = name.indexOf('_');
-        if (list.isEmpty() && us > 0 && !name.startsWith("hit_")) {
+        if (list.isEmpty() && us > 0 && !name.startsWith("hit_") && !name.startsWith("step_") && !name.startsWith("land_")) {
+            // (3D 탈출 발소리·착지음은 망치 소리로 대신하지 않고 합성 발소리로 — SoundSynth)
             // 재질 소리(hardhit_metal, impact_wood …)가 따로 없으면 같은 재질의 hit_재질 소리로
             String hit = "hit" + name.substring(us);
             for (int k = 1; k <= 4; k++) {

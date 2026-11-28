@@ -101,6 +101,7 @@ class EscapeNetworkTest {
         final AtomicReference<Boolean> exit = new AtomicReference<>();
         final List<String> dolls = new CopyOnWriteArrayList<>();
         final AtomicInteger caught = new AtomicInteger();
+        final List<String> swings = new CopyOnWriteArrayList<>();
 
         @Override
         public void onEscapeStart(int keySpot, double startX, double startZ) {
@@ -125,6 +126,11 @@ class EscapeNetworkTest {
         @Override
         public void onEscapeCaught(int playerId) {
             caught.set(playerId);
+        }
+
+        @Override
+        public void onEscapeSwing(int playerId, String kind, double x, double y, double z) {
+            swings.add(playerId + ":" + kind + ":" + Math.round(x * 10) / 10.0);
         }
     }
 
@@ -216,5 +222,16 @@ class EscapeNetworkTest {
         waitUntil(() -> dadRec.caught.get() == 2 && dadRec.keyHolder.get() == 0);
         assertEquals(List.of("1:DOCTOR", "1:" + EscapeRules.FDOLL_GONE), dadRec.dolls);
         assertTrue(momRec.dolls.containsAll(dadRec.dolls));
+    }
+
+    @Test
+    void swingReachesOnlyTheOtherPlayer() throws Exception {
+        momPos = new FpsState(31.0, 0, 37.0, 270, 0);
+        Thread.sleep(150); // 서버가 새 위치를 받을 때까지
+        mom.sendEscapeSwing("wall", 30.0, 1.6, 37.0);
+        waitUntil(() -> !dadRec.swings.isEmpty());
+        assertEquals(List.of("1:wall:30.0"), dadRec.swings);
+        Thread.sleep(100);
+        assertTrue(momRec.swings.isEmpty(), "내 휘두르기는 나에게 안 돌아옴");
     }
 }

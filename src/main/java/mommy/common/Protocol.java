@@ -549,6 +549,12 @@ public final class Protocol {
     /** S→C ESCAPE_CAUGHT|잡힌playerId  (2단계: 점프스케어 뒤 둘 다 시작 자리로, 열쇠는 제자리로. 뒤이어 KEY_STATE|0) */
     public static final String ESCAPE_CAUGHT = "ESCAPE_CAUGHT";
 
+    /**
+     * C→S FSWING|분류|x|y|z  (좌클릭 팔 휘두르기. 분류 = none(헛손질)·wood·metal·box·wall·soft·plastic, x y z = 맞은 자리)
+     * S→C FSWING|playerId|분류|x|y|z  (상대에게만 중계. 받은 쪽은 그 자리에서 타격음을 거리에 따라 듣는다. 게임 판정 없음)
+     */
+    public static final String FSWING = "FSWING";
+
     /** FDOLL 종류: 해피 박사 */
     public static final String FDOLL_DOCTOR = "DOCTOR";
 
@@ -595,6 +601,16 @@ public final class Protocol {
     /** S→C ESCAPE_CAUGHT|잡힌playerId */
     public static String escapeCaught(int playerId) {
         return build(ESCAPE_CAUGHT, playerId);
+    }
+
+    /** C→S FSWING|분류|x|y|z */
+    public static String fswing(String kind, double x, double y, double z) {
+        return build(FSWING, kind, x, y, z);
+    }
+
+    /** S→C FSWING|playerId|분류|x|y|z (상대에게 중계) */
+    public static String relayFswing(int playerId, String kind, double x, double y, double z) {
+        return build(FSWING, playerId, kind, x, y, z);
     }
 
     /** C→S FSTATE|x|y|z|yaw|pitch 해석 (서버가 씀) */

@@ -104,6 +104,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
             public void doorOpenRequested() {
                 net.sendDoorOpen();
             }
+
+            @Override
+            public void swingRequested(String kind, double x, double y, double z) {
+                net.sendEscapeSwing(kind, x, y, z);
+            }
         });
     }
 
@@ -647,6 +652,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void onEscapeCaught(int playerId) {
         if (escaping) escape.caught(playerId);
+    }
+
+    @Override
+    public void onEscapeSwing(int playerId, String kind, double x, double y, double z) {
+        if (escaping) escape.remoteSwing(playerId, kind, x, y, z);
     }
 
     /** 탈출 화면·송신 정리 (컷신으로 넘어갈 때, 게임 끝) */

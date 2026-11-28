@@ -162,4 +162,8 @@ public interface NetEventListener {
     /** ESCAPE_CAUGHT|잡힌playerId */
     default void onEscapeCaught(int playerId) {
     }
+
+    /** FSWING|playerId|분류|x|y|z (상대가 팔을 휘두름, 소리용) */
+    default void onEscapeSwing(int playerId, String kind, double x, double y, double z) {
+    }
 }

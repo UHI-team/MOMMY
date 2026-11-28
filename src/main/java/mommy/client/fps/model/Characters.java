@@ -317,6 +317,9 @@ public final class Characters {
         /** 손에 든 것 (무기·손전등). 손 자리가 없는 모델이면 숨김 */
         private final Weapons.Held weapon;
         private final Rotate weaponAim = new Rotate(0, Rotate.Z_AXIS);
+        /** 휘두르기 (손 자리를 축으로 몸 좌우 축 둘레로 내려침) */
+        private final Rotate weaponSwing = new Rotate(0, Rotate.X_AXIS);
+        private double swingStart = -10;
         private Group shown;
         private double phase, speed, lastX = Double.NaN, lastZ;
 
@@ -336,7 +339,7 @@ public final class Characters {
             weapon = set.name != null ? Weapons.create(set.name) : null;
             body.getChildren().addAll(frames, hold);
             if (weapon != null) {
-                weapon.node.getTransforms().addAll(weaponAim, new Rotate(weapon.tilt, Rotate.X_AXIS)); // 먼저 앞으로 기울이고, 그다음 팔 방향으로
+                weapon.node.getTransforms().addAll(weaponSwing, weaponAim, new Rotate(weapon.tilt, Rotate.X_AXIS)); // 먼저 앞으로 기울이고, 그다음 팔 방향으로
                 weapon.node.setVisible(false);
                 body.getChildren().add(weapon.node);
             }
@@ -378,8 +381,15 @@ public final class Characters {
                     weaponAim.setAngle(dy > 0 ? 0 : 180);
                 }
             }
+            double p = (timeSec - swingStart) / 0.3;
+            weaponSwing.setAngle(p >= 0 && p < 1 ? -70 * Math.sin(Math.PI * Math.pow(p, 0.65)) : 0);
             weapon.node.setVisible(true);
             weapon.animate(timeSec, speed);
+        }
+
+        @Override
+        public void swing(double timeSec) {
+            swingStart = timeSec;
         }
 
         private static Group nodes(FramePart[] f) {

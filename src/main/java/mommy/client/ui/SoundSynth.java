@@ -202,6 +202,8 @@ public final class SoundSynth {
      */
     public static byte[] game(String name, int variant) {
         if ("catch".equals(name)) return jumpscare(); // 붙잡힘 비명 파일(catch1~3.wav)이 없을 때
+        byte[] escape3d = escapeGame(name, variant);
+        if (escape3d != null) return escape3d;
         int us = name.indexOf('_');
         if (us > 0 && !name.startsWith("btn") && !name.startsWith("gate") && !name.startsWith("lift") && !name.startsWith("bridge")
                 && !name.startsWith("hammer") && !name.startsWith("pot")) {
@@ -226,6 +228,98 @@ public final class SoundSynth {
             case "pot_break" -> potBreak(rnd);
             default -> knock(0.08, 400 * pitch, rnd, 0.45);
         };
+    }
+
+    // ------------------------------------------------------------------
+    // 3D 탈출: 발소리·착지·휘두르기·주먹 (step_재질, land_재질, swing, punch_분류 파일이 오기 전 임시. 3D 팀)
+    // ------------------------------------------------------------------
+
+    /** 3D 탈출 소리면 합성해서, 아니면 null */
+    private static byte[] escapeGame(String name, int variant) {
+        Random rnd = new Random(name.hashCode() * 31L + variant);
+        double pitch = 1 + (variant - 1.5) * 0.06;
+        if (name.startsWith("step_")) return footstep(name.substring(5), false, pitch, rnd);
+        if (name.startsWith("land_")) return footstep(name.substring(5), true, pitch, rnd);
+        if (name.equals("swing")) return swish(pitch, rnd);
+        if (name.startsWith("punch_")) return punch(name.substring(6), pitch, rnd);
+        return null;
+    }
+
+    /**
+     * 발소리: 낮은 쿵(무게) + 재질 색(나무 통통, 타일 딱, 카펫 퍽, 콘크리트 싹, 쇠 땡, 자갈 사각사각).
+     * 착지(land)는 더 길고 묵직하게.
+     */
+    private static byte[] footstep(String floor, boolean land, double pitch, Random rnd) {
+        double dur = land ? 0.3 : 0.16;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double thump = land ? 1.0 : 0.55;
+        double lo = 0, hi = 0, ph = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            lo += 0.08 * (x - lo);          // 낮은 잡음
+            hi += 0.5 * (x - hi);           // 밝은 잡음
+            double f = (land ? 70 : 95) * pitch * (1 + 0.6 * Math.exp(-t * 40));
+            ph += f / SAMPLE_RATE;
+            double body = Math.sin(TAU * ph) * Math.exp(-t * (land ? 18 : 34)) * thump;
+            double color = switch (floor) {
+                case "wood" -> 0.55 * Math.sin(TAU * 210 * pitch * t) * Math.exp(-t * 38) + 0.25 * hi * Math.exp(-t * 90);
+                case "tile" -> 0.5 * hi * Math.exp(-t * 140) + 0.3 * Math.sin(TAU * 1450 * pitch * t) * Math.exp(-t * 70);
+                case "carpet" -> 0.45 * lo * Math.exp(-t * 30);
+                case "metal" -> 0.35 * (Math.sin(TAU * 620 * pitch * t) + 0.6 * Math.sin(TAU * 1370 * pitch * t)) * Math.exp(-t * 14)
+                        + 0.2 * hi * Math.exp(-t * 120);
+                case "gravel" -> {
+                    double grains = rnd.nextDouble() < 0.05 ? 1.0 : 0.25;
+                    yield 0.6 * (hi - lo) * grains * Math.exp(-t * (land ? 9 : 16));
+                }
+                default -> 0.4 * (hi - lo) * Math.exp(-t * 60) + 0.15 * lo * Math.exp(-t * 25); // concrete
+            };
+            double attack = Math.min(1, t / 0.003);
+            out[i] = attack * (body * (floor.equals("carpet") ? 0.7 : 1) + color);
+        }
+        return toBytes(out, land ? 0.75 : 0.5);
+    }
+
+    /** 휙: 짧은 바람 소리 (팔 휘두르기) */
+    private static byte[] swish(double pitch, Random rnd) {
+        double dur = 0.2 / pitch;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double v = 0, w = 0;
+        for (int i = 0; i < n; i++) {
+            double k = i / (double) n;
+            double bright = 0.05 + 0.4 * Math.sin(Math.PI * Math.min(1, k * 1.3));
+            v += bright * ((rnd.nextDouble() * 2 - 1) - v);
+            w += 0.02 * (v - w);
+            out[i] = (v - w) * Math.pow(Math.sin(Math.PI * k), 1.5);
+        }
+        return toBytes(out, 0.45);
+    }
+
+    /** 주먹이 닿는 소리: 둔탁한 퍽 + 분류 색 (나무 똑, 쇠 땡, 상자 툭, 벽 퍽, 천 푹, 플라스틱 딱) */
+    private static byte[] punch(String kind, double pitch, Random rnd) {
+        double dur = kind.equals("metal") ? 0.4 : 0.2;
+        int n = samples(dur);
+        double[] out = new double[n];
+        addThump(out, 0, kind.equals("soft") ? 0.6 : 0.9);
+        double lo = 0, hi = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            lo += 0.06 * (x - lo);
+            hi += 0.5 * (x - hi);
+            out[i] += switch (kind) {
+                case "wood" -> 0.6 * Math.sin(TAU * 330 * pitch * t) * Math.exp(-t * 30) + 0.3 * hi * Math.exp(-t * 150);
+                case "metal" -> 0.45 * (Math.sin(TAU * 540 * pitch * t) + 0.7 * Math.sin(TAU * 1180 * pitch * t)
+                        + 0.4 * Math.sin(TAU * 2210 * pitch * t)) * Math.exp(-t * 9) + 0.3 * hi * Math.exp(-t * 200);
+                case "box" -> 0.5 * (hi - lo) * Math.exp(-t * 45) + 0.4 * Math.sin(TAU * 160 * pitch * t) * Math.exp(-t * 35);
+                case "soft" -> 0.5 * lo * Math.exp(-t * 28);
+                case "plastic" -> 0.5 * Math.sin(TAU * 820 * pitch * t) * Math.exp(-t * 60) + 0.35 * hi * Math.exp(-t * 180);
+                default -> 0.35 * (hi - lo) * Math.exp(-t * 70) + 0.25 * lo * Math.exp(-t * 30); // wall
+            };
+        }
+        return toBytes(out, 0.7);
     }
 
     /** 톡: 짧게 꺾이며 사라지는 음 + 처음 몇 ms 딸깍하는 잡음 (망치가 바위에 가볍게 닿음) */

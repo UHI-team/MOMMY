@@ -445,6 +445,14 @@ public class ServerConnection implements NetworkClient {
                 int playerId = m.intArg(0);
                 post(s, l -> l.onEscapeCaught(playerId));
             }
+            case Protocol.FSWING -> {
+                int playerId = m.intArg(0);
+                String kind = textArg(m, 1);
+                double x = finiteArg(m, 2);
+                double y = finiteArg(m, 3);
+                double z = finiteArg(m, 4);
+                post(s, l -> l.onEscapeSwing(playerId, kind, x, y, z));
+            }
             default -> log("모르는 메시지 건너뜀: \"" + m.raw() + "\"");
         }
     }
@@ -890,6 +898,11 @@ public class ServerConnection implements NetworkClient {
     @Override
     public void sendDoorOpen() {
         send(Protocol.doorOpen());
+    }
+
+    @Override
+    public void sendEscapeSwing(String kind, double x, double y, double z) {
+        send(Protocol.fswing(kind, x, y, z));
     }
 
     static void log(String msg) {

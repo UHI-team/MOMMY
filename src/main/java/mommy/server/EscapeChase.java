@@ -482,7 +482,7 @@ final class EscapeChase {
             for (int pid : inside) {
                 FpsState s = last.get(pid);
                 if (s == null || EscapeMap.inExitZone(s.x(), s.y(), s.z())) continue;
-                if (Math.abs(s.y() - c.y) > 1.2) continue;
+                if (Math.abs(s.y() - c.y) > EscapeRules.CATCH_HEIGHT) continue; // 점프·소품 위여도 잡힘 (층이 다르면 안 잡힘)
                 if (Math.hypot(s.x() - c.x, s.z() - c.z) <= EscapeRules.CATCH_RADIUS) return new Event(pid, c.spawn.kind());
             }
         }

@@ -163,6 +163,9 @@ final class Models3D {
         final Group root = new Group();
         final Group spin = new Group();
         private final Sphere sparkle = new Sphere(0.018, 8);
+        /** 반짝이는 별빛 (카메라를 보게 돌림) */
+        private final Group glint = new Group();
+        private final Rotate glintFace = new Rotate(0, Rotate.Y_AXIS), glintSpin = new Rotate(0, Rotate.Z_AXIS);
         private final PhongMaterial sparkleOn = mat(Color.web("#fff6c8"), 1.0), sparkleOff = mat(Color.web("#806a20"), 0.2);
 
         KeyNode() {
@@ -184,15 +187,42 @@ final class Models3D {
             sparkle.setTranslateX(0.03);
             sparkle.setTranslateY(-0.03);
             spin.getChildren().add(sparkle);
-            root.getChildren().add(spin);
+            MeshView star = star();
+            star.getTransforms().add(glintSpin);
+            MeshView star2 = star();
+            star2.getTransforms().addAll(glintSpin, new Rotate(45, Rotate.Z_AXIS));
+            star2.setScaleX(0.55);
+            star2.setScaleY(0.55);
+            glint.getChildren().addAll(star, star2);
+            glint.getTransforms().add(glintFace);
+            glint.setVisible(false);
+            root.getChildren().addAll(spin, glint);
         }
 
-        /** 바닥(자리)에 놓인 모습: 비스듬히 누워 천천히 돈다 */
-        void animateOnSpot(double timeSec) {
+        /**
+         * 바닥(자리)에 놓인 모습: 비스듬히 누워 천천히 돌고, 1.6초마다 별빛이 반짝 (어두운 데서도 가까이 가면 눈에 띄게).
+         * 별빛은 스스로 빛나는 납작한 별(카메라를 봄)이라 벽 너머로는 안 보인다. 12 m 넘게 멀면 숨긴다(지도처럼 쓰지 못하게).
+         * @param eyeX eyeY eyeZ 보는 사람 눈 (월드 m)
+         */
+        void animateOnSpot(double timeSec, double eyeX, double eyeY, double eyeZ) {
             spin.getTransforms().setAll(rot(timeSec * 40 % 360, Rotate.Y_AXIS), rot(70, Rotate.X_AXIS));
             spin.setTranslateY(-0.03 - 0.015 * Math.sin(timeSec * 2.2));
             boolean on = (timeSec % 2.4) < 0.18;
             sparkle.setMaterial(on ? sparkleOn : sparkleOff);
+            // 별빛: 카메라 쪽으로 돌리고, 주기마다 커졌다 작아짐 + 늘 작게 빛남
+            double kx = root.getTranslateX(), ky = -root.getTranslateY(), kz = -root.getTranslateZ(); // 월드 자리
+            double dist = Math.sqrt((eyeX - kx) * (eyeX - kx) + (eyeY - ky) * (eyeY - ky) + (eyeZ - kz) * (eyeZ - kz));
+            glint.setVisible(dist < 12);
+            double u = timeSec % 1.6;
+            double flash = u < 0.45 ? Math.sin(Math.PI * u / 0.45) : 0;
+            double size = (0.035 + 0.12 * flash) * Math.max(0.8, Math.min(1.6, 0.7 + dist * 0.08));
+            glint.setScaleX(size);
+            glint.setScaleY(size);
+            glint.setScaleZ(size);
+            double fx = eyeX - kx, fz = kz - eyeZ; // FX: z 가 뒤집힘
+            glintFace.setAngle(Math.toDegrees(Math.atan2(fx, fz))); // Rotate(a, Y) 는 +z 를 (sin a, 0, cos a) 로
+            glintSpin.setAngle(timeSec * 50 % 360);
+            glint.setTranslateY(-0.09);
         }
 
         /** 손에 든 모습 */
@@ -200,6 +230,29 @@ final class Models3D {
             spin.getTransforms().setAll(rot(90, Rotate.Z_AXIS));
             spin.setTranslateY(0);
             sparkle.setMaterial(sparkleOff);
+            glint.setVisible(false);
+        }
+
+        /** 네 갈래 별 (XY 평면, 반지름 1, 앞뒤 다 보임) */
+        private static MeshView star() {
+            javafx.scene.shape.TriangleMesh m = new javafx.scene.shape.TriangleMesh();
+            m.getPoints().addAll(0, 0, 0);
+            m.getTexCoords().addAll(0.5f, 0.5f);
+            int n = 8;
+            for (int i = 0; i < n; i++) {
+                double a = Math.PI * 2 * i / n;
+                double r = i % 2 == 0 ? 1.0 : 0.22;
+                m.getPoints().addAll((float) (Math.sin(a) * r), (float) (-Math.cos(a) * r), 0f);
+                m.getTexCoords().addAll(0.5f, 0.5f);
+            }
+            for (int i = 0; i < n; i++) {
+                int p1 = 1 + i, p2 = 1 + (i + 1) % n;
+                m.getFaces().addAll(0, 0, p1, 0, p2, 0);
+            }
+            MeshView v = new MeshView(m);
+            v.setMaterial(mat(Color.web("#fff3c4"), 1.0));
+            v.setCullFace(javafx.scene.shape.CullFace.NONE);
+            return v;
         }
     }
 

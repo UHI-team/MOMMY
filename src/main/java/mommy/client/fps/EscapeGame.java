@@ -18,7 +18,9 @@ import mommy.common.escape.FpsState;
 /**
  * 3D 탈출 단계의 내 쪽 게임 상태 (JavaFX 를 모른다 → 화면 없이 테스트할 수 있다).
  *
- *   내 몸   : 위치·시선, WASD·Shift 로 걷고 달림, 벽·소품 충돌·계단 (FpsPhysics)
+ *   내 몸   : 위치·시선, WASD·Shift 로 걷고 달림, Space 점프, 벽·소품 충돌·계단 (FpsPhysics)
+ *   소리    : 바닥 재질별 발소리(걷기·달리기는 크기·간격으로)·착지음, 상대 발소리는 거리·방향에 따라 (FpsSounds)
+ *   좌클릭  : 팔 휘두르기 (0.3초 간격). 앞 1.5 m 안 소품·벽에 맞으면 그 재질 타격음, 상대에게 FSWING 으로 알림
  *   서버 값 : 열쇠 자리·든 사람, 출구 문 열림, 추격자(FDOLL) 위치, 잡힘(ESCAPE_CAUGHT)
  *   상대    : 보간된 FSTATE 를 주는 함수 (네트워크가 준다), 이름·역할
  *   E 키    : 가까운 것에 따라 열쇠 줍기(KEY_PICK) / 문 열기(DOOR_OPEN) / "잠겨 있다" 안내
@@ -37,6 +39,18 @@ public class EscapeGame {
         void keyPickRequested();
 
         void doorOpenRequested();
+
+        /** 팔을 휘둘렀다: FSWING|분류|x|y|z (분류 none = 아무것도 안 맞음) */
+        default void swingRequested(String kind, double x, double y, double z) {
+        }
+    }
+
+    /** 휘두르기 한 번 (화면이 팔 몸짓·흔들림·타격음에 쓴다). hit 이 null 이면 헛손질 */
+    public record Swing(long nanos, FpsRaycast.Hit hit) {
+    }
+
+    /** 상대가 휘두름 (FSWING 중계, 화면이 소리·상대 팔 몸짓에 쓴다) */
+    public record RemoteSwing(int playerId, String kind, double x, double y, double z) {
     }
 
     /** 추격자 하나 (서버 FDOLL). 목표 값은 EDT 가, 보이는 값은 FX 스레드가 쓴다 */
@@ -63,11 +77,20 @@ public class EscapeGame {
     private final EscapeMap map = EscapeMap.get();
     private volatile Listener listener;
     private volatile Consumer<String> noticeSink = s -> { };
-    private volatile SoundSink sound = (n, s) -> { };
+    private volatile SoundSink sound = (n, s, v, p) -> { };
 
-    /** 조작 소리 (UI 의 playGameSound 로 이어진다) */
+    /** 조작 소리 (UI 의 SoundManager.playGame 으로 이어진다) */
     public interface SoundSink {
-        void play(String name, double strength);
+        /**
+         * @param strength 세기 0~1 (클수록 크고 또렷하게)
+         * @param volume   거리에 따른 크기 0~1 (1 = 바로 곁)
+         * @param pan      좌우 -1 ~ 1
+         */
+        void play(String name, double strength, double volume, double pan);
+
+        default void play(String name, double strength) {
+            play(name, strength, 1, 0);
+        }
     }
 
     // ---- 나·상대 (EDT 가 start 에서 정함) ----
@@ -95,6 +118,9 @@ public class EscapeGame {
     private double lookYaw, lookPitch; // 쌓인 시선 변화 (synchronized)
     private final AtomicBoolean interact = new AtomicBoolean();
     private final AtomicBoolean goToStart = new AtomicBoolean();
+    private final AtomicBoolean jumpRequest = new AtomicBoolean();
+    private final AtomicBoolean swingRequest = new AtomicBoolean();
+    private final java.util.concurrent.ConcurrentLinkedQueue<RemoteSwing> remoteSwings = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     // ---- 내 몸 (FX 스레드) ----
     private final FpsPhysics.Body body = new FpsPhysics.Body(EscapeMap.START_X, 0, EscapeMap.START_Z);
@@ -105,6 +131,17 @@ public class EscapeGame {
     private volatile FpsState snapshot = new FpsState(EscapeMap.START_X, 0, EscapeMap.START_Z, 0, 0);
     private volatile String prompt;
     private volatile double moveSpeedNow;
+    /** 마지막 휘두르기 (FX 스레드가 쓰고 화면이 읽는다) */
+    private volatile Swing lastSwing;
+    /** 마지막 착지 시각(nanoTime)과 그때 떨어지던 빠르기 (화면 출렁임) */
+    private volatile long landNanos = -1;
+    private volatile double landSpeed;
+    private volatile boolean onGround = true;
+    /** 상대 발소리: 지난 위치, 걸은 거리, 공중이었는지 */
+    private double oppLastX = Double.NaN, oppLastZ, oppStepDistance;
+    private boolean oppAirborne;
+    /** 화면이 꺼내 가는 상대 휘두르기 (FX 스레드) */
+    private final List<RemoteSwing> pendingRemoteSwings = new ArrayList<>();
 
     public void setListener(Listener l) {
         this.listener = l;
@@ -116,7 +153,7 @@ public class EscapeGame {
     }
 
     public void setSoundSink(SoundSink s) {
-        this.sound = s != null ? s : (n, st) -> { };
+        this.sound = s != null ? s : (n, st, v, p) -> { };
     }
 
     // ==================================================================
@@ -150,6 +187,9 @@ public class EscapeGame {
     public void stop() {
         active = false;
         fwd = back = left = right = run = false;
+        jumpRequest.set(false);
+        swingRequest.set(false);
+        remoteSwings.clear();
     }
 
     public boolean isActive() {
@@ -233,6 +273,22 @@ public class EscapeGame {
         interact.set(true);
     }
 
+    /** Space: 점프 (땅에 있을 때만, 다음 프레임에) */
+    public void requestJump() {
+        jumpRequest.set(true);
+    }
+
+    /** 좌클릭: 팔 휘두르기 (쿨다운이 끝났을 때만, 다음 프레임에) */
+    public void requestSwing() {
+        swingRequest.set(true);
+    }
+
+    /** FSWING 중계 (EDT): 상대가 휘두름 → 다음 프레임에 소리 */
+    public void remoteSwing(int playerId, String kind, double x, double y, double z) {
+        if (!active || playerId == myId) return;
+        remoteSwings.add(new RemoteSwing(playerId, kind, x, y, z));
+    }
+
     // ==================================================================
     // 한 프레임 (FX 스레드)
     // ==================================================================
@@ -248,10 +304,13 @@ public class EscapeGame {
             body.x = p[0];
             body.z = p[1];
             body.y = 0;
+            body.vy = 0;
+            body.onGround = true;
             yaw = EscapeMap.START_YAW;
             pitch = 0;
             vx = vz = 0;
             wasOutside = false;
+            oppLastX = Double.NaN;
         }
         double[] look = takeLook();
         boolean frozen = isScaring(now);
@@ -276,21 +335,47 @@ public class EscapeGame {
         double k = Math.min(1, (len > 1e-6 ? 12 : 16) * dt);
         vx += (tvx - vx) * k;
         vz += (tvz - vz) * k;
+        // 점프: 땅에서만. 뛰어오를 때 발 구르는 소리를 작게
+        if (jumpRequest.getAndSet(false) && active && !frozen && FpsPhysics.jump(body)) {
+            sound.play(FpsSounds.stepSound(FpsSounds.floorUnder(map, body.x, body.y, body.z)), 0.25, 0.7, 0);
+        }
         double bx = body.x, bz = body.z;
+        boolean wasGround = body.onGround;
         FpsPhysics.move(map, body, vx * dt, vz * dt, exitOpen);
+        FpsPhysics.Fall fall = FpsPhysics.fall(map, body, dt);
+        if (fall.landed() && !wasGround) {
+            // 착지: 높이 떨어질수록 크게 (점프 한 번 ≈ 4 m/s)
+            double hard = Math.min(1, fall.landSpeed() / 6.0);
+            sound.play(FpsSounds.landSound(FpsSounds.floorUnder(map, body.x, body.y, body.z)), 0.3 + 0.7 * hard, 0.6 + 0.4 * hard, 0);
+            landSpeed = fall.landSpeed();
+            landNanos = now;
+            stepDistance = 0;
+        } else if (fall.bumped()) {
+            sound.play("punch_wall", 0.15, 0.4, 0); // 머리 콩
+        }
+        onGround = body.onGround;
         double moved = Math.hypot(body.x - bx, body.z - bz);
         moveSpeedNow = dt > 0 ? moved / dt : 0;
-        bobPhase += moved * 2.2;
-        stepDistance += moved;
-        double stride = run ? 0.95 : 0.75;
+        if (body.onGround) {
+            bobPhase += moved * 2.2;
+            stepDistance += moved;
+        }
+        // 걷기: 1.1 m 마다 작게, 달리기: 1.5 m 마다 크게 (걸음 간격 걷기 0.37초, 달리기 0.29초)
+        boolean running = run && fwd && moveSpeedNow > EscapeRules.WALK_SPEED + 0.4;
+        double stride = running ? 1.5 : 1.1;
         if (stepDistance > stride) {
             stepDistance = 0;
-            sound.play(stepSound(), run ? 0.35 : 0.2);
+            String floor = FpsSounds.floorUnder(map, body.x, body.y, body.z);
+            if (running) sound.play(FpsSounds.stepSound(floor), 0.75, 0.95, 0);
+            else sound.play(FpsSounds.stepSound(floor), 0.3, 0.55, 0);
         }
 
         updateChasers(dt, now);
         updatePrompt();
         if (interact.getAndSet(false) && active && !frozen) interact();
+        boolean wantSwing = swingRequest.getAndSet(false);
+        if (wantSwing && active && !frozen) swing(now);
+        opponentSounds(dt);
 
         boolean outside = exitOpen && EscapeMap.inExitZone(body.x, body.y, body.z);
         if (outside && !wasOutside) noticeSink.accept("밖으로 나왔다! " + oppName + "을(를) 기다린다…");
@@ -299,13 +384,95 @@ public class EscapeGame {
         snapshot = new FpsState(body.x, body.y, body.z, yaw, pitch);
     }
 
-    private String stepSound() {
-        EscapeMap.Zone zone = map.zoneAt(body.x, body.y, body.z);
-        return switch (zone) {
-            case OFFICE, DOLLROOM, STAIR -> "hit_wood";
-            case FREEZER, BOILER -> "hit_metal";
-            default -> "hit_rock";
-        };
+    // ==================================================================
+    // 팔 휘두르기 (FX 스레드)
+    // ==================================================================
+
+    /** 좌클릭 한 번: 쿨다운이 끝났으면 앞을 훑어 맞은 것의 타격음 (없으면 휘두르는 소리), 상대에게 FSWING */
+    private void swing(long now) {
+        Swing prev = lastSwing;
+        if (prev != null && now - prev.nanos() < EscapeRules.SWING_COOLDOWN_MS * 1_000_000L) return;
+        double[] eye = {body.x, body.y + EscapeRules.EYE_HEIGHT, body.z};
+        FpsRaycast.Hit hit = FpsRaycast.cast(map, eye, yaw, pitch, EscapeRules.SWING_REACH, exitOpen, swingTargets());
+        lastSwing = new Swing(now, hit);
+        sound.play("swing", hit != null ? 0.3 : 0.6, hit != null ? 0.5 : 0.9, 0.15);
+        String kind = hit != null ? hit.kind() : EscapeRules.SWING_NONE;
+        double[] at = hit != null ? new double[]{hit.x(), hit.y(), hit.z()} : FpsRaycast.reachPoint(eye, yaw, pitch, EscapeRules.SWING_REACH);
+        if (hit != null) sound.play(FpsSounds.swingSound(kind), 0.85, 1.0, 0.15);
+        Listener l = listener;
+        if (l != null) l.swingRequested(kind, at[0], at[1], at[2]);
+    }
+
+    /** 주먹에 맞을 수 있는 사람·인형 (상대, 추격자) */
+    private List<FpsRaycast.Target> swingTargets() {
+        List<FpsRaycast.Target> out = new ArrayList<>();
+        FpsState opp = opponentSource.get();
+        if (opp != null) out.add(new FpsRaycast.Target(opp.x(), opp.y(), opp.z(), 0.3, EscapeRules.BODY_HEIGHT, "PERSON"));
+        for (Chaser c : chasers.values()) {
+            if (!c.placed) continue;
+            double h = switch (c.kind) {
+                case "PORCELAIN" -> 1.0;
+                case "ROLYPOLY" -> 1.1;
+                case "SLICE" -> 1.5;
+                case "RABBIT" -> 1.9;
+                default -> 1.85;
+            };
+            out.add(new FpsRaycast.Target(c.x, c.y, c.z, 0.35, h, c.kind));
+        }
+        return out;
+    }
+
+    /** 상대 발소리·착지음 (거리·방향에 따라) 과 상대 휘두르기 소리 */
+    private void opponentSounds(double dt) {
+        FpsState o = opponentSource.get();
+        RemoteSwing rs;
+        while ((rs = remoteSwings.poll()) != null) {
+            double d = Math.hypot(rs.x() - body.x, rs.z() - body.z);
+            boolean same = EscapeMap.levelOf(rs.y() - EscapeRules.EYE_HEIGHT) == EscapeMap.levelOf(body.y); // 맞은 자리 ≈ 눈높이
+            boolean clear = same && map.lineOfSight(EscapeMap.levelOf(body.y), body.x, body.z, rs.x(), rs.z(), exitOpen);
+            double vol = FpsSounds.distanceVolume(d, same, clear);
+            if (vol > 0.02) {
+                double pan = FpsSounds.pan(yaw, rs.x() - body.x, rs.z() - body.z);
+                sound.play(FpsSounds.swingSound(rs.kind()), 0.7, vol, pan);
+            }
+            pendingRemoteSwings.add(rs);
+            while (pendingRemoteSwings.size() > 8) pendingRemoteSwings.remove(0);
+        }
+        if (o == null) {
+            oppLastX = Double.NaN;
+            return;
+        }
+        if (Double.isNaN(oppLastX) || Math.hypot(o.x() - oppLastX, o.z() - oppLastZ) > 3) { // 처음·순간이동
+            oppLastX = o.x();
+            oppLastZ = o.z();
+            oppStepDistance = 0;
+            oppAirborne = false;
+            return;
+        }
+        double moved = Math.hypot(o.x() - oppLastX, o.z() - oppLastZ);
+        oppLastX = o.x();
+        oppLastZ = o.z();
+        double ground = FpsPhysics.groundAt(map, o.x(), o.z(), o.y() + 0.01);
+        boolean air = o.y() - ground > 0.08;
+        double d = Math.hypot(o.x() - body.x, o.z() - body.z);
+        boolean same = EscapeMap.levelOf(o.y()) == EscapeMap.levelOf(body.y);
+        boolean clear = same && map.lineOfSight(EscapeMap.levelOf(body.y), body.x, body.z, o.x(), o.z(), exitOpen);
+        double vol = FpsSounds.distanceVolume(d, same, clear);
+        double pan = FpsSounds.pan(yaw, o.x() - body.x, o.z() - body.z);
+        String floor = FpsSounds.floorUnder(map, o.x(), air ? ground : o.y(), o.z());
+        if (oppAirborne && !air) {
+            if (vol > 0.02) sound.play(FpsSounds.landSound(floor), 0.5, vol, pan);
+            oppStepDistance = 0;
+        }
+        oppAirborne = air;
+        if (air) return;
+        oppStepDistance += moved;
+        double speed = dt > 0 ? moved / dt : 0;
+        boolean running = speed > EscapeRules.WALK_SPEED + 0.6;
+        if (oppStepDistance > (running ? 1.5 : 1.1)) {
+            oppStepDistance = 0;
+            if (vol > 0.02) sound.play(FpsSounds.stepSound(floor), running ? 0.75 : 0.3, vol * (running ? 0.95 : 0.55), pan);
+        }
     }
 
     /** 추격자 보이는 위치: 받은 위치를 부드럽게 따라가고, 높이는 직전 층에서 이어 간다 */
@@ -501,6 +668,38 @@ public class EscapeGame {
         return moveSpeedNow;
     }
 
+    /** 땅에 서 있는지 (점프·떨어지는 중이면 false) */
+    public boolean isOnGround() {
+        return onGround;
+    }
+
+    /** 마지막 착지 시각 (nanoTime, 없으면 -1) */
+    public long landNanos() {
+        return landNanos;
+    }
+
+    /** 마지막 착지 때 떨어지던 빠르기 (m/s) */
+    public double landSpeed() {
+        return landSpeed;
+    }
+
+    /** 걸음 몸짓 위상 (팔 흔들기) */
+    public double bobPhase() {
+        return bobPhase;
+    }
+
+    /** 마지막 휘두르기 (없으면 null) */
+    public Swing lastSwing() {
+        return lastSwing;
+    }
+
+    /** 상대 휘두르기를 꺼낸다 (FX 스레드, 화면이 상대 팔 몸짓에) */
+    public List<RemoteSwing> takeRemoteSwings() {
+        List<RemoteSwing> out = new ArrayList<>(pendingRemoteSwings);
+        pendingRemoteSwings.clear();
+        return out;
+    }
+
     /** 밖(출구 구역)에 나왔는지 */
     public boolean isOutside() {
         FpsState s = snapshot;
@@ -517,6 +716,8 @@ public class EscapeGame {
         yaw = yawDeg;
         pitch = pitchDeg;
         vx = vz = 0;
+        body.vy = 0;
+        body.onGround = true;
         snapshot = new FpsState(x, y, z, yaw, pitch);
     }
 }

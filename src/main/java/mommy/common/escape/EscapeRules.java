@@ -30,6 +30,29 @@ public final class EscapeRules {
     public static final double PITCH_LIMIT = 85;
     /** 시작 자리에서 엄마는 왼쪽(-x), 아빠는 오른쪽(+x)으로 이만큼 비켜 선다 (m) */
     public static final double START_SIDE_OFFSET = 0.7;
+    /**
+     * 점프 높이 (m, 발바닥이 올라가는 높이). 발을 이만큼 + 문턱(STEP_OVER 0.12) 까지 들 수 있어서
+     * 약 0.67 m 보다 낮은 상자·변기·공 놀이터 턱에는 올라선다. 탁자(0.75)·선반·칸막이·상자 더미는 못 넘는다.
+     */
+    public static final double JUMP_HEIGHT = 0.55;
+    /** 떨어지는 가속도 (m/s²). 지구(9.8)보다 세게 해서 붕 뜨는 느낌 없이 짧게 (점프 한 번 약 0.5초) */
+    public static final double GRAVITY = 16.0;
+
+    // ---------------- 팔 휘두르기 (좌클릭) ----------------
+    /** 주먹이 닿는 거리 (m, 눈에서) */
+    public static final double SWING_REACH = 1.5;
+    /** 연달아 휘두를 수 있는 간격 (ms) */
+    public static final int SWING_COOLDOWN_MS = 300;
+    /** 서버가 FSWING 을 중계하는 최소 간격 (ms). 이보다 자주 오면 버린다 (도배 막기) */
+    public static final int SWING_RELAY_MIN_MS = 150;
+    /** FSWING 분류: 아무것도 안 맞음 (휘두르는 소리만) */
+    public static final String SWING_NONE = "none";
+    /** FSWING 분류 (타격음 이름 punch_분류) */
+    public static final java.util.List<String> SWING_KINDS = java.util.List.of(SWING_NONE, "wood", "metal", "box", "wall", "soft", "plastic");
+
+    // ---------------- 소리 거리 (상대 발소리·타격음) ----------------
+    /** 상대 소리가 이보다 멀면 안 들린다 (m) */
+    public static final double HEAR_RANGE_M = 18.0;
 
     // ---------------- 서버 판정 ----------------
     /** 열쇠를 주울 수 있는 수평 거리 (m). 서버가 마지막 FSTATE 로 잰다 (통신 지연을 생각해 화면 안내보다 조금 넉넉히) */
@@ -52,8 +75,13 @@ public final class EscapeRules {
     public static final int FDOLL_HZ = 10;
     /** FDOLL 종류 값 "사라짐" (광란이 끝나 박사·추가 인형을 치울 때) */
     public static final String FDOLL_GONE = "GONE";
-    /** 인형·박사가 이만큼 가까우면 잡힘 (m, 수평 거리, 높이 차 1.2 m 안) */
+    /** 인형·박사가 이만큼 가까우면 잡힘 (m, 수평 거리, 높이 차 CATCH_HEIGHT 안) */
     public static final double CATCH_RADIUS = 0.85;
+    /**
+     * 잡힘 판정의 높이 차 (m). 층 사이(3.6 m)보다 작고, 소품 위(최대 1.2 m)에서 점프한 높이(+0.55 m)보다 크다
+     * → 점프하거나 상자 위에 올라가도 잡히고, 위·아래층끼리는 안 잡힌다.
+     */
+    public static final double CATCH_HEIGHT = 2.5;
     /** 조용할 때 인형: 돌아다니는 빠르기, 쫓는 빠르기 (m/s), 알아채는 거리 (m) */
     public static final double DOLL_WANDER_SPEED = 0.9, DOLL_CHASE_SPEED = 2.2, DOLL_SIGHT_M = 7.0;
     /** 광란 때 인형: 돌아다니는·쫓는 빠르기 (m/s), 알아채는 거리 (m). 걷는 사람(3.0)과 비슷하게 */

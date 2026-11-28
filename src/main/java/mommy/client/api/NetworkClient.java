@@ -145,4 +145,8 @@ public interface NetworkClient {
     /** DOOR_OPEN (열쇠 든 사람이 출구 문 앞에서 E) */
     default void sendDoorOpen() {
     }
+
+    /** FSWING|분류|x|y|z (좌클릭 팔 휘두르기) */
+    default void sendEscapeSwing(String kind, double x, double y, double z) {
+    }
 }

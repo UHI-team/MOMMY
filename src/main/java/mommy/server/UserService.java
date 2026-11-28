@@ -126,7 +126,7 @@ public class UserService extends Thread {
         }
         // STATE 는 초당 30번이라 방에서 몇 초마다 개수만 요약, MASH 는 연타라 방에서 결과 때 횟수만 찍는다.
         // 대개편: 3D 탈출의 FSTATE 도 초당 20~30번이라 찍지 않는다
-        if (!m.is(Protocol.STATE) && !m.is(Protocol.MASH) && !m.is("FSTATE")) {
+        if (!m.is(Protocol.STATE) && !m.is(Protocol.MASH) && !m.is("FSTATE") && !m.is("FSWING")) {
             server.log(label() + " → " + line);
         }
         try {
@@ -167,7 +167,7 @@ public class UserService extends Thread {
             case Protocol.FALL_OUT -> onFallOut(m);
             // 대개편: 정상의 큰 망치 (흐름 팀), 3D 탈출 (3D 팀 메시지, 이름은 명세 3장)
             case Protocol.HAMMER_PICK, Protocol.HAMMER_DROP, Protocol.POT_HIT -> onSummit(m);
-            case "FSTATE", "KEY_PICK", "DOOR_OPEN" -> onEscape(m);
+            case "FSTATE", "KEY_PICK", "DOOR_OPEN", "FSWING" -> onEscape(m);
             default -> sendError(Protocol.ERR_BAD_REQUEST, "모르는 명령: " + cmd);
         }
     }

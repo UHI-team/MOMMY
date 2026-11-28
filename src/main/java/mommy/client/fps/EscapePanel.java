@@ -31,10 +31,11 @@ import mommy.common.GameConfig;
  * 3D 탈출 화면 카드 (SwingClientUi 의 ESCAPE 카드). JFXPanel(3D, EscapeView) 위에 채팅 입력 칸을 겹쳐 둔다.
  *
  * 키 (SwingClientUi 의 KeyEventDispatcher 가 handleKey 로 넘긴다 → 포커스가 어디 있든 먹는다)
- *   WASD 이동 · Shift 달리기 · E 줍기/열기 · Enter 채팅(머리 위 말풍선) · 1 "여기!" · 2 "기다려!"
- *   Esc 마우스 풀기(채팅 중이면 채팅 닫기) · [ ] 마우스 감도 · ← → 키로 돌기 · M 소리 · F3 fps/좌표
+ *   WASD 이동 · Shift 달리기 · Space 점프 · E 줍기/열기 · Tab(누르는 동안) 큰 지도 · Enter 채팅(머리 위 말풍선)
+ *   1 "여기!" · 2 "기다려!" · Esc 마우스 풀기(채팅 중이면 채팅 닫기) · [ ] 마우스 감도 · ← → 키로 돌기 · M 소리 · F3 fps/좌표
  *   F4 마우스 방식 바꾸기 (가운데 고정 ↔ 가장자리 회전)
  * 마우스: 화면을 클릭하면 잡기(MouseLook: JavaFX Robot 으로 가운데 되돌림, 안 되면 가장자리 회전). 창이 비활성이 되면 풀린다.
+ *         잡힌 뒤 좌클릭 = 팔 휘두르기 (0.3초 간격).
  *
  * 왜 채팅만 Swing JTextField 인가? 한글 입력기(IME)를 JFXPanel 안 JavaFX 입력칸보다 Swing 이 안정적으로 받는다.
  * JFXPanel 은 가벼운(lightweight) 부품이라 그 위에 JTextField 를 겹칠 수 있다 (isOptimizedDrawingEnabled = false).
@@ -110,6 +111,8 @@ public class EscapePanel extends JPanel {
                 if (!look.isCaptured()) {
                     look.capture();
                     view.setMouseState(look.isCaptured(), look.mode());
+                } else if (SwingUtilities.isLeftMouseButton(e) && game != null) {
+                    game.requestSwing(); // 마우스가 잡힌 뒤 좌클릭 = 팔 휘두르기
                 }
                 requestFocusInWindow();
             }
@@ -162,8 +165,8 @@ public class EscapePanel extends JPanel {
         this.testMode = test;
         active = true;
         held.clear();
-        g.setSoundSink((name, strength) -> {
-            if (sound != null) sound.playGame(name, strength);
+        g.setSoundSink((name, strength, volume, pan) -> {
+            if (sound != null) sound.playGame(name, strength, volume, pan);
         });
         view.start(g, sound, test);
         view.setMouseState(false, look.mode());
@@ -199,6 +202,7 @@ public class EscapePanel extends JPanel {
     public void windowDeactivated() {
         look.release();
         view.setMouseState(false, look.mode());
+        view.setBigMap(false);
         held.clear();
         pushMoveKeys();
     }
@@ -253,6 +257,7 @@ public class EscapePanel extends JPanel {
         if (e.getID() == KeyEvent.KEY_RELEASED) {
             held.remove(code);
             pushMoveKeys();
+            if (code == KeyEvent.VK_TAB) view.setBigMap(false);
             return isGameKey(code);
         }
         if (e.getID() != KeyEvent.KEY_PRESSED) return false;
@@ -261,6 +266,14 @@ public class EscapePanel extends JPanel {
         switch (code) {
             case KeyEvent.VK_E -> {
                 if (!repeat) game.requestInteract();
+                return true;
+            }
+            case KeyEvent.VK_SPACE -> {
+                game.requestJump(); // 누르고 있으면 착지할 때마다 다시 뛴다
+                return true;
+            }
+            case KeyEvent.VK_TAB -> {
+                if (!repeat) view.setBigMap(true);
                 return true;
             }
             case KeyEvent.VK_ENTER -> {
@@ -317,7 +330,7 @@ public class EscapePanel extends JPanel {
     private static boolean isGameKey(int code) {
         return switch (code) {
             case KeyEvent.VK_W, KeyEvent.VK_A, KeyEvent.VK_S, KeyEvent.VK_D, KeyEvent.VK_SHIFT,
-                 KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_SPACE -> true;
+                 KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN, KeyEvent.VK_SPACE, KeyEvent.VK_TAB -> true;
             default -> false;
         };
     }
@@ -335,6 +348,7 @@ public class EscapePanel extends JPanel {
     private void openChat() {
         held.clear();
         pushMoveKeys();
+        view.setBigMap(false);
         look.release();
         view.setMouseState(false, look.mode());
         chatField.setText("");

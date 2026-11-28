@@ -34,6 +34,7 @@ import mommy.server.EscapePhase;
  *   진짜 서버 판정(EscapePhase)을 이 프로그램 안에서 돌린다. 나 = 1번, 유령 상대(F6) = 2번.
  *   그래서 열쇠 거리·문 열기·탈출 조건·인형 추격·잡힘이 실제 게임과 똑같이 동작한다.
  *
+ *   조작은 실제 게임과 같다: WASD·Shift·Space 점프·좌클릭 휘두르기·Tab 큰 지도·E·Enter (EscapePanel)
  *   F5 열쇠 자리 바꿔 다시 시작 · F6 유령 상대(나를 따라다님) 켜기/끄기 · F7 불 켜기/끄기 · F8 추격 켜기/끄기
  *   F9 열쇠 앞으로 순간이동 · F10 시작 자리로 · F11 출구 문 앞으로 · F12 화면 PNG 저장(build/escape-shots)
  *
@@ -205,6 +206,11 @@ public final class EscapeTestMode {
             public void doorOpenRequested() {
                 SwingUtilities.invokeLater(() -> phase.handle(ME, Message.parse(Protocol.doorOpen())));
             }
+
+            @Override
+            public void swingRequested(String kind, double x, double y, double z) {
+                SwingUtilities.invokeLater(() -> phase.handle(ME, Message.parse(Protocol.fswing(kind, x, y, z))));
+            }
         });
         panel.setTestKeys(this::testKey);
 
@@ -237,7 +243,7 @@ public final class EscapeTestMode {
         panel.start(game, true);
         // 서버 흉내: 내 FSTATE 초당 30번, tick 초당 10번
         new Timer(1000 / EscapeRules.FSTATE_HZ, e -> pump()).start();
-        panel.addNotice("혼자 시험: F6 유령 상대 · F7 불 · F8 추격 · F9 열쇠 앞으로 · F11 문 앞으로");
+        panel.addNotice("혼자 시험: Space 점프 · 좌클릭 휘두르기 · Tab 큰 지도 · F6 유령 상대 · F7 불 · F8 추격 · F9 열쇠 앞으로 · F11 문 앞으로");
         if (shotsDir != null) new ShotTour(shotsDir).begin();
     }
 
@@ -268,6 +274,7 @@ public final class EscapeTestMode {
             case Protocol.FDOLL -> game.updateChaser(m.intArg(0), m.arg(1), m.doubleArg(2), m.doubleArg(3), m.doubleArg(4));
             case Protocol.ESCAPE_CAUGHT -> game.caught(m.intArg(0));
             case Protocol.FSTATE -> ghostInterp.add(System.nanoTime(), Protocol.parseRelayedFstate(m));
+            case Protocol.FSWING -> game.remoteSwing(m.intArg(0), m.arg(1), m.doubleArg(2), m.doubleArg(3), m.doubleArg(4));
             default -> { }
         }
     }
@@ -421,10 +428,7 @@ public final class EscapeTestMode {
             add("07_dead_end_case", () -> at(25.9, 0, 9.5, 0, -8), null);
             add("08_doctor_room", () -> at(49.5, 0, 10.6, 0, -8), null);
             add("09_kitchen", () -> at(45.2, 0, 24.5, 90, -6), null);
-            add("10_key_closeup", () -> {
-                EscapeMap.KeySpot key = EscapeMap.get().keySpot(game.keySpot()); // 이 판의 열쇠 자리 (시작 뒤에 읽는다)
-                at(key.x() + 1.1, key.y() < -1 ? EscapeMap.B1_FLOOR : 0, key.z(), 270, -32);
-            }, null);
+            add("10_key_closeup", () -> lookAtKey(1.1), null); // 이 판의 열쇠 자리 (시작 뒤에 읽는다)
             add("11_stairs_top", () -> at(58.95, 0, 15.6, 180, -22), null);
             add("12_stairs_bottom", () -> at(58.95, EscapeMap.B1_FLOOR, 28.2, 0, 18), null);
             add("13_basement_corridor", () -> at(55.0, EscapeMap.B1_FLOOR, 27.6, 270, 0), null);
@@ -459,6 +463,33 @@ public final class EscapeTestMode {
                 game.updateChaser(3, EscapeRules.FDOLL_GONE, 0, 0, 0);
                 game.updateChaser(1, Protocol.FDOLL_DOCTOR, 39.2, 13.6, 90);
                 game.caught(ME);
+            }, null);
+            add("23_arm_and_minimap", () -> {
+                game.updateChaser(1, EscapeRules.FDOLL_GONE, 0, 0, 0);
+                ghostOn = true;
+                ghostPinned = new FpsState(35.0, 0, 33.0, 300, 0);
+                at(31.0, 0, 40.0, 20, -4);
+            }, null);
+            add("24_swing_box", () -> {
+                ghostPinned = null;
+                ghostOn = false;
+                at(32.2, EscapeMap.B1_FLOOR, 39.55, 90, -40);
+            }, () -> Timer1.once(1300 - 110, game::requestSwing)); // 휘두르는 도중에 찍힘
+            add("25_big_map_f1", () -> {
+                ghostOn = true;
+                ghostPinned = new FpsState(20.0, 0, 30.0, 90, 0);
+                at(45.2, 0, 24.5, 90, -6);
+            }, () -> panel.view().setBigMap(true));
+            add("26_big_map_b1", () -> at(55.0, EscapeMap.B1_FLOOR, 27.6, 270, 0), null);
+            add("27_key_glint", () -> {
+                panel.view().setBigMap(false);
+                ghostPinned = null;
+                ghostOn = false;
+                lookAtKey(3.0);
+            }, null);
+            add("28_key_held_minimap_blink", () -> {
+                game.setKeyHolder(ME);
+                at(55.0, 0, 30.5, 90, 0);
             }, null);
             next();
         }
@@ -513,10 +544,29 @@ public final class EscapeTestMode {
                 setup.run();
                 if (afterSetup != null) afterSetup.run();
                 int wait = name.startsWith("21_jumpscare") || name.startsWith("22_jumpscare") ? 900
+                        : name.equals("28_key_held_minimap_blink") ? 3300
                         : name.equals("20_key_in_hand") ? 3300 : name.startsWith("22") ? 3400 : 1300;
                 Timer1.once(wait - 150, () -> panel.view().setMouseState(true, MouseLook.Mode.WARP)); // 창이 비활성이 돼도 캡처엔 안내 없이
                 Timer1.once(wait, () -> panel.snapshot(new File(dir, name + ".png"), () -> SwingUtilities.invokeLater(this::next)));
             });
+        }
+
+        /** 열쇠를 dist m 떨어진 걸을 수 있는 자리(벽에 안 가림)에서 내려다본다 (동·서·남·북·대각선 중 처음 되는 곳) */
+        private void lookAtKey(double dist) {
+            EscapeMap map = EscapeMap.get();
+            EscapeMap.KeySpot key = map.keySpot(game.keySpot());
+            int level = EscapeMap.levelOf(key.y());
+            double floor = EscapeMap.floorOf(level);
+            for (int i = 0; i < 16; i++) {
+                double a = Math.PI * 2 * i / 16;
+                double x = key.x() + Math.sin(a) * dist, z = key.z() - Math.cos(a) * dist;
+                if (FpsPhysics.blocked(map, x, floor, z, false) || !map.lineOfSight(level, x, z, key.x(), key.z(), false)) continue;
+                double yaw = Math.toDegrees(Math.atan2(key.x() - x, -(key.z() - z)));
+                double pitch = -Math.toDegrees(Math.atan2(floor + EscapeRules.EYE_HEIGHT - key.y(), dist));
+                at(x, floor, z, yaw, pitch);
+                return;
+            }
+            at(key.x() + dist, floor, key.z(), 270, -20);
         }
 
         /** 추격자 하나를 (x0,z0) → (x1,z1) 로 1.2초 동안 걸려 오게 (달리는 몸짓 캡처용) */

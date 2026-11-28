@@ -28,6 +28,8 @@ import mommy.common.escape.FpsState;
  *   KEY_PICK         → 열쇠가 제자리에 있고, 그 사람의 마지막 FSTATE 가 열쇠에서 KEY_PICK_RADIUS 안(같은 층)이면
  *                      그 사람이 든다 → KEY_STATE|playerId
  *   DOOR_OPEN        → 열쇠를 든 사람이 출구 문에서 DOOR_OPEN_RADIUS 안(1층)이면 → EXIT_STATE|1
+ *   FSWING           → 팔 휘두르기를 상대에게만 FSWING|playerId|분류|x|y|z 로 중계 (판정 없음, 소리용).
+ *                      모르는 분류·이상한 좌표·마지막 위치에서 4 m 넘는 자리·SWING_RELAY_MIN_MS 보다 잦은 것은 버린다
  *   playerLeft       → 그 사람이 열쇠를 들고 있었으면 제자리로 (KEY_STATE|0). 남은 사람이 모두 나간 상태면 끝
  *   tick             → 인형·해피 박사 추격 (EscapeChase): 열쇠 전엔 인형 셋이 느리게, 열쇠를 집으면 광란(박사 등장).
  *                      누가 잡히면 ESCAPE_CAUGHT → 둘 다 시작 자리, 열쇠 제자리(KEY_STATE|0), 문 다시 잠김(EXIT_STATE|0)
@@ -64,6 +66,10 @@ public class EscapePhase {
     private String lastCaughtBy = "";
     /** 마지막 tick 시각 (handle 에는 시각이 안 들어와서 열쇠 집은 시각으로 쓴다) */
     private long lastNow;
+    /** 사람마다 마지막으로 중계한 FSWING 시각 (ms, 도배 막기) */
+    private final Map<Integer, Long> lastSwingMs = new HashMap<>();
+    /** FSWING 간격을 재는 시계 (ms). 테스트가 바꿀 수 있다 */
+    private java.util.function.LongSupplier clock = System::currentTimeMillis;
 
     /**
      * @param sendAll      방 안 모두에게 보내기
@@ -93,6 +99,7 @@ public class EscapePhase {
         players.clear();
         players.addAll(playerIds);
         last.clear();
+        lastSwingMs.clear();
         escaped.clear();
         keyHolder = 0;
         exitOpen = false;
@@ -105,7 +112,7 @@ public class EscapePhase {
     }
 
     /**
-     * ESCAPE 메시지 처리. FSTATE·KEY_PICK·DOOR_OPEN 이면 (단계가 끝났거나 모르는 사람이어도) true,
+     * ESCAPE 메시지 처리. FSTATE·KEY_PICK·DOOR_OPEN·FSWING 이면 (단계가 끝났거나 모르는 사람이어도) true,
      * 그 밖의 명령이면 false (Room 이 다른 곳으로 넘긴다).
      */
     public boolean handle(int playerId, Message m) {
@@ -113,6 +120,7 @@ public class EscapePhase {
             case Protocol.FSTATE -> onFstate(playerId, m);
             case Protocol.KEY_PICK -> onKeyPick(playerId);
             case Protocol.DOOR_OPEN -> onDoorOpen(playerId);
+            case Protocol.FSWING -> onSwing(playerId, m);
             default -> {
                 return false;
             }
@@ -212,6 +220,34 @@ public class EscapePhase {
         exitOpen = true;
         log("출구 문 열림 (" + playerId + ")");
         sendAll.accept(Protocol.exitState(true));
+    }
+
+    /** 팔 휘두르기: 상대에게만 중계 (게임 판정 없음). 이상하거나 너무 잦으면 버린다 */
+    private void onSwing(int playerId, Message m) {
+        if (!running || !players.contains(playerId)) return;
+        String kind;
+        double x, y, z;
+        try {
+            kind = m.arg(0);
+            x = m.doubleArg(1);
+            y = m.doubleArg(2);
+            z = m.doubleArg(3);
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (!EscapeRules.SWING_KINDS.contains(kind) || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) return;
+        FpsState s = last.get(playerId);
+        if (s == null || Math.hypot(x - s.x(), z - s.z()) > 4.0 || Math.abs(y - s.y()) > 4.0) return; // 주먹은 1.5 m 밖에 안 닿는다
+        long now = clock.getAsLong();
+        Long prev = lastSwingMs.get(playerId);
+        if (prev != null && now - prev < EscapeRules.SWING_RELAY_MIN_MS) return;
+        lastSwingMs.put(playerId, now);
+        sendToOthers.accept(playerId, Protocol.relayFswing(playerId, kind, x, y, z));
+    }
+
+    /** 테스트용: FSWING 간격 시계 바꾸기 */
+    void setClock(java.util.function.LongSupplier c) {
+        clock = c;
     }
 
     /** 누가 잡힘 → 둘 다 시작 자리로, 열쇠는 제자리로, 문은 다시 잠김 (추격자는 EscapeChase 가 조용한 상태로 되돌림) */
