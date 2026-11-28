@@ -93,6 +93,13 @@ final class SurfaceArt {
                 if (grout(x * 2, z * 2, 0.04)) c = 0x3a302a;
                 yield grime(c, x, z, 11, 0.55);
             }
+            case LOBBY -> { // 붉은 카펫 + 다이아몬드 무늬
+                double fx = (x * 1.25) % 1, fz = (z * 1.25) % 1;
+                int c = Math.abs(fx - 0.5) + Math.abs(fz - 0.5) < 0.18 ? 0xb08a3a : 0x6a1e22;
+                yield grime(mul(c, 0.9 + 0.12 * hash((int) (x * 30), (int) (z * 30), 8)), x, z, 9, 0.55);
+            }
+            case STAGE -> planks(z, x, 0x5a3a22, 10);
+            case STAFF -> grime(mix(0x6a6458, 0x7a7466, noise(x * 0.7, z * 0.7, 27)), x, z, 28, 0.6);
             case PLAY -> {
                 int c = 0x2c3f78;
                 double n = noise(x * 1.7, z * 1.7, 5);
@@ -174,7 +181,11 @@ final class SurfaceArt {
 
     static int wall(Zone zone, double u, double y, double h) {
         return switch (zone) {
-            case HALL -> {
+            case STAGE -> { // 검붉은 벨벳 벽
+                double fold = Math.sin(u * 9) * 0.5 + 0.5;
+                yield grime(mix(0x3a0a10, 0x6a1820, fold * 0.7), u, h, 29, 0.4);
+            }
+            case HALL, LOBBY -> {
                 if (h < 1.0) yield planksVertical(u, h, 0x5a3622, 31);
                 if (h < 1.06) yield 0x3a2418;
                 double s = (u * 2.5) % 1;
@@ -204,7 +215,7 @@ final class SurfaceArt {
                 if (h < 2.2) yield planksVertical(u, h, 0x4a2e1c, 42);
                 yield grime(0xa89c84, u, h, 43, 0.6);
             }
-            case CORRIDOR, DOOR -> {
+            case CORRIDOR, DOOR, STAFF -> {
                 int c = h < 1.1 ? 0x3e5a48 : 0xa8a088;
                 if (Math.abs(h - 1.1) < 0.04) c = 0x2a2a22;
                 yield grime(peel(c, u, h, 44, 0x8c8470), u, h * 1.3, 45, 0.75);
@@ -265,7 +276,8 @@ final class SurfaceArt {
 
     static int ceiling(Zone zone, double x, double z) {
         return switch (zone) {
-            case HALL, PLAY, PARTY, KITCHEN, OFFICE, CORRIDOR, RESTROOM, STORAGE, DOOR -> {
+            case STAGE -> 0x141012;
+            case HALL, LOBBY, STAFF, PLAY, PARTY, KITCHEN, OFFICE, CORRIDOR, RESTROOM, STORAGE, DOOR -> {
                 double a = x / 0.6, b = z / 0.6;
                 if (grout(a, b, 0.04)) yield 0x4a4844;
                 int c = mul(0xb4ae9e, 0.85 + 0.15 * hash((int) Math.floor(a), (int) Math.floor(b), 60));
@@ -450,6 +462,14 @@ final class SurfaceArt {
         }
         g.dispose();
         return img;
+    }
+
+    /** (x, y) 에 w×h 로 인형 얼굴 */
+    static void paintDollFaceAt(Graphics2D g, int x, int y, int w, int h, int variant) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.translate(x, y);
+        paintDollFace(g2, w, h, variant);
+        g2.dispose();
     }
 
     /** 인형 얼굴: 단추 눈, 꿰맨 입. variant 마다 조금씩 다르다 (원작 캐릭터 없이 우리가 만든 얼굴) */

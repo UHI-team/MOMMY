@@ -35,9 +35,12 @@ final class WorldAssets {
             baking = CompletableFuture.supplyAsync(() -> {
                 long t0 = System.nanoTime();
                 WorldMeshBuilder.Result[] r = new WorldMeshBuilder(EscapeMap.get()).build();
-                System.out.printf("[3D] 맵 굽기 %.0f ms (1층 면 %d개 %dx%d, 지하 면 %d개 %dx%d, %.0f px/m)%n",
-                        (System.nanoTime() - t0) / 1e6, r[0].quadCount, r[0].atlasW, r[0].atlasH,
-                        r[1].quadCount, r[1].atlasW, r[1].atlasH, r[0].density);
+                StringBuilder b = new StringBuilder();
+                String[] names = {"1층 서", "1층 동", "지하 서", "지하 동"};
+                for (int i = 0; i < r.length; i++) {
+                    b.append(String.format(" %s 면 %d개 %dx%d %.0fpx/m", names[i], r[i].quadCount, r[i].atlasW, r[i].atlasH, r[i].density));
+                }
+                System.out.printf("[3D] 맵 굽기 %.0f ms (%s)%n", (System.nanoTime() - t0) / 1e6, b);
                 return r;
             });
         }

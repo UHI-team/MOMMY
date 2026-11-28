@@ -28,7 +28,7 @@ import mommy.common.escape.EscapeMap.Zone;
  */
 class EscapeMapPictureTest {
 
-    private static final int S = 18; // 1 m = 18 px
+    private static final int S = 16; // 1 m = 16 px
 
     @Test
     void drawFloorPlans() throws Exception {
@@ -141,6 +141,9 @@ class EscapeMapPictureTest {
     private static Color color(Zone zn) {
         return switch (zn) {
             case HALL -> new Color(0x6e3a30);
+            case LOBBY -> new Color(0x7a2a30);
+            case STAGE -> new Color(0x4a2a40);
+            case STAFF -> new Color(0x5a5a40);
             case PLAY -> new Color(0x2c3f78);
             case PARTY -> new Color(0x7a2c44);
             case KITCHEN -> new Color(0x7a7a70);

@@ -182,7 +182,7 @@ final class EscapeView {
         running = true;
         lastFrame = 0;
         timer.start();
-        if (sound != null) sound.music(SoundManager.Sfx.DRONE, "escape_dread");
+        if (sound != null) sound.music(SoundManager.Sfx.DRONE, "escape_dread", "climb1");
     }
 
     void stop() {
@@ -264,14 +264,13 @@ final class EscapeView {
 
     private void build(WorldMeshBuilder.Result[] meshes) {
         world = new Group();
-        MeshView f1 = WorldAssets.toMeshView(meshes[0]);
-        MeshView b1 = WorldAssets.toMeshView(meshes[1]);
-        for (WorldMeshBuilder.Result r : meshes) { // 그림은 JavaFX 이미지로 옮겼으니 원래 배열(약 50MB)은 놓아준다
-            r.diffuse = null;
+        for (WorldMeshBuilder.Result r : meshes) {
+            world.getChildren().add(WorldAssets.toMeshView(r));
+            r.diffuse = null; // 그림은 JavaFX 이미지로 옮겼으니 원래 배열은 놓아준다
             r.glow = null;
         }
-        world.getChildren().addAll(f1, b1);
 
+        world.getChildren().addAll(DecorDolls.build(EscapeMap.get())); // 장식 인형 (둥근 메시, 층마다 한 덩어리)
         door = new Models3D.DoorNode(EscapeMap.DOOR_CX, EscapeMap.DOOR_CZ0, EscapeMap.DOOR_CZ1 + 1, EscapeMap.DOOR_H);
         keyNode = new Models3D.KeyNode();
         world.getChildren().addAll(door.root, keyNode.root, chaserGroup);
@@ -539,7 +538,7 @@ final class EscapeView {
                 }
                 frenzyMusic = false;
             } else if (holder == 0 && sound != null) {
-                sound.music(SoundManager.Sfx.DRONE, "escape_dread");
+                sound.music(SoundManager.Sfx.DRONE, "escape_dread", "climb1");
                 frenzyMusic = false;
             }
             lastKeyHolder = holder;
@@ -748,12 +747,12 @@ final class EscapeView {
         }
     }
 
-    /** 점프스케어 그림: 인형은 scare/종류.jpg, 박사는 DoctorArt 로 얼굴을 화면 가득 그린다 */
+    /** 점프스케어 그림: scare/종류.jpg|png (인형 넷, 박사도 파일이 오면), 박사 파일이 없으면 DoctorArt 로 얼굴을 화면 가득 그린다 */
     private Image scareImage(String kind) {
         return scareImages.computeIfAbsent(kind, k -> {
             try {
-                if (!"DOCTOR".equals(k)) {
-                    try (InputStream in = EscapeView.class.getResourceAsStream("/mommy/client/ui/scare/" + k + ".jpg")) {
+                for (String ext : new String[]{".jpg", ".png"}) { // 박사도 그림 파일(scare/DOCTOR.jpg)이 오면 그걸 쓴다
+                    try (InputStream in = EscapeView.class.getResourceAsStream("/mommy/client/ui/scare/" + k + ext)) {
                         if (in != null) return new Image(in);
                     }
                 }

@@ -1,7 +1,14 @@
 # 3D 탈출 (ESCAPE) — 3D 1인칭 팀 문서
 
 정상에서 항아리를 깨고 `DOOR` 컷신(문이 쾅 닫힘)이 끝나면, 두 사람은 1인칭 3D로 낡은 "해피 피자" 건물 안에 갇힌다.
-열쇠를 찾아 동쪽 복도 끝 비상구 문을 열고 둘 다 뒷골목으로 나가면 슬픈 `ENDING`.
+열쇠를 찾아 동쪽 직원 휴게실의 비상구 문을 열고 둘 다 뒷골목으로 나가면 슬픈 `ENDING`.
+
+건물 (72×48 m, 평면도는 `./gradlew test` 뒤 `build/escape-shots/map_F1.png`·`map_B1.png`)
+- 1층: 정문 로비(시작, 오락기·경품 진열장) → 큰 식당 홀(탁자·깃발 장식) → 무대(커튼·마스코트, 무대 뒤 문) / 북쪽 긴 복도에
+  파티룸 둘·놀이방·막다른 복도(끝에 인형 진열장)·상자 미로 창고·박사 방·화장실 / 동쪽 주방 → 직원 휴게실(출구), 계단참 옆 좁은 직원 통로.
+  출구로 가는 길은 둘(홀 → 주방 → 휴게실, 북쪽 복도 → 직원 통로 → 휴게실).
+- 지하: 고리 모양 복도, 선반 미로 인형 창고, 박사의 작업실, 냉동 창고, 보일러실, 전기실, 서쪽 막다른 굴과 골방.
+- 열쇠 후보 13곳(1층 7·지하 6). 장식 인형 약 250개(둥근 메시, 층마다 한 덩어리).
 메시지 표는 [protocol.md 8장](protocol.md#8-3d-탈출-escape--3d-1인칭-팀).
 
 ## 조작
@@ -30,7 +37,10 @@ client/fps/      EscapeGame   내 몸·열쇠·문·추격자 상태, E 판단 (
                  EscapePanel  SwingClientUi 의 ESCAPE 카드: JFXPanel + 한글 채팅 칸 + 키·마우스
                  EscapeView   JavaFX SubScene(3D) + HUD, AnimationTimer 프레임 루프
                  WorldMeshBuilder / WorldAssets / SurfaceArt / DollModel  맵 → 메시 + 구운 빛 텍스처
-                 Models3D     상대 사람·추격자·열쇠·문 모형,  MouseLook  마우스 잡기
+                 DecorDolls   장식 인형 수백 개를 둥근 메시 몇 덩어리로 (전등 밝기는 인형마다 4단계로 구움)
+                 Models3D     열쇠·출구 문·상대 손전등,  MouseLook  마우스 잡기
+client/fps/model/ Characters  사람·인형·박사 고르기: 3D 모델 > 스프라이트 > 둥근 대체 모형 (RigCharacter)
+                 ModelLoader  GLB(glTF 2.0)·OBJ+MTL 읽기 (외부 라이브러리 없이), MeshKit 회전체·캡슐·도넛 메시
                  EscapeTestMode  혼자 시험·캡처·확인 도구
 ```
 
@@ -44,12 +54,23 @@ client/fps/      EscapeGame   내 몸·열쇠·문·추격자 상태, E 판단 (
   맥에서 패키지 앱(`open MOMMY.app`)은 AWT Robot 이 손쉬운 사용 권한 없이는 커서를 못 옮기지만(0/5) JavaFX Robot 은 된다(3/3).
   처음 세 번 실제로 옮겨졌는지 보고 JavaFX → AWT → 가장자리 회전 순으로 내려간다.
 
+## 캐릭터 모델 (상자 대신 둥근 메시, 외부 모델로 바꿀 수 있음)
+
+- 지금은 코드로 만든 둥근 모형: 엄마(분홍 원피스·긴 머리)·아빠(파란 체크 셔츠·짙은 바지), 둘 다 오른손 손전등.
+  인형 넷은 아이 키 1.3 m에 큰 머리(점프스케어 얼굴), 뒤뚱걸음, 무기(토끼 식칼·도자기 가위·조각 쇠스랑·오뚝이 큰 식칼).
+  해피 박사는 2.15 m, 무릎까지 오는 팔, 빛나는 둥근 안경, 스톱모션처럼 덜컥거리며 목·팔꿈치가 꺾인다.
+- 파일을 넣으면 자동으로 바꿔 쓴다 (`src/main/resources/mommy/client/`):
+  - 3D 모델 `fps/model/<MOM|DAD|RABBIT|PORCELAIN|SLICE|ROLYPOLY|DOCTOR>/idle.glb`, `run_00.glb … run_NN.glb`(프레임별로 구운 파일, `.obj`도 됨), `walk_NN`(선택),
+    `model.properties`(선택: `height`, `forward=+z|-z|+x|-x`, `fps`). 뼈대·애니메이션 트랙은 안 읽는다.
+  - 스프라이트 `fps/sprite/<종류>_0..2.png` (투명 PNG, 정면 달리기 그림, 카메라를 보는 판)
+  - 박사 점프스케어 `ui/scare/DOCTOR.jpg|png`, `ui/sound/scare_DOCTOR.wav`
+
 ## 혼자 시험·확인
 
 ```
 scripts/escape-test.sh             # 서버 없이 3D 건물로 (진짜 EscapePhase 를 안에서 돌림)
 scripts/escape-test.sh DAD         # 아빠 자리에서
-scripts/escape-test.sh shots       # build/escape-shots/ 에 화면 15장 + 창 크기별 초당 장수
+scripts/escape-test.sh shots       # build/escape-shots/ 에 화면 25장 + 창 크기별 초당 장수
 ```
 개발 키: F5 열쇠 자리 바꿔 새 판 · F6 유령 상대(나를 따라옴, 둘 다 나가야 탈출) · F7 불 켜기 · F8 추격 켜기/끄기 ·
 F9 열쇠 앞으로 · F10 시작 자리 · F11 출구 문 앞 · F12 화면 PNG 저장.

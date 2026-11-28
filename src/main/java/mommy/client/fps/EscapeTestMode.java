@@ -377,77 +377,81 @@ public final class EscapeTestMode {
             newPhase();
             add("00a_lineup", () -> {
                 panel.view().toggleBright();
-                at(10.0, 0, 27.6, 0, -4);
+                at(32.0, 0, 33.0, 0, -4);
                 String[] kinds = {"RABBIT", "PORCELAIN", "SLICE", "ROLYPOLY", "DOCTOR"};
-                for (int i = 0; i < kinds.length; i++) game.updateChaser(10 + i, kinds[i], 5.6 + i * 2.0, 23.0, 180);
-                ghostPinned = new FpsState(15.4, 0, 23.6, 200, 0);
+                for (int i = 0; i < kinds.length; i++) game.updateChaser(10 + i, kinds[i], 28.6 + i * 1.7, 28.8, 180);
+                ghostPinned = new FpsState(36.0, 0, 30.0, 200, 0);
             }, null);
             add("00b_running", () -> {
                 for (int i = 0; i < 5; i++) game.updateChaser(10 + i, EscapeRules.FDOLL_GONE, 0, 0, 0);
-                at(10.0, 0, 27.6, 0, -2);
-                moving(2, "RABBIT", 7.0, 15.0, 8.6, 23.8);
-                moving(1, Protocol.FDOLL_DOCTOR, 13.5, 14.0, 11.6, 23.2);
-                moving(4, "SLICE", 4.2, 16.0, 6.0, 22.0);
+                at(32.0, 0, 37.0, 0, -2);
+                moving(2, "RABBIT", 29.5, 25.0, 30.6, 33.8);
+                moving(1, Protocol.FDOLL_DOCTOR, 34.0, 24.0, 33.0, 33.0);
+                moving(4, "SLICE", 31.5, 26.0, 31.8, 31.0);
                 ghostPinned = null;
                 ghostOn = false;
             }, null);
             add("00c_doctor_close", () -> {
                 game.updateChaser(2, EscapeRules.FDOLL_GONE, 0, 0, 0);
                 game.updateChaser(4, EscapeRules.FDOLL_GONE, 0, 0, 0);
-                at(10.0, 0, 27.6, 0, 8);
-                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 10.1, 25.6, 180);
+                at(32.0, 0, 37.0, 0, 8);
+                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 32.1, 35.0, 180);
             }, () -> panel.view().toggleBright());
-            add("01_hall_start", () -> {
+            add("01_lobby_start", () -> {
                 game.updateChaser(1, EscapeRules.FDOLL_GONE, 0, 0, 0);
                 ghostOn = true;
                 at(EscapeMap.START_X - 0.7, 0, EscapeMap.START_Z, 0, 0);
             }, null);
-            add("02_hall_bright", () -> at(EscapeMap.START_X - 0.7, 0, EscapeMap.START_Z, 20, 0), () -> panel.view().toggleBright());
+            add("02_hall_bright", () -> at(31.0, 0, 37.0, 330, 0), () -> panel.view().toggleBright());
             add("03_opponent_bubble", () -> {
                 panel.view().toggleBright();
-                at(10, 0, 24.5, 180, -4);
-                ghostPinned = new FpsState(10.3, 0, 27.2, 0, 0);
+                at(31.5, 0, 36.5, 180, -4);
+                ghostPinned = new FpsState(31.6, 0, 39.4, 0, 0);
             }, () -> panel.addChat("유령", "여기! 열쇠 찾았어?", false));
-            add("04_corridor_exit_sign", () -> {
-                ghostPinned = new FpsState(30, 0, 11.6, 90, 0);
-                at(26.5, 0, 12.0, 90, 2);
+            add("04_stage", () -> {
+                ghostPinned = new FpsState(30.0, 0, 23.0, 20, 0);
+                at(28.8, 0, 26.5, 0, 6);
             }, null);
-            add("05_key_closeup", () -> {
+            add("05_corridor_north", () -> {
                 ghostPinned = null;
                 ghostOn = false;
+                at(8.0, 0, 13.8, 90, 0);
+            }, null);
+            add("06_storage_maze", () -> at(34.5, 0, 11.4, 0, -6), null);
+            add("07_dead_end_case", () -> at(25.9, 0, 9.5, 0, -8), null);
+            add("08_doctor_room", () -> at(49.5, 0, 10.6, 0, -8), null);
+            add("09_kitchen", () -> at(45.2, 0, 24.5, 90, -6), null);
+            add("10_key_closeup", () -> {
                 EscapeMap.KeySpot key = EscapeMap.get().keySpot(game.keySpot()); // 이 판의 열쇠 자리 (시작 뒤에 읽는다)
                 at(key.x() + 1.1, key.y() < -1 ? EscapeMap.B1_FLOOR : 0, key.z(), 270, -32);
             }, null);
-            add("06_stairs_top", () -> at(38.95, 0, 15.6, 180, -22), null);
-            add("07_stairs_bottom", () -> at(38.95, EscapeMap.B1_FLOOR, 28.2, 0, 18), null);
-            add("08_basement_dollroom", () -> at(29.2, EscapeMap.B1_FLOOR, 20.1, 270, -6), null);
-            add("09_workshop", () -> at(12.5, EscapeMap.B1_FLOOR, 30.6, 180, -10), null);
-            add("10_dolls_chasing", () -> {
-                at(24.0, 0, 12.0, 270, 0);
-                game.updateChaser(2, "RABBIT", 21.2, 12.2, 90);
-                game.updateChaser(5, "ROLYPOLY", 19.0, 11.6, 90);
+            add("11_stairs_top", () -> at(58.95, 0, 15.6, 180, -22), null);
+            add("12_stairs_bottom", () -> at(58.95, EscapeMap.B1_FLOOR, 28.2, 0, 18), null);
+            add("13_basement_corridor", () -> at(55.0, EscapeMap.B1_FLOOR, 27.6, 270, 0), null);
+            add("14_doll_maze", () -> at(44.6, EscapeMap.B1_FLOOR, 24.6, 0, -6), null);
+            add("15_workshop", () -> at(16.2, EscapeMap.B1_FLOOR, 33.5, 250, -10), null);
+            add("16_boiler", () -> at(42.8, EscapeMap.B1_FLOOR, 33.0, 100, -4), null);
+            add("17_dolls_chasing", () -> {
+                at(40.0, 0, 13.6, 270, 0);
+                game.updateChaser(2, "RABBIT", 37.0, 13.8, 90);
+                game.updateChaser(5, "ROLYPOLY", 34.5, 13.2, 90);
             }, null);
-            add("11_doctor", () -> {
+            add("18_door_open", () -> {
                 game.updateChaser(2, EscapeRules.FDOLL_GONE, 0, 0, 0);
                 game.updateChaser(5, EscapeRules.FDOLL_GONE, 0, 0, 0);
-                at(30.0, 0, 11.6, 270, 6);
-                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 27.0, 12.0, 90);
-            }, null);
-            add("12_door_open", () -> {
-                game.updateChaser(1, EscapeRules.FDOLL_GONE, 0, 0, 0);
                 game.setExitOpen(true);
-                at(40.0, 0, 12.0, 90, 0);
+                at(58.6, 0, 32.8, 90, 0);
             }, null);
-            add("13_outside_alley", () -> at(47.5, 0, 14.5, 300, 4), null);
-            add("14_key_in_hand", () -> {
+            add("19_outside_alley", () -> at(67.5, 0, 35.5, 300, 4), null);
+            add("20_key_in_hand", () -> {
                 game.setExitOpen(false);
                 game.setKeyHolder(ME);
-                at(38.0, 0, 12.0, 90, -5);
+                at(58.6, 0, 32.8, 90, -5);
             }, null);
-            add("15_jumpscare", () -> {
+            add("21_jumpscare", () -> {
                 game.setKeyHolder(0);
-                at(24.0, 0, 12.0, 270, 0);
-                game.updateChaser(3, "PORCELAIN", 23.2, 12.0, 90);
+                at(40.0, 0, 13.6, 270, 0);
+                game.updateChaser(3, "PORCELAIN", 39.2, 13.6, 90);
                 game.caught(ME);
             }, null);
             next();
@@ -465,15 +469,15 @@ public final class EscapeTestMode {
             frame.setLocationRelativeTo(null);
             game.setKeyHolder(0);
             game.setExitOpen(false);
-            ghostPinned = new FpsState(11, 0, 22.5, 200, 0);
+            ghostPinned = new FpsState(34.0, 0, 31.0, 200, 0);
             ghostOn = true;
-            game.updateChaser(2, "RABBIT", 7.5, 18.0, 40);
-            game.updateChaser(1, Protocol.FDOLL_DOCTOR, 13.0, 18.0, 300);
-            at(10.0, 0, 26.0, 0, -5);
-            Timer spin = new Timer(16, e -> {
+            game.updateChaser(2, "RABBIT", 29.5, 28.0, 40);
+            game.updateChaser(1, Protocol.FDOLL_DOCTOR, 35.0, 27.0, 300);
+            at(32.0, 0, 36.0, 0, -5);
+            Timer spin = new Timer(16, e -> { // 홀 가운데에서 천천히 돌며 (맵 대부분이 번갈아 보이게)
                 game.addLook(0.6, 0);
-                game.updateChaser(2, "RABBIT", 7.5, 18.0, 40);
-                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 13.0, 18.0, 300);
+                game.updateChaser(2, "RABBIT", 29.5, 28.0, 40);
+                game.updateChaser(1, Protocol.FDOLL_DOCTOR, 35.0, 27.0, 300);
             });
             spin.start();
             Timer1.once(1500, () -> {
@@ -502,7 +506,7 @@ public final class EscapeTestMode {
             steps.add(() -> {
                 setup.run();
                 if (afterSetup != null) afterSetup.run();
-                int wait = name.equals("15_jumpscare") ? 900 : name.equals("14_key_in_hand") ? 3300 : 1300;
+                int wait = name.equals("21_jumpscare") ? 900 : name.equals("20_key_in_hand") ? 3300 : 1300;
                 Timer1.once(wait - 150, () -> panel.view().setMouseState(true, MouseLook.Mode.WARP)); // 창이 비활성이 돼도 캡처엔 안내 없이
                 Timer1.once(wait, () -> panel.snapshot(new File(dir, name + ".png"), () -> SwingUtilities.invokeLater(this::next)));
             });

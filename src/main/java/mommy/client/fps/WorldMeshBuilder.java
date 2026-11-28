@@ -90,18 +90,23 @@ final class WorldMeshBuilder {
         this.map = map;
     }
 
-    /** 두 층을 만든다: [0] = 1층(+계단 위쪽), [1] = 지하 */
+    /** 덩어리마다 만든다: 층 둘 × 동·서 둘 = 넷 (덩어리마다 텍스처 한 장, 맵이 커도 그림이 흐려지지 않게) */
     Result[] build() {
         List<Quad> all = new ArrayList<>();
         addRooms(all);
         addStairs(all);
         for (Part p : map.parts()) addBox(all, p, 0);
-        for (EscapeMap.DecorDoll d : map.dolls()) {
-            for (Part p : DollModel.build(d)) addBox(all, p, d.variant());
+        // 장식 인형은 상자 대신 둥근 메시로 따로 그린다 (DecorDolls)
+        List<List<Quad>> chunks = new ArrayList<>();
+        for (int i = 0; i < 4; i++) chunks.add(new ArrayList<>());
+        double split = EscapeMap.W / 2.0;
+        for (Quad q : all) {
+            double cx = q.p0[0] + q.eu[0] * q.wu / 2 + q.ev[0] * q.wv / 2;
+            chunks.get(q.level * 2 + (cx < split ? 0 : 1)).add(q);
         }
-        List<Quad> f1 = new ArrayList<>(), b1 = new ArrayList<>();
-        for (Quad q : all) (q.level == EscapeMap.F1 ? f1 : b1).add(q);
-        return new Result[]{bake(f1), bake(b1)};
+        Result[] out = new Result[4];
+        for (int i = 0; i < 4; i++) out[i] = bake(chunks.get(i));
+        return out;
     }
 
     // ==================================================================
