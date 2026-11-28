@@ -84,6 +84,7 @@ public class ClientMain {
                 case "--escape-test" -> escapeTest = true;
                 case "--escape-shots" -> { escapeShots = new File(v); escapeTest = true; i++; }
                 case "--escape-robot-check" -> { mommy.client.fps.EscapeTestMode.robotCheck(new File(v)); return; }
+                case "--escape-mouse-check" -> { mommy.client.fps.EscapeTestMode.mouseCheck(new File(v)); return; }
                 default -> System.err.println("모르는 옵션 무시: " + a);
             }
         }

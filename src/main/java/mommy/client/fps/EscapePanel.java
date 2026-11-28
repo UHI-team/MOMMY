@@ -33,7 +33,8 @@ import mommy.common.GameConfig;
  * 키 (SwingClientUi 의 KeyEventDispatcher 가 handleKey 로 넘긴다 → 포커스가 어디 있든 먹는다)
  *   WASD 이동 · Shift 달리기 · E 줍기/열기 · Enter 채팅(머리 위 말풍선) · 1 "여기!" · 2 "기다려!"
  *   Esc 마우스 풀기(채팅 중이면 채팅 닫기) · [ ] 마우스 감도 · ← → 키로 돌기 · M 소리 · F3 fps/좌표
- * 마우스: 화면을 클릭하면 잡기(MouseLook, Robot 으로 가운데 되돌림). 창이 비활성이 되면 풀린다.
+ *   F4 마우스 방식 바꾸기 (가운데 고정 ↔ 가장자리 회전)
+ * 마우스: 화면을 클릭하면 잡기(MouseLook: JavaFX Robot 으로 가운데 되돌림, 안 되면 가장자리 회전). 창이 비활성이 되면 풀린다.
  *
  * 왜 채팅만 Swing JTextField 인가? 한글 입력기(IME)를 JFXPanel 안 JavaFX 입력칸보다 Swing 이 안정적으로 받는다.
  * JFXPanel 은 가벼운(lightweight) 부품이라 그 위에 JTextField 를 겹칠 수 있다 (isOptimizedDrawingEnabled = false).
@@ -105,19 +106,17 @@ public class EscapePanel extends JPanel {
             public void mousePressed(MouseEvent e) {
                 if (!active) return;
                 if (chatField.isVisible()) closeChat();
-                if (look.mode() == MouseLook.Mode.ROBOT && !look.isCaptured()) {
+                if (!look.isCaptured()) {
                     look.capture();
                     view.setMouseState(look.isCaptured(), look.mode());
                 }
-                look.pressed(e);
                 requestFocusInWindow();
             }
-
-            @Override
-            public void mouseReleased(MouseEvent e) {
-                look.releasedButton();
-            }
         };
+        look.setOnModeChange(() -> {
+            view.setMouseState(look.isCaptured(), look.mode());
+            view.addNotice("마우스를 가운데로 붙잡을 수 없어서, 화면 가장자리에 커서를 대면 계속 돌게 했어요");
+        });
         fx.addMouseListener(mouse);
         fx.addMouseMotionListener(mouse);
         addComponentListener(new ComponentAdapter() {
@@ -128,6 +127,7 @@ public class EscapePanel extends JPanel {
         });
         arrowTurn = new Timer(16, e -> {
             if (game == null || chatField.isVisible()) return;
+            look.edgeTick(0.016); // 가장자리 회전 모드일 때만 동작
             double d = 0;
             if (held.contains(KeyEvent.VK_LEFT)) d -= 2.4;
             if (held.contains(KeyEvent.VK_RIGHT)) d += 2.4;
@@ -215,6 +215,20 @@ public class EscapePanel extends JPanel {
         return view;
     }
 
+    /** 개발용: 클릭 없이 마우스 잡기 (확인 모드) */
+    void captureForTest() {
+        look.capture();
+        view.setMouseState(look.isCaptured(), look.mode());
+    }
+
+    MouseLook mouseLook() {
+        return look;
+    }
+
+    java.awt.Component lookArea() {
+        return fx;
+    }
+
     /** 지금까지 Swing 에 그려진 장수를 꺼내고 0 으로 (초당 장수 재기용) */
     int takeSwingPaints() {
         return swingPaints.getAndSet(0);
@@ -280,6 +294,15 @@ public class EscapePanel extends JPanel {
                 if (!repeat) view.toggleDebug();
                 return true;
             }
+            case KeyEvent.VK_F4 -> {
+                if (!repeat) {
+                    look.toggleMode();
+                    view.setMouseState(look.isCaptured(), look.mode());
+                    view.addNotice(look.mode() == MouseLook.Mode.EDGE
+                            ? "마우스: 가장자리 회전 (커서를 화면 끝에 대면 계속 돈다)" : "마우스: 가운데 고정 (오버워치처럼)");
+                }
+                return true;
+            }
             default -> {
                 if (testMode && testKeys != null && code >= KeyEvent.VK_F5 && code <= KeyEvent.VK_F12) {
                     if (!repeat) testKeys.accept(code);
@@ -336,7 +359,7 @@ public class EscapePanel extends JPanel {
         closeChat();
         // 채팅을 보내고 나면 바로 다시 둘러볼 수 있게
         SwingUtilities.invokeLater(() -> {
-            if (active && look.mode() == MouseLook.Mode.ROBOT && fx.isShowing()) {
+            if (active && fx.isShowing()) {
                 look.capture();
                 view.setMouseState(look.isCaptured(), look.mode());
             }

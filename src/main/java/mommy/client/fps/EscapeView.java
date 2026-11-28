@@ -131,7 +131,7 @@ final class EscapeView {
     private Consumer<WritableImage> pendingShot;
     private final Map<String, Image> scareImages = new HashMap<>();
     private boolean mouseCaptured;
-    private MouseLook.Mode mouseMode = MouseLook.Mode.ROBOT;
+    private MouseLook.Mode mouseMode = MouseLook.Mode.WARP;
 
     private record Timed<T>(T node, long until) {
     }
@@ -331,7 +331,7 @@ final class EscapeView {
         hint = hudLabel("", 18, Color.web("#f4efe6"));
         hint.setStyle("-fx-background-color: rgba(0,0,0,0.6); -fx-background-radius: 10; -fx-padding: 10 20 10 20;");
         hint.setTextAlignment(TextAlignment.CENTER);
-        help = hudLabel("WASD 이동 · Shift 달리기 · E 줍기/열기 · Enter 채팅 · 1/2 빠른 말 · [ ] 감도 · Esc 마우스 풀기", 13,
+        help = hudLabel("WASD 이동 · Shift 달리기 · E 줍기/열기 · Enter 채팅 · 1/2 빠른 말 · [ ] 감도 · F4 마우스 방식 · Esc 마우스 풀기", 13,
                 Color.rgb(220, 214, 228, 0.7));
         fpsLabel = hudLabel("", 13, Color.web("#9ad89a"));
         subtitle = hudLabel("", 26, Color.web("#f2e6e6"));
@@ -591,8 +591,8 @@ final class EscapeView {
         boolean showHint = !mouseCaptured && !scaring;
         hint.setVisible(showHint);
         if (showHint) {
-            hint.setText(mouseMode == MouseLook.Mode.DRAG
-                    ? "마우스를 누른 채 끌어서 둘러봅니다 · ← → 키로도 돌 수 있어요"
+            hint.setText(mouseMode == MouseLook.Mode.EDGE
+                    ? "화면을 클릭하면 마우스로 둘러봅니다\n커서를 화면 가장자리에 대면 계속 돌아요 · ← → 키로도 · Esc 풀기"
                     : "화면을 클릭하면 마우스로 둘러봅니다\nEsc 를 누르면 마우스가 풀려요");
             hint.applyCss();
             hint.autosize();

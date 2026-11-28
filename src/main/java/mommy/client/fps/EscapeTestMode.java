@@ -70,6 +70,44 @@ public final class EscapeTestMode {
     }
 
     /**
+     * 마우스 잡기 확인: 3D 화면을 띄우고 클릭한 것처럼 잡은 뒤, 커서가 가운데로 옮겨졌는지·모드가 무엇인지 file 에 쓰고 끝낸다.
+     * (맥에서 패키지 앱을 open 으로 띄워 권한 없는 사용자 조건으로 확인)
+     */
+    public static void mouseCheck(File file) {
+        SwingUtilities.invokeLater(() -> {
+            EscapeTestMode m = new EscapeTestMode();
+            m.start(Role.MOM, null);
+            m.waitReady(() -> {
+                m.frame.toFront();
+                m.frame.requestFocus();
+                m.panel.captureForTest();
+                Timer1.once(1500, () -> {
+                    java.awt.Component a = m.panel.lookArea();
+                    java.awt.Point o = a.getLocationOnScreen();
+                    java.awt.Point c = new java.awt.Point(o.x + a.getWidth() / 2, o.y + a.getHeight() / 2);
+                    java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
+                    boolean centered = Math.abs(p.x - c.x) <= 3 && Math.abs(p.y - c.y) <= 3;
+                    String r = "mouse mode=" + m.panel.mouseLook().mode() + " captured=" + m.panel.mouseLook().isCaptured()
+                            + " centered=" + centered + " center=" + c.x + "," + c.y + " cursor=" + p.x + "," + p.y;
+                    try {
+                        java.nio.file.Files.writeString(file.toPath(), r + System.lineSeparator());
+                    } catch (java.io.IOException e) {
+                        System.err.println(r);
+                    }
+                    System.out.println("[3D] " + r);
+                    m.panel.mouseLook().release();
+                    System.exit(0);
+                });
+            });
+        });
+    }
+
+    private void waitReady(Runnable then) {
+        if (panel.view().isReady()) then.run();
+        else Timer1.once(200, () -> waitReady(then));
+    }
+
+    /**
      * Robot 마우스 옮기기 확인: 창을 띄우고 커서를 다섯 자리로 옮긴 뒤 실제 커서 위치와 맞는지 센다.
      * 결과 한 줄(예: "robot ok=5/5 ...")을 file 에 쓰고 끝낸다. 커서는 원래 자리로 돌려놓는다.
      */
@@ -96,8 +134,28 @@ public final class EscapeTestMode {
                         if (Math.abs(p.x - tx) <= 1 && Math.abs(p.y - ty) <= 1) ok++;
                         detail.append(String.format(" (%d,%d)->(%d,%d)", tx, ty, p.x, p.y));
                     }
+                    // JavaFX 의 Robot (glass) 도 해 본다
+                    new javafx.embed.swing.JFXPanel();
+                    int[] fxOk = {0};
+                    java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
+                    javafx.application.Platform.runLater(() -> {
+                        try {
+                            javafx.scene.robot.Robot fx = new javafx.scene.robot.Robot();
+                            for (int i = 0; i < 3; i++) {
+                                int tx = c.x + 80 + i * 60, ty = c.y + 90 + i * 30;
+                                fx.mouseMove(tx, ty);
+                                Thread.sleep(120);
+                                java.awt.Point p = java.awt.MouseInfo.getPointerInfo().getLocation();
+                                if (Math.abs(p.x - tx) <= 1 && Math.abs(p.y - ty) <= 1) fxOk[0]++;
+                            }
+                        } catch (Throwable e) {
+                            fxOk[0] = -1;
+                        }
+                        done.countDown();
+                    });
+                    done.await(5, java.util.concurrent.TimeUnit.SECONDS);
                     robot.mouseMove(before.x, before.y);
-                    result = "robot ok=" + ok + "/5 java=" + System.getProperty("java.version")
+                    result = "robot ok=" + ok + "/5 fxRobot ok=" + fxOk[0] + "/3 java=" + System.getProperty("java.version")
                             + " os=" + System.getProperty("os.name") + " " + System.getProperty("os.version") + detail;
                 } catch (Throwable e) {
                     result = "robot error " + e;
@@ -419,7 +477,7 @@ public final class EscapeTestMode {
                 setup.run();
                 if (afterSetup != null) afterSetup.run();
                 int wait = name.equals("15_jumpscare") ? 900 : name.equals("14_key_in_hand") ? 3300 : 1300;
-                Timer1.once(wait - 150, () -> panel.view().setMouseState(true, MouseLook.Mode.ROBOT)); // 창이 비활성이 돼도 캡처엔 안내 없이
+                Timer1.once(wait - 150, () -> panel.view().setMouseState(true, MouseLook.Mode.WARP)); // 창이 비활성이 돼도 캡처엔 안내 없이
                 Timer1.once(wait, () -> panel.snapshot(new File(dir, name + ".png"), () -> SwingUtilities.invokeLater(this::next)));
             });
         }
@@ -435,7 +493,7 @@ public final class EscapeTestMode {
                     Timer1.once(300, this::next);
                     return;
                 }
-                panel.view().setMouseState(true, MouseLook.Mode.ROBOT); // 캡처에는 "클릭하세요" 안내를 안 넣는다
+                panel.view().setMouseState(true, MouseLook.Mode.WARP); // 캡처에는 "클릭하세요" 안내를 안 넣는다
             }
             if (index >= steps.size()) {
                 System.out.printf("[3D] 스크린샷 %d장 저장 (%s)%n", steps.size(), dir);
