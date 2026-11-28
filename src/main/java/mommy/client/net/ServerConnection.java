@@ -390,6 +390,25 @@ public class ServerConnection implements NetworkClient {
                 int checkpoint = checkpointArg(m, 0);
                 post(s, l -> l.onRespawn(checkpoint));
             }
+
+            // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
+            case Protocol.SUMMIT_START -> {
+                double x = finiteArg(m, 0);
+                double y = finiteArg(m, 1);
+                post(s, l -> l.onSummitStart(x, y));
+            }
+            case Protocol.HAMMER_STATE -> {
+                int holderId = m.intArg(0);
+                double x = finiteArg(m, 1);
+                double y = finiteArg(m, 2);
+                post(s, l -> l.onHammerState(holderId, x, y));
+            }
+            case Protocol.POT_STATE -> {
+                int playerId = m.intArg(0);
+                int hits = intArgIn(m, 1, 0, Integer.MAX_VALUE);
+                boolean broken = flagArg(m, 2);
+                post(s, l -> l.onPotState(playerId, hits, broken));
+            }
             default -> log("모르는 메시지 건너뜀: \"" + m.raw() + "\"");
         }
     }
@@ -650,6 +669,23 @@ public class ServerConnection implements NetworkClient {
     @Override
     public void sendFallOut(int savePoint) {
         send(Protocol.fallOut(savePoint));
+    }
+
+    // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
+
+    @Override
+    public void sendHammerPick() {
+        send(Protocol.hammerPick());
+    }
+
+    @Override
+    public void sendHammerDrop(double x, double y) {
+        send(Protocol.hammerDrop(x, y));
+    }
+
+    @Override
+    public void sendPotHit() {
+        send(Protocol.potHit());
     }
 
     // ==================================================================

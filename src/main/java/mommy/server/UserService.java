@@ -124,8 +124,9 @@ public class UserService extends Thread {
             sendError(Protocol.ERR_BAD_REQUEST, "빈 메시지");
             return;
         }
-        // STATE 는 초당 30번이라 방에서 몇 초마다 개수만 요약, MASH 는 연타라 방에서 결과 때 횟수만 찍는다
-        if (!m.is(Protocol.STATE) && !m.is(Protocol.MASH)) {
+        // STATE 는 초당 30번이라 방에서 몇 초마다 개수만 요약, MASH 는 연타라 방에서 결과 때 횟수만 찍는다.
+        // 대개편: 3D 탈출의 FSTATE 도 초당 20~30번이라 찍지 않는다
+        if (!m.is(Protocol.STATE) && !m.is(Protocol.MASH) && !m.is("FSTATE")) {
             server.log(label() + " → " + line);
         }
         try {
@@ -164,6 +165,9 @@ public class UserService extends Thread {
             case Protocol.SWITCH -> onSwitch(m);
             case Protocol.MASH -> onMash();
             case Protocol.FALL_OUT -> onFallOut(m);
+            // 대개편: 정상의 큰 망치 (흐름 팀), 3D 탈출 (3D 팀 메시지, 이름은 명세 3장)
+            case Protocol.HAMMER_PICK, Protocol.HAMMER_DROP, Protocol.POT_HIT -> onSummit(m);
+            case "FSTATE", "KEY_PICK", "DOOR_OPEN" -> onEscape(m);
             default -> sendError(Protocol.ERR_BAD_REQUEST, "모르는 명령: " + cmd);
         }
     }
@@ -370,6 +374,24 @@ public class UserService extends Thread {
         Room r = room;
         if (r == null) return;
         r.fallOut(this, m.intArg(0));
+    }
+
+    // ---------------- 대개편: 정상의 큰 망치·3D 탈출 ----------------
+    // 게임 화면에서 보내는 메시지라 방을 나간 직후에 늦게 올 수 있다 → 방 밖에서 온 것은 조용히 버린다.
+    // 단계가 맞는지(SUMMIT / ESCAPE)는 방이 본다.
+
+    /** HAMMER_PICK / HAMMER_DROP|x|y / POT_HIT */
+    private void onSummit(Message m) {
+        Room r = room;
+        if (r == null) return;
+        r.summitMessage(this, m);
+    }
+
+    /** FSTATE|x|y|z|yaw|pitch / KEY_PICK / DOOR_OPEN */
+    private void onEscape(Message m) {
+        Room r = room;
+        if (r == null) return;
+        r.escapeMessage(this, m);
     }
 
     /** 방에 있으면 그 방, 없으면 ERROR|NOT_IN_ROOM 을 보내고 null */

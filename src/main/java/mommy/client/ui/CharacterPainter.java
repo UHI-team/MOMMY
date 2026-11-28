@@ -114,21 +114,24 @@ public final class CharacterPainter {
         CharacterRig.Pose p = a.pose();
         boolean dad = a.role() == Role.DAD;
         Palette c = dad ? DAD : MOM;
+        SummitArt.Look look = a.summitLook(); // 대개편: 큰 쇠망치·금 간 항아리·깨진 모습
         Graphics2D g2 = (Graphics2D) g.create();
         try {
             if (alpha < 1f) g2.setComposite(AlphaComposite.SrcOver.derive(alpha));
             AffineTransform world = g2.getTransform();
 
             // 1) 망치 손잡이 전체 (매달려 있으면 자기 망치는 안 그린다: 두 손이 상대 망치 머리를 잡고 있음)
-            if (!p.hanging) paintHandle(g2, p, p.buttX, p.buttY, p.hammerX, p.hammerY, true);
+            if (!p.hanging && look.bigHammer()) SummitArt.paintBigHandle(g2, p.buttX, p.buttY, p.hammerX, p.hammerY);
+            else if (!p.hanging) paintHandle(g2, p, p.buttX, p.buttY, p.hammerX, p.hammerY, true);
 
             // 2) 몸 뒤에서 휘날리는 것들
             paintScarfTail(g2, a.scarf(), c, dad);
             if (!dad) paintPonytail(g2, a.hair(), c);
 
-            // 3) 항아리 입구 안쪽
+            // 3) 항아리 입구 안쪽 (깨졌으면 대신 항아리 밖으로 나온 두 다리)
             g2.transform(p.body);
-            paintPotMouthBack(g2);
+            if (look.broken()) SummitArt.paintLegs(g2, dad);
+            else paintPotMouthBack(g2);
             g2.setTransform(world);
 
             // 4) 몸통
@@ -136,9 +139,14 @@ public final class CharacterPainter {
             paintTorso(g2, c, dad);
             g2.setTransform(world);
 
-            // 5) 항아리 몸
+            // 5) 항아리 몸 (금 간 자국, 깨졌으면 발목 높이 밑동만)
             g2.transform(p.body);
-            paintPotBody(g2);
+            if (look.broken()) {
+                SummitArt.paintBrokenBase(g2);
+            } else {
+                paintPotBody(g2);
+                SummitArt.paintCracks(g2, look.hits());
+            }
             g2.setTransform(world);
 
             // 6) 머리
@@ -157,8 +165,13 @@ public final class CharacterPainter {
             // 9) 손잡이 앞부분 + 망치 머리
             if (!p.hanging) {
                 double from = Math.min(p.gripL, p.gripR) - 0.06;
-                paintHandle(g2, p, s.x() + p.dirX * from, s.y() + p.dirY * from, p.hammerX, p.hammerY, false);
-                paintHammerHead(g2, p);
+                if (look.bigHammer()) {
+                    SummitArt.paintBigHandle(g2, s.x() + p.dirX * from, s.y() + p.dirY * from, p.hammerX, p.hammerY);
+                    SummitArt.paintBigHead(g2, p.hammerX, p.hammerY, Math.atan2(p.dirY, p.dirX));
+                } else {
+                    paintHandle(g2, p, s.x() + p.dirX * from, s.y() + p.dirY * from, p.hammerX, p.hammerY, false);
+                    paintHammerHead(g2, p);
+                }
             }
 
             // 10) 손

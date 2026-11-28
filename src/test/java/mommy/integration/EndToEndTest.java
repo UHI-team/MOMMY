@@ -11,6 +11,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.AfterEach;
@@ -30,8 +31,9 @@ import mommy.server.ServerLog;
 
 /**
  * 통합 테스트: 진짜 서버(GameServer) + 진짜 클라이언트 통신(ServerConnection) 2개로
- * 로그인 → 방 → 역할 → 준비 → 컷신 동기화 → 등반(STATE 중계·보간, 체크포인트) → 엔딩 → GAME_OVER
- * 까지 한 판을 끝까지 돌린다. 화면과 물리는 빼고 네트워크 흐름만 본다.
+ * 로그인 → 방 → 역할 → 준비 → 컷신 동기화 → 등반(STATE 중계·보간, 체크포인트) → 정상의 큰 망치(줍기·깨기·내려놓기)
+ * → DOOR 컷신 까지 한 판을 돌린다. 화면과 물리는 빼고 네트워크 흐름만 본다.
+ * (대개편: DOOR 다음의 3D 탈출은 3D 팀 클라이언트가 ESCAPE_START 를 받아야 해서, 그 뒤 흐름은 서버 테스트 SummitTest 가 본다)
  *
  * 담당: 팀장 (서버팀·클라이언트 네트워크팀 결과물을 함께 검증)
  */
@@ -96,6 +98,10 @@ class EndToEndTest {
         @Override public void onMashResult(boolean ok) { push("MASH_RESULT:" + (ok ? 1 : 0)); }
         @Override public void onFallGameOver(int pid, int cp) { push("FALL_GAMEOVER:" + pid + ":" + cp); }
         @Override public void onRespawn(int cp) { push("RESPAWN:" + cp); }
+        // 대개편: 정상의 큰 망치
+        @Override public void onSummitStart(double x, double y) { push("SUMMIT_START"); }
+        @Override public void onHammerState(int holder, double x, double y) { push("HAMMER:" + holder); }
+        @Override public void onPotState(int pid, int hits, boolean broken) { push("POT:" + pid + ":" + hits + ":" + (broken ? 1 : 0)); }
 
         /** 조건에 맞는 이벤트가 올 때까지 기다린다(다른 이벤트는 건너뜀) */
         String await(Predicate<String> p, String what) throws InterruptedException {
@@ -182,8 +188,10 @@ class EndToEndTest {
         // ---- 등반: 서로의 STATE 가 보간되어 보이는지 ----
         PlayerState momState = new PlayerState(3.0, 5.0, 0, 1.0, 1.8, 0, 0);
         PlayerState dadState = new PlayerState(20.0, 7.0, 0, 2.0, 1.2, 0, 0);
-        mom.net.startStateStream(() -> momState);
-        dad.net.startStateStream(() -> dadState);
+        AtomicReference<PlayerState> momNow = new AtomicReference<>(momState);
+        AtomicReference<PlayerState> dadNow = new AtomicReference<>(dadState);
+        mom.net.startStateStream(momNow::get);
+        dad.net.startStateStream(dadNow::get);
         PlayerState seenByDad = waitForOpponent(dad);
         PlayerState seenByMom = waitForOpponent(mom);
         assertEquals(3.0, seenByDad.x(), 0.01);
@@ -205,30 +213,56 @@ class EndToEndTest {
             b.await("CLIMB_START");
         }
 
-        // ---- 나머지 체크포인트와 정상 → CLEAR → 엔딩 → 에필로그 → GAME_OVER ----
+        // ---- 나머지 체크포인트와 정상 → 정상 단계 (대개편) ----
         for (int i = 2; i <= GameConfig.SUMMIT_INDEX; i++) {
             mom.net.reachCheckpoint(i);
             dad.net.reachCheckpoint(i);
         }
-        for (Bot b : List.of(mom, dad)) {
-            b.await("CLEAR");
-            b.await("SCENE_PLAY:ENDING");
-            b.await("SCENE_PLAY:EPILOGUE");
-            b.await("GAME_OVER");
-            b.await(e -> e.startsWith("ROOM_STATE"), "게임 뒤 대기실");
-        }
-        // 대기실로 돌아오면 준비가 풀리고 역할은 남는다
-        RoomState after = mom.room;
-        assertNotNull(after);
-        assertEquals(Role.MOM, after.find(mom.myId).role());
-        assertTrue(!after.find(mom.myId).ready() && !after.find(dad.myId).ready());
+        for (Bot b : List.of(mom, dad)) b.await("SUMMIT_START");
+        assertTrue(!mom.history.contains("CLEAR"), "대개편: CLEAR 는 정상이 아니라 탈출 뒤");
 
-        // 장면 순서 확인
+        // ---- 정상의 큰 망치: 엄마가 망치 옆으로 가서 줍고 → 5번 내려쳐 깨고 → 내려놓음 → 아빠 차례 ----
+        double hx = GameConfig.SUMMIT_HAMMER_X, stand = GameConfig.SUMMIT_HAMMER_Y - GameConfig.BODY_BOTTOM;
+        momNow.set(new PlayerState(hx + 0.3, stand, 0, 0, 1.0, 0, 0));
+        dadNow.set(new PlayerState(hx - 2.5, stand, 0, Math.PI, 1.0, 0, 0));
+        Thread.sleep(300); // STATE 몇 번 (초당 30번) → 서버가 새 위치를 앎
+        mom.net.sendHammerPick();
+        dad.net.sendHammerPick(); // 아빠는 멀어서 거절
+        for (Bot b : List.of(mom, dad)) b.await("HAMMER:" + mom.myId);
+        dad.await("ERROR:HAMMER_INVALID");
+        smashPot(mom, dad);
+        mom.net.sendHammerDrop(hx + 0.6, GameConfig.SUMMIT_HAMMER_Y);
+        for (Bot b : List.of(mom, dad)) b.await("HAMMER:0");
+
+        dadNow.set(new PlayerState(hx + 0.9, stand, 0, Math.PI, 1.0, 0, 0));
+        Thread.sleep(300);
+        dad.net.sendHammerPick();
+        for (Bot b : List.of(mom, dad)) b.await("HAMMER:" + dad.myId);
+        smashPot(dad, mom);
+
+        // ---- 둘 다 깸 → 잠깐 뒤 DOOR 컷신 (봇은 바로 다 본 것으로 보냄 → 서버는 3D 탈출 단계로) ----
+        for (Bot b : List.of(mom, dad)) {
+            b.awaitLong(e -> e.equals("SCENE_PLAY:DOOR"), "DOOR", GameConfig.SUMMIT_DOOR_DELAY_MS + 4000);
+            b.await("PROGRESS:DOOR:2/2");
+        }
+
+        // 장면 순서 확인: 처음 셋 → 스토리(체크포인트를 빨리 보내면 STORY_2·3 이 끼기도 함) → DOOR. EPILOGUE·ENDING 은 아직 없음
         List<String> scenes = new ArrayList<>();
         for (String e : mom.history) if (e.startsWith("SCENE_PLAY:")) scenes.add(e.substring(11));
-        assertEquals("PROLOGUE", scenes.get(0));
-        assertEquals("EPILOGUE", scenes.get(scenes.size() - 1));
-        assertTrue(scenes.indexOf("ENDING") == scenes.size() - 2, "ENDING 다음 EPILOGUE: " + scenes);
+        assertEquals(List.of("PROLOGUE", "PIZZERIA", "FALL", "STORY_1"), scenes.subList(0, 4));
+        assertEquals("DOOR", scenes.get(scenes.size() - 1));
+        assertTrue(!scenes.contains("ENDING") && !scenes.contains("EPILOGUE"), "장면: " + scenes);
+    }
+
+    /** 든 사람이 POT_HITS_TO_BREAK 번 내려쳐 항아리를 깬다 (서버 간격 0.3초보다 조금 길게) */
+    private static void smashPot(Bot holder, Bot other) throws InterruptedException {
+        for (int i = 1; i <= GameConfig.POT_HITS_TO_BREAK; i++) {
+            if (i > 1) Thread.sleep(GameConfig.POT_HIT_INTERVAL_MS + 40);
+            holder.net.sendPotHit();
+            String e = "POT:" + holder.myId + ":" + i + ":" + (i == GameConfig.POT_HITS_TO_BREAK ? 1 : 0);
+            holder.await(e);
+            other.await(e);
+        }
     }
 
     @Test

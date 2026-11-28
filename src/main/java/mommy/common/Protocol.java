@@ -75,9 +75,9 @@ public final class Protocol {
     public static final String STATE = "STATE";
     /** C→S CHECKPOINT|번호  /  S→C CHECKPOINT|playerId|번호  (번호 SUMMIT_INDEX = 정상) */
     public static final String CHECKPOINT = "CHECKPOINT";
-    /** S→C CLEAR|걸린시간ms  (둘 다 정상 도착, 곧 SCENE_PLAY|ENDING) */
+    /** S→C CLEAR|걸린시간ms  (대개편: 3D 탈출을 마친 때. 첫 CLIMB_START 부터 잰 시간, 곧 SCENE_PLAY|ENDING) */
     public static final String CLEAR = "CLEAR";
-    /** S→C GAME_OVER  (에필로그까지 끝, 대기실로 돌아감. 뒤이어 ROOM_STATE 가 온다) */
+    /** S→C GAME_OVER  (엔딩까지 끝, 대기실로 돌아감. 뒤이어 ROOM_STATE 가 온다) */
     public static final String GAME_OVER = "GAME_OVER";
 
     // ======================= 협동·공포 (P2) =======================
@@ -475,5 +475,54 @@ public final class Protocol {
                     Role.parse(m.arg(base + 2)), m.boolArg(base + 3)));
         }
         return new RoomState(roomId, name, players, password);
+    }
+
+    // =================================================================
+    // 대개편: 흐름·정상 망치 팀 (정상의 큰 망치로 자기 항아리 깨기). 자세한 표는 docs/protocol.md 7장
+    //   둘 다 정상 → SUMMIT_START → (HAMMER_PICK / POT_HIT / HAMMER_DROP …) → 둘 다 깨짐 → SCENE_PLAY|DOOR
+    // =================================================================
+    /** S→C SUMMIT_START|망치x|망치y  (둘 다 정상 → 정상 단계 시작. 큰 망치가 놓인 자리, m) */
+    public static final String SUMMIT_START = "SUMMIT_START";
+    /** C→S HAMMER_PICK  (F: 큰 망치 줍기. 서버가 아무도 안 들고 있고 가까운지 본다) */
+    public static final String HAMMER_PICK = "HAMMER_PICK";
+    /** C→S HAMMER_DROP|x|y  (F 다시: 큰 망치를 이 자리에 내려놓기, m) */
+    public static final String HAMMER_DROP = "HAMMER_DROP";
+    /** S→C HAMMER_STATE|들고있는playerId(0=바닥)|x|y  (줍거나 내려놓을 때마다. x, y 는 바닥에 놓인 자리) */
+    public static final String HAMMER_STATE = "HAMMER_STATE";
+    /** C→S POT_HIT  (큰 망치를 든 사람이 자기 항아리를 세게 내려침. 클라이언트가 세기로 판정, 서버는 든 사람·간격 확인) */
+    public static final String POT_HIT = "POT_HIT";
+    /** S→C POT_STATE|playerId|맞은횟수|깨짐(1/0) */
+    public static final String POT_STATE = "POT_STATE";
+    /** ERROR 코드: 큰 망치를 주울 수 없음 (상대가 들고 있음, 멂, 이미 깸 …) */
+    public static final String ERR_HAMMER_INVALID = "HAMMER_INVALID";
+
+    /** C→S HAMMER_PICK */
+    public static String hammerPick() {
+        return HAMMER_PICK;
+    }
+
+    /** C→S HAMMER_DROP|x|y */
+    public static String hammerDrop(double x, double y) {
+        return build(HAMMER_DROP, x, y);
+    }
+
+    /** C→S POT_HIT */
+    public static String potHit() {
+        return POT_HIT;
+    }
+
+    /** S→C SUMMIT_START|망치x|망치y */
+    public static String summitStart(double hammerX, double hammerY) {
+        return build(SUMMIT_START, hammerX, hammerY);
+    }
+
+    /** S→C HAMMER_STATE|들고있는playerId(0=바닥)|x|y */
+    public static String hammerState(int holderId, double x, double y) {
+        return build(HAMMER_STATE, holderId, x, y);
+    }
+
+    /** S→C POT_STATE|playerId|맞은횟수|깨짐(1/0) */
+    public static String potState(int playerId, int hits, boolean broken) {
+        return build(POT_STATE, playerId, hits, broken);
     }
 }

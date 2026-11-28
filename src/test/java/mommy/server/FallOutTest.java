@@ -143,8 +143,15 @@ class FallOutTest extends ServerTestBase {
         a.waitFor(Protocol.CLIMB_START);
         b.waitFor(Protocol.CLIMB_START);
 
-        a.send(Protocol.checkpoint(GameConfig.SUMMIT_INDEX));
-        b.send(Protocol.checkpoint(GameConfig.SUMMIT_INDEX));
+        // 대개편: CLEAR 는 정상 → 항아리 깨기 → DOOR → 3D 탈출을 마친 때 온다
+        SummitSteps.reachSummit(a, b);
+        SummitSteps.breakBoth(a, b);
+        room().tick(Room.now() + GameConfig.SUMMIT_DOOR_DELAY_MS);
+        waitScene(SceneId.DOOR, a, b);
+        bothDone(SceneId.DOOR, a, b);
+        a.waitFor("ESCAPE_START");
+        b.waitFor("ESCAPE_START");
+        a.send("DOOR_OPEN");
         Message clear = a.waitFor(Protocol.CLEAR);
         assertTrue(clear.longArg(0) >= 200, "걸린 시간은 첫 CLIMB_START 부터: " + clear);
     }

@@ -84,4 +84,24 @@ public interface ClimbGame extends ClimbView {
      */
     default void setHangAnchor(java.util.function.Supplier<double[]> anchor) {
     }
+
+    // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
+
+    /**
+     * 정상 단계 (서버 SUMMIT_START). on 이면 정상 고정을 풀고 정상 평지 위에서 다시 움직일 수 있다
+     * (평지 아래로 떨어지면 정상 자리로 되돌림). off 면 정상에 도착한 사람은 다시 고정. 아무 스레드에서 불러도 된다.
+     */
+    default void setSummitPlay(boolean on) {
+    }
+
+    /**
+     * 큰 쇠망치를 들었는지 (서버 HAMMER_STATE). 들면 망치가 무겁게(마우스를 늦게 따라오고 조금 처짐) 움직이고,
+     * 망치로 내 항아리를 세게 내려칠 때마다 ClimbListener.onPotSmash 를 부른다. 아무 스레드에서 불러도 된다.
+     */
+    default void setBigHammer(boolean holding) {
+    }
+
+    /** 내 항아리가 깨졌는지 (서버 POT_STATE). 깨지면 그 자리에 서서 더는 움직이지 않는다. 아무 스레드에서 불러도 된다 */
+    default void setPotBroken(boolean broken) {
+    }
 }

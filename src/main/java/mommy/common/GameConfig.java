@@ -153,4 +153,27 @@ public final class GameConfig {
     public static final double FALL_OUT_MARGIN_M = 1.5;
     /** 게임오버 화면을 보여 주는 시간 (ms). 그 뒤 서버가 RESPAWN 을 보낸다 */
     public static final int GAMEOVER_SCREEN_MS = 3000;
+
+    // =====================================================================
+    // 대개편: 흐름·정상 망치 팀 (정상의 큰 망치로 자기 항아리 깨기, 서버 판정)
+    // 둘 다 정상 → SUMMIT_START. 큰 망치는 하나뿐이라 한 명이 F 로 줍고(HAMMER_PICK) 써서 깨고 F 로 내려놔야(HAMMER_DROP)
+    // 상대가 주울 수 있다. 든 사람이 망치로 항아리를 세게 내려치면 POT_HIT, POT_HITS_TO_BREAK 번이면 깨짐.
+    // 둘 다 깨지고 SUMMIT_DOOR_DELAY_MS 뒤 SCENE_PLAY|DOOR.
+    // =====================================================================
+    /** 큰 망치가 처음 놓인 자리 (m): 정상 평지(BasementCliffMap 정상 윗면 y 92, x 9~38) 위, 화분과 가게 간판 사이 */
+    public static final double SUMMIT_HAMMER_X = 22.0, SUMMIT_HAMMER_Y = 92.0;
+    /** 정상 평지에서 망치를 내려놓을 수 있는 x 범위 (m). 평지 끝(x 9)·오른쪽 벽(x 38)에서 조금 안쪽 */
+    public static final double SUMMIT_FLOOR_X0 = 9.6, SUMMIT_FLOOR_X1 = 37.4;
+    /** 항아리 바닥 가운데(몸 기준점 + BODY_BOTTOM)와 망치 자리가 이만큼 안이면 주울 수 있다 (m, 화면 안내 기준) */
+    public static final double SUMMIT_PICK_RADIUS = 1.2;
+    /** 서버 판정 여유 (m): STATE 가 조금 늦게 와도 줍게 */
+    public static final double SUMMIT_PICK_TOLERANCE = 0.4;
+    /** 내려놓은 자리가 든 사람 항아리 바닥에서 이보다 멀면 서버가 항아리 바닥 자리로 고친다 (m) */
+    public static final double SUMMIT_DROP_MAX_M = 3.0;
+    /** 항아리가 깨지는 데 필요한 큰 망치 타격 수 */
+    public static final int POT_HITS_TO_BREAK = 5;
+    /** 한 사람의 POT_HIT 사이 최소 간격 (ms). 이보다 빨리 온 것은 서버가 버린다 */
+    public static final int POT_HIT_INTERVAL_MS = 300;
+    /** 둘 다 깨진 뒤 DOOR 컷신까지 기다리는 시간 (ms): 깨진 조각과 항아리 밖으로 나온 모습을 잠깐 보여 준다 */
+    public static final int SUMMIT_DOOR_DELAY_MS = 2000;
 }

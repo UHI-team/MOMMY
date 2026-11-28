@@ -32,6 +32,8 @@ import mommy.common.SceneId;
  *   --auto join   --nick 아빠봇 --role DAD --auto-climb --snap snapshots
  *
  * --snap 폴더를 주면 단계마다 창 화면을 PNG 로 저장한다(화면 확인용).
+ * 대개편: --auto-climb 이면 정상 단계도 자동으로 한다 (엄마가 먼저 망치 쪽으로 순간이동 → 줍기 → 5번 내려치기 → 내려놓기,
+ * 그다음 아빠). 3D 탈출(ESCAPE)은 3D 팀 화면이라 자동으로 하지 않는다.
  *
  * 모든 메서드는 EDT 에서 불린다 (javax.swing.Timer 도 EDT 에서 돈다).
  *
@@ -251,6 +253,45 @@ public class AutoPilot {
             climbTimer.stop();
             climbTimer = null;
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 대개편: 정상의 큰 망치 자동 (흐름 확인용, 물리 조작 대신 순간이동·직접 내려치기)
+    // ------------------------------------------------------------------
+
+    void onSummitStart(double hammerX, double hammerY) {
+        later(1200, () -> snapshot("summit_start"));
+        if (!autoClimb) return;
+        later(c.myRole() == Role.DAD ? 3000 : 900, this::summitTry); // 엄마가 먼저
+    }
+
+    void onHammerState(int holderId, double x, double y) {
+        if (!autoClimb) return;
+        if (holderId == c.myId()) {
+            later(600, () -> snapshot("summit_hold"));
+            for (int i = 0; i < GameConfig.POT_HITS_TO_BREAK; i++) {
+                later(900 + i * (GameConfig.POT_HIT_INTERVAL_MS + 250), () -> c.onPotSmash(1.0));
+            }
+        } else if (holderId == 0 && !c.summit().myBroken()) {
+            later(900, this::summitTry); // 상대가 내려놓음 → 내 차례
+        }
+    }
+
+    void onPotState(int playerId, int hits, boolean broken) {
+        if (!autoClimb || playerId != c.myId()) return;
+        if (hits == 2) later(200, () -> snapshot("summit_cracked"));
+        if (broken) {
+            later(700, () -> snapshot("summit_broken"));
+            later(1500, c::summitKey); // 내려놓기
+        }
+    }
+
+    /** 망치가 바닥에 있고 내 항아리가 멀쩡하면 망치 옆으로 순간이동해서 줍는다 */
+    private void summitTry() {
+        mommy.client.api.SummitState s = c.summit();
+        if (!s.active() || s.myBroken() || s.holder() != mommy.client.api.SummitState.Holder.GROUND) return;
+        game.teleport(s.hammerX() - 0.4, s.hammerY() - GameConfig.BODY_BOTTOM + 0.3);
+        later(700, c::summitKey);
     }
 
     // ------------------------------------------------------------------

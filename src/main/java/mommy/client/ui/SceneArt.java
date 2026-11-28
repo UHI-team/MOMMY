@@ -43,7 +43,17 @@ public final class SceneArt {
         PUSHED_GRAB,    // 낭떠러지 끝에서 박사의 인형 넷이 항아리를 움켜쥐고 민다 (멀리 박사의 안경)
         PUSHED_SCARE,   // 점프스케어: 실밥 뜯긴 입을 벌린 토끼가 화면 가득
         PUSHED_FALL,    // 굴러떨어지는 항아리 둘, 위에서 내려다보는 인형 넷과 박사 실루엣
-        PUSHED_BOTTOM   // 다시 맨 아래 + 까마득한 위의 눈빛·안경
+        PUSHED_BOTTOM,  // 다시 맨 아래 + 까마득한 위의 눈빛·안경
+        // ---- 대개편: DOOR 컷신 (DoorArt) ----
+        DOOR_OPEN,      // 동트는 뒷골목, 살짝 열린 가게 뒷문 앞의 엄마·아빠 (뒷모습), 깨진 항아리 조각
+        DOOR_SLAM,      // 어둠 속에서 철문이 쾅 닫힘 (문틈 빛 한 줄, 먼지)
+        DOOR_DARK,      // 완전한 어둠과 멀리 작은 눈빛 둘
+        DOOR_RUSH,      // 손전등 빛 끝에서 달려드는 인형 넷과 해피 박사
+        // ---- 대개편: 새 ENDING, 슬픈 엔딩 (SadEndingArt) ----
+        END_OUTSIDE,    // 잿빛 새벽, 불 꺼진 가게 앞에 주저앉은 엄마와 선 아빠 (먼 모습)
+        END_MOM,        // 길바닥에 주저앉아 얼굴을 감싸고 우는 엄마
+        END_DAD,        // 말없이 담배를 피우는 아빠 옆모습
+        END_TEAR        // 아빠 눈가의 눈물 한 방울
     }
 
     private SceneArt() {
@@ -79,10 +89,18 @@ public final class SceneArt {
                 case PUSHED_SCARE -> PushedArt.scare(g);
                 case PUSHED_FALL -> PushedArt.fall(g);
                 case PUSHED_BOTTOM -> PushedArt.bottom(g);
+                case DOOR_OPEN -> DoorArt.open(g);
+                case DOOR_SLAM -> DoorArt.slam(g);
+                case DOOR_DARK -> DoorArt.dark(g);
+                case DOOR_RUSH -> DoorArt.rush(g);
+                case END_OUTSIDE -> SadEndingArt.outside(g);
+                case END_MOM -> SadEndingArt.mom(g);
+                case END_DAD -> SadEndingArt.dad(g);
+                case END_TEAR -> SadEndingArt.tear(g);
             }
             // 모든 그림에 공통으로: 가장자리 어둡게 + 필름 잡티
-            if (art != Art.BLACK) {
-                boolean scare = art == Art.DOLL_SCARE || art == Art.PUSHED_SCARE;
+            if (art != Art.BLACK && art != Art.DOOR_DARK) {
+                boolean scare = art == Art.DOLL_SCARE || art == Art.PUSHED_SCARE || art == Art.DOOR_RUSH;
                 ArtKit.vignette(g, scare ? 0.9 : 0.65);
                 ArtKit.grain(g, art.ordinal() * 31L + 5, 2600, scare ? 90 : 40);
             }

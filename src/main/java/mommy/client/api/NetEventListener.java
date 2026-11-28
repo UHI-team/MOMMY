@@ -123,6 +123,20 @@ public interface NetEventListener {
     default void onRespawn(int checkpointIndex) {
     }
 
+    // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
+
+    /** SUMMIT_START|망치x|망치y (둘 다 정상 → 정상 단계 시작) */
+    default void onSummitStart(double hammerX, double hammerY) {
+    }
+
+    /** HAMMER_STATE|들고있는playerId(0=바닥)|x|y */
+    default void onHammerState(int holderId, double x, double y) {
+    }
+
+    /** POT_STATE|playerId|맞은횟수|깨짐 */
+    default void onPotState(int playerId, int hits, boolean broken) {
+    }
+
     /** 서버와 연결이 끊김 (서버 종료, 네트워크 오류) */
     default void onDisconnected(String reason) {
     }

@@ -28,4 +28,11 @@ public interface ClimbListener {
      */
     default void onFellOut(int savePoint) {
     }
+
+    /**
+     * 대개편: 큰 쇠망치를 든 채 망치 머리를 내 항아리 쪽으로 세게 내려쳤을 때 한 번 (strength 0~1, 클수록 셈).
+     * 게임 루프 스레드에서 불린다. 컨트롤러가 POT_HIT 를 보내고, 맞았는지는 서버가 정한다(POT_STATE).
+     */
+    default void onPotSmash(double strength) {
+    }
 }

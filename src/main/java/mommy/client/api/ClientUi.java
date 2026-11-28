@@ -119,4 +119,13 @@ public interface ClientUi {
     /** 세이브 포인트로 되돌아감 알림 (0 = 맨 처음) */
     default void showRespawn(int checkpointIndex) {
     }
+
+    // ---------------- 대개편: 정상의 큰 망치 (흐름 팀, EDT) ----------------
+
+    /**
+     * 정상 단계 화면 상태를 넘긴다 (SUMMIT_START 때 한 번, 끝나면 null). 등반 화면(GamePanel)이 매 프레임 읽어
+     * 바닥의 큰 망치·누가 든 큰 망치·금 간 항아리·깨진 모습·안내 글을 그린다. HAMMER_STATE·POT_STATE 는 이 객체가 바뀌는 것으로 충분하다.
+     */
+    default void showSummit(mommy.client.api.SummitState summit) {
+    }
 }

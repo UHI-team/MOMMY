@@ -344,6 +344,18 @@ final class CharacterAnimator {
         return grip;
     }
 
+    // ---- 대개편: 정상의 큰 망치 (큰 망치를 들었는지, 항아리 금·깨짐) ----
+    private SummitArt.Look summitLook = SummitArt.Look.NONE;
+
+    /** 정상 단계 모습 (EDT 에서 그리기 직전에 GamePanel 이 넣는다). null 이면 평소 모습 */
+    void setSummitLook(SummitArt.Look look) {
+        summitLook = look != null ? look : SummitArt.Look.NONE;
+    }
+
+    SummitArt.Look summitLook() {
+        return summitLook;
+    }
+
     CharacterRig.Pose pose() {
         return pose;
     }

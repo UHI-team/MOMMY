@@ -47,7 +47,8 @@ public class SoundManager {
         CLEAR("clear"),         // 정상 도착
         RING("ring"),           // 프롤로그 전화벨
         SHOVE("shove"),         // 인형을 밀어냄 (연타 성공, 12주차)
-        GAMEOVER("gameover");   // 떨어져서 게임오버 (12주차)
+        GAMEOVER("gameover"),   // 떨어져서 게임오버 (12주차)
+        SLAM("slam");           // 대개편: DOOR 컷신에서 철문이 쾅 닫힘
 
         public final String fileName;
 
