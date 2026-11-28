@@ -91,6 +91,33 @@ Pro 플랜으로 만든 곡은 만든 사람이 곡을 소유하고 상업적 �
 
 재질별 소리: 망치·몸이 닿은 곳의 지형 재질(MapData.terrainKinds)에 따라 `hit_재질` 을 고른다(`PotClimbGame.tagMaterials`). 세게 친 소리·튕김 소리도 같은 재질 파일을 쓴다.
 
+### 3D 탈출 발소리·착지·팔 휘두르기 (Epidemic Sound, 허윤 계정 구독, 2026-11-29 내려받아 잘라 씀)
+
+긴 녹음에서 한 걸음·한 번 치는 소리만 찾아 잘라(소리 크기가 확 오르는 지점 기준) 짧은 wav 로 만들었다.
+발소리는 모두 같은 녹음 시리즈(구두, 가까이)라 재질이 바뀌어도 걸음 느낌이 이어진다. 카펫은 4 dB 작게 했다.
+
+| 파일 | 쓰는 곳 | 원본 제목 |
+|---|---|---|
+| `step_wood1~6.wav` | 나무 바닥 걸음 (박사 방·무대·계단) | Footsteps, Human, Dress Shoes, Wood, Solid, Walk, Close |
+| `step_tile1~6.wav` | 타일 바닥 걸음 (주방·화장실·홀) | Footsteps, Human, Dress Shoes, Tile, Walk, Close |
+| `step_carpet1~6.wav` | 카펫 걸음 (파티룸·놀이방·로비) | Footsteps, Human, Dress Shoes, Carpet, Wood, Walk, Close |
+| `step_concrete1~6.wav` | 콘크리트 걸음 (지하·창고·보일러실) | Footsteps, Human, Dress Shoes, Concrete, Walk, Close |
+| `step_metal1~6.wav` | 금속 바닥 걸음 (냉동 창고) | Footsteps, Human, Dress Shoes, Metal, Resonant, Walk, Close |
+| `step_gravel1~6.wav` | 자갈 걸음 (뒷골목) | Footsteps, Human, Dress Shoes, Gravel, Walk, Close |
+| `land_wood1~3.wav` | 점프 착지: 나무 | Footsteps, Human, Dress Shoes, Wood, Solid, Jump, Land, Close |
+| `land_tile1~3.wav` | 점프 착지: 타일 | Footsteps, Human, Dress Shoes, Tile, Jump, Land, Close |
+| `land_carpet1~3.wav` | 점프 착지: 카펫 | Footsteps, Human, Dress Shoes, Carpet, Wood, Jump, Land, Close |
+| `land_concrete1~3.wav` | 점프 착지: 콘크리트 | Footsteps, Human, Dress Shoes, Concrete, Jump, Land, Close |
+| `land_metal1~3.wav` | 점프 착지: 금속 | Footsteps, Human, Dress Shoes, Metal, Solid, Jump, Land, Close |
+| `land_gravel1~3.wav` | 점프 착지: 뒷골목 | Footsteps, Human, Dress Shoes, Cobblestone, Jump, Land, Close |
+| `swing1~3.wav` | 좌클릭 팔 휘두르기 | Fight, Cloth, Arm Whoosh, Slower / Swooshes, Swish, Cloth Movement, Tracksuit, Short, Fast, Arm Swing, Kick 01 |
+| `punch_wood1~3.wav` | 팔이 나무(탁자·문·선반)에 닿음 | Wood, Impact, Wood Floor, Fist Hit, Thud 01·02 / Wood, Impact, Hit, Table, Hard |
+| `punch_metal1~3.wav` | 팔이 쇠(선반·냉동고·사슬)에 닿음 | Doors, Metal, Locker, Hit, Hard, Rattle, Singular Hits, Sanken |
+| `punch_box1~3.wav` | 팔이 종이 상자에 닿음 | Objects, Container, Cardboard Box, Punch Or Kick / Cardboard Box, Punch Or Kick 02 / Cardboard Box, Impact 04 |
+| `punch_wall1~3.wav` | 팔이 벽·타일·도자기에 닿음 | Fight, Impact, Wrestling, Impact, Brick Wall Reverb, Hand |
+| `punch_soft1~3.wav` | 팔이 천·인형·공에 닿음 | Cloth, Impact, Hit Pillow, Hand |
+| `punch_plastic1~3.wav` | 팔이 플라스틱 장난감에 닿음 | Plastic, Impact, Small, Hollow, Hit x1 / Plastic, Impact, Hollow, Resonate, Large 01·02 |
+
 ### 점프스케어 (Grok Imagine, 2026-11-26, 허윤 계정)
 
 | 파일 | 내용 |
