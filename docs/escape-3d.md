@@ -57,7 +57,7 @@ F9 열쇠 앞으로 · F10 시작 자리 · F11 출구 문 앞 · F12 화면 PNG
 
 패키지에서 마우스 확인(맥): `scripts/package.sh` 로 만든 zip 을 풀고
 `open -n -W MOMMY.app --args --escape-mouse-check /tmp/mouse.txt` (또는 `--escape-robot-check`).
-터미널·Claude 에서 바로 실행한 JVM 은 그 앱의 권한을 물려받아 결과가 다르므로 꼭 `open` 으로 띄운다.
+터미널·개발 도구에서 바로 실행한 JVM 은 그 앱의 권한을 물려받아 결과가 다르므로 꼭 `open` 으로 띄운다.
 
 ## 성능 (2026-11-28, Apple M4, 레티나 2배, `--escape-shots` 측정)
 

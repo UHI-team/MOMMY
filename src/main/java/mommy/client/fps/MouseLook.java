@@ -31,7 +31,7 @@ import javafx.application.Platform;
  * 맥 확인 (2026-11-28, macOS 27.2, Apple M4, 3D팀_결과.md):
  *   패키지 MOMMY.app 을 open 으로 따로 띄우면 AWT Robot.mouseMove 는 커서를 못 옮긴다(0/5, 손쉬운 사용 권한이 없어서
  *   CGEventPost 가 막힘). JavaFX Robot 은 권한 창 없이 옮겨진다(3/3). 그래서 JavaFX Robot 을 먼저 쓴다.
- *   (Claude·터미널에서 띄운 JVM 은 그 앱의 권한을 물려받아 AWT Robot 도 되므로 시험은 꼭 open 으로 해야 한다.)
+ *   (터미널·개발 도구에서 띄운 JVM 은 그 앱의 권한을 물려받아 AWT Robot 도 되므로 시험은 꼭 open 으로 해야 한다.)
  *
  * 되돌린 순간의 "가운데로 튄" 움직임은 세지 않는다: 되돌린 뒤 가운데 근처에서 온 첫 이벤트부터 다시 센다.
  *
