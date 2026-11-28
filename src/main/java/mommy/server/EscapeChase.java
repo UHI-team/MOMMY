@@ -53,6 +53,9 @@ final class EscapeChase {
         /** 갈 칸들: {층, cx, cz} */
         List<int[]> path = new ArrayList<>();
         long burstUntilMs, pauseUntilMs;
+        /** 박사: 꾀어낸 사람과 그 끝 시각 */
+        int lureTarget;
+        long lureUntilMs;
 
         Chaser(EscapeMap.ChaserSpawn spawn) {
             this.spawn = spawn;
@@ -72,6 +75,8 @@ final class EscapeChase {
             repathAtMs = 0;
             burstUntilMs = 0;
             pauseUntilMs = 0;
+            lureTarget = 0;
+            lureUntilMs = 0;
         }
 
         boolean isDoctor() {
@@ -83,7 +88,8 @@ final class EscapeChase {
         }
     }
 
-    record Event(int caughtPlayerId) {
+    /** 잡힘: 잡힌 사람과 잡은 추격자 종류 (로그·균형 시험용) */
+    record Event(int caughtPlayerId, String byKind) {
     }
 
     private final EscapeMap map;
@@ -243,17 +249,19 @@ final class EscapeChase {
         for (Chaser c : chasers) {
             if (!c.spawn.frenzyOnly() || c.active) continue;
             c.active = true;
-            if (c.isDoctor()) {
-                double[] spot = doctorSpawnFor(holder);
-                c.placeAt((int) spot[0], spot[1], spot[2]);
-            } else {
-                c.placeAt(c.spawn.level(), c.spawn.x(), c.spawn.z());
-            }
+            double[] spot = c.isDoctor() ? doctorSpawnFor(holder) : farSpawnFor(c.spawn, last);
+            c.placeAt((int) spot[0], spot[1], spot[2]);
             c.lastSeenMs = now;
         }
     }
 
-    /** 열쇠 든 사람과 같은 층에서 길로 적당히 먼 박사 자리 {층, x, z} */
+    /** 출구 문 앞 (길찾기 목표) */
+    private static final double DOOR_GOAL_X = EscapeMap.DOOR_CX - 0.5, DOOR_GOAL_Z = (EscapeMap.DOOR_CZ0 + EscapeMap.DOOR_CZ1 + 1) / 2.0;
+
+    /**
+     * 박사 자리 {층, x, z}: 열쇠 든 사람과 같은 층에서 길로 적당히 먼(12~24칸) 곳,
+     * 그리고 출구 문에서 열쇠 든 사람보다 먼 곳(등 뒤)을 고른다 → 도망갈 길 앞을 막고 나타나지 않는다.
+     */
     double[] doctorSpawnFor(FpsState holder) {
         List<EscapeMap.DoctorSpawn> spots = map.doctorSpawns();
         if (holder == null) {
@@ -261,14 +269,18 @@ final class EscapeChase {
             return new double[]{s.level(), s.x(), s.z()};
         }
         int level = EscapeMap.levelOf(holder.y());
+        int holderToDoor = findPath(level, holder.x(), holder.z(), EscapeMap.F1, DOOR_GOAL_X, DOOR_GOAL_Z, true).size();
         EscapeMap.DoctorSpawn best = null;
         double bestScore = Double.MAX_VALUE;
         int ideal = (EscapeRules.DOCTOR_SPAWN_MIN_CELLS + EscapeRules.DOCTOR_SPAWN_MAX_CELLS) / 2;
         for (EscapeMap.DoctorSpawn s : spots) {
             if (s.level() != level) continue;
-            int len = findPath(s.level(), s.x(), s.z(), level, holder.x(), holder.z(), true).size();
-            if (len == 0) continue;
-            double score = Math.abs(len - ideal) + (len < EscapeRules.DOCTOR_SPAWN_MIN_CELLS ? 100 : 0);
+            int toHolder = findPath(s.level(), s.x(), s.z(), level, holder.x(), holder.z(), true).size();
+            if (toHolder == 0) continue;
+            int toDoor = findPath(s.level(), s.x(), s.z(), EscapeMap.F1, DOOR_GOAL_X, DOOR_GOAL_Z, true).size();
+            double score = Math.abs(toHolder - ideal)
+                    + (toHolder < EscapeRules.DOCTOR_SPAWN_MIN_CELLS ? 100 : 0)
+                    + (toDoor < holderToDoor + 3 ? 60 + (holderToDoor - toDoor) : 0); // 출구 쪽(앞)이면 크게 벌점
             if (score < bestScore) {
                 bestScore = score;
                 best = s;
@@ -276,6 +288,32 @@ final class EscapeChase {
         }
         if (best == null) best = spots.get(0);
         return new double[]{best.level(), best.x(), best.z()};
+    }
+
+    /** 광란 때 새로 나오는 인형 자리: 자기 층 후보 중 사람들에게서 가장 멀고 눈에 안 띄는 곳 */
+    private double[] farSpawnFor(EscapeMap.ChaserSpawn sp, Map<Integer, FpsState> last) {
+        List<double[]> cands = new ArrayList<>();
+        cands.add(new double[]{sp.x(), sp.z()});
+        for (EscapeMap.DoctorSpawn d : map.doctorSpawns()) {
+            if (d.level() == sp.level()) cands.add(new double[]{d.x(), d.z()});
+        }
+        double[] best = cands.get(0);
+        double bestScore = -Double.MAX_VALUE;
+        for (double[] c : cands) {
+            double nearest = 1e9;
+            boolean seen = false;
+            for (FpsState s : last.values()) {
+                if (EscapeMap.levelOf(s.y()) != sp.level()) continue;
+                nearest = Math.min(nearest, Math.hypot(s.x() - c[0], s.z() - c[1]));
+                if (map.lineOfSight(sp.level(), c[0], c[1], s.x(), s.z(), false)) seen = true;
+            }
+            double score = Math.min(nearest, 30) - (seen ? 20 : 0);
+            if (score > bestScore) {
+                bestScore = score;
+                best = c;
+            }
+        }
+        return new double[]{sp.level(), best[0], best[1]};
     }
 
     // ==================================================================
@@ -332,9 +370,34 @@ final class EscapeChase {
         }
     }
 
-    /** 박사: 열쇠 든 사람(없으면 가장 가까운 사람)을 보든 안 보든 쫓는다. 층이 달라도 계단으로 */
+    /**
+     * 박사: 열쇠 든 사람(없으면 가장 가까운 사람)을 보든 안 보든 쫓는다. 층이 달라도 계단으로.
+     * 협동: 다른 사람이 가까이서 눈에 띄면 잠깐 그 사람에게 꾀인다 (DOCTOR_LURE_*).
+     */
     private void thinkDoctor(Chaser c, long now, Map<Integer, FpsState> last, Set<Integer> inside) {
         int target = inside.contains(keyHolder) && last.get(keyHolder) != null ? keyHolder : 0;
+        if (target != 0) {
+            if (c.lureTarget != 0 && (now >= c.lureUntilMs || !inside.contains(c.lureTarget) || last.get(c.lureTarget) == null)) {
+                c.lureTarget = 0;
+            }
+            if (c.lureTarget == 0) {
+                FpsState holder = last.get(keyHolder);
+                double holderD = Math.hypot(holder.x() - c.x, holder.z() - c.z) + Math.abs(holder.y() - c.y) * 4;
+                for (int pid : inside) {
+                    if (pid == keyHolder) continue;
+                    FpsState s = last.get(pid);
+                    if (s == null || EscapeMap.levelOf(s.y()) != c.level()) continue;
+                    double d = Math.hypot(s.x() - c.x, s.z() - c.z);
+                    if (d <= EscapeRules.DOCTOR_LURE_M && d < holderD && map.lineOfSight(c.level(), c.x, c.z, s.x(), s.z(), false)) {
+                        c.lureTarget = pid;
+                        c.lureUntilMs = now + EscapeRules.DOCTOR_LURE_MS;
+                        c.repathAtMs = 0;
+                        break;
+                    }
+                }
+            }
+            if (c.lureTarget != 0) target = c.lureTarget;
+        }
         if (target == 0) {
             double best = Double.MAX_VALUE;
             for (int pid : inside) {
@@ -420,7 +483,7 @@ final class EscapeChase {
                 FpsState s = last.get(pid);
                 if (s == null || EscapeMap.inExitZone(s.x(), s.y(), s.z())) continue;
                 if (Math.abs(s.y() - c.y) > 1.2) continue;
-                if (Math.hypot(s.x() - c.x, s.z() - c.z) <= EscapeRules.CATCH_RADIUS) return new Event(pid);
+                if (Math.hypot(s.x() - c.x, s.z() - c.z) <= EscapeRules.CATCH_RADIUS) return new Event(pid, c.spawn.kind());
             }
         }
         return null;

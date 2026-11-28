@@ -32,33 +32,33 @@ class FpsPhysicsTest {
 
     @Test
     void wallStopsBodyAtItsSurface() {
-        // 홀 서쪽 벽(x = 1.0) 쪽으로 걷는다 (z 13 줄은 소품 없음)
-        FpsPhysics.Body b = new FpsPhysics.Body(3.0, 0, 13.5);
+        // 홀 서쪽 벽(x = 14) 쪽으로 걷는다 (z 27 줄은 탁자·의자 사이라 비어 있음)
+        FpsPhysics.Body b = new FpsPhysics.Body(16.0, 0, 27.0);
         walk(b, -1, 0, EscapeRules.WALK_SPEED, 2, false);
-        assertEquals(1.0 + R, b.x, 1e-3);
-        assertEquals(13.5, b.z, 1e-9);
+        assertEquals(14.0 + R, b.x, 1e-3);
+        assertEquals(27.0, b.z, 1e-9);
     }
 
     @Test
     void slidesAlongWallWhenWalkingDiagonally() {
-        FpsPhysics.Body b = new FpsPhysics.Body(2.0, 0, 13.5);
+        FpsPhysics.Body b = new FpsPhysics.Body(15.0, 0, 27.0);
         walk(b, -1, 1, EscapeRules.WALK_SPEED, 0.6, false);
-        assertEquals(1.0 + R, b.x, 1e-3);
-        assertTrue(b.z > 14.2, "벽을 따라 z 쪽으로 미끄러짐: " + b.z);
+        assertEquals(14.0 + R, b.x, 1e-3);
+        assertTrue(b.z > 27.7, "벽을 따라 z 쪽으로 미끄러짐: " + b.z);
     }
 
     @Test
     void propsBlockButRoomStaysWalkable() {
-        // 홀 가운데 탁자 (x 9~11, z 15~16) 에 북쪽에서 부딪친다
-        FpsPhysics.Body b = new FpsPhysics.Body(10.0, 0, 13.0);
+        // 홀 탁자 (x 21.5~23.5, z 24.5~25.5) 북쪽 의자(z 23.83~) 에 부딪친다
+        FpsPhysics.Body b = new FpsPhysics.Body(22.5, 0, 22.6);
         walk(b, 0, 1, EscapeRules.WALK_SPEED, 2, false);
-        assertTrue(b.z <= 15.0 - 0.22 - R + 1e-3 + 0.01, "의자·탁자 앞에서 멈춤: " + b.z);
-        assertTrue(b.z > 13.5, "그 앞까지는 감");
+        assertEquals(24.05 - 0.22 - R - FpsPhysics.EPS, b.z, 1e-3, "의자 앞에서 멈춤");
+        assertTrue(b.z > 22.9, "그 앞까지는 감");
     }
 
     @Test
     void closedExitDoorBlocksAndOpenDoorLetsThrough() {
-        FpsPhysics.Body b = new FpsPhysics.Body(41.5, 0, 12.0);
+        FpsPhysics.Body b = new FpsPhysics.Body(EscapeMap.DOOR_CX - 1.5, 0, EscapeMap.doorZ());
         walk(b, 1, 0, EscapeRules.WALK_SPEED, 2, false);
         assertEquals(EscapeMap.DOOR_CX - R, b.x, 1e-3, "잠긴 문 앞에서 멈춤");
         walk(b, 1, 0, EscapeRules.WALK_SPEED, 3, true);
@@ -100,17 +100,17 @@ class FpsPhysicsTest {
 
     @Test
     void bigStepDoesNotTunnelThroughWalls() {
-        FpsPhysics.Body b = new FpsPhysics.Body(3.0, 0, 13.5);
+        FpsPhysics.Body b = new FpsPhysics.Body(16.0, 0, 27.0);
         FpsPhysics.move(map, b, -10, 0, false); // 렉으로 한 번에 10 m
-        assertEquals(1.0 + R, b.x, 1e-3);
+        assertEquals(14.0 + R, b.x, 1e-3);
     }
 
     @Test
     void basementIsNotBlockedByFirstFloorWallsAbove() {
-        // 지하 인형 창고 (x 8~30) 위는 1층 홀·벽이 섞여 있다. 지하에서는 지하 격자만 본다
-        FpsPhysics.Body b = new FpsPhysics.Body(19.0, EscapeMap.B1_FLOOR, 17.5);
+        // 지하 인형 창고 북쪽 통로(z 8~10) 위는 1층 파티룸 벽·막다른 복도가 섞여 있다. 지하에서는 지하 격자만 본다
+        FpsPhysics.Body b = new FpsPhysics.Body(23.0, EscapeMap.B1_FLOOR, 9.0);
         walk(b, 1, 0, EscapeRules.WALK_SPEED, 1.5, false);
-        assertTrue(b.x > 22, "1층 벽(x=20) 아래를 지나감: " + b.x);
+        assertTrue(b.x > 26.5, "1층 벽(x=23·27) 아래를 지나감: " + b.x);
         assertEquals(EscapeMap.B1_FLOOR, b.y, 1e-9);
     }
 }

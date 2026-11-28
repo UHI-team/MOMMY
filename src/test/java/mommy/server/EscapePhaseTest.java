@@ -330,8 +330,8 @@ class EscapePhaseTest {
         phase.tick(t);
         t += EscapeRules.CHASE_GRACE_MS;
         for (int i = 0; i < 100; i++) {
-            at(MOM, 19.0, EscapeMap.F1_FLOOR, 18.0); // 1층 홀, 지하 인형 창고 바로 위
-            at(DAD, 19.0, EscapeMap.F1_FLOOR, 19.0);
+            at(MOM, 35.0, EscapeMap.F1_FLOOR, 13.5); // 1층 북쪽 복도, 지하 인형 창고 바로 위
+            at(DAD, 40.0, EscapeMap.F1_FLOOR, 13.5);
             t += 100;
             phase.tick(t);
         }
@@ -343,22 +343,22 @@ class EscapePhaseTest {
     @Test
     void doctorPathUsesStairsBetweenFloors() {
         EscapeChase chase = phase.chase();
-        List<int[]> path = chase.findPath(EscapeMap.F1, 38.5, 6.5, EscapeMap.B1, 13.5, 33.5, true); // 사장실 → 지하 작업실
+        List<int[]> path = chase.findPath(EscapeMap.F1, 49.5, 7.5, EscapeMap.B1, 13.5, 33.5, true); // 박사 방 → 지하 작업실
         assertFalse(path.isEmpty());
         assertTrue(path.stream().anyMatch(c -> EscapeMap.get().zone(c[0], c[1], c[2]) == EscapeMap.Zone.STAIR), "계단을 지난다");
         assertEquals(EscapeMap.B1, path.get(path.size() - 1)[0]);
         // 인형은 계단을 못 써서 길이 없다
-        assertTrue(chase.findPath(EscapeMap.F1, 38.5, 6.5, EscapeMap.B1, 13.5, 33.5, false).isEmpty());
+        assertTrue(chase.findPath(EscapeMap.F1, 49.5, 7.5, EscapeMap.B1, 13.5, 33.5, false).isEmpty());
     }
 
     @Test
     void pathFindingGoesAroundWalls() {
         EscapeChase chase = phase.chase();
-        List<int[]> path = chase.findPath(EscapeMap.F1, 38.5, 6.5, EscapeMap.F1, 10.5, 20.5, false); // 사장실 → 홀
+        List<int[]> path = chase.findPath(EscapeMap.F1, 49.5, 7.5, EscapeMap.F1, 20.5, 30.5, false); // 박사 방 → 홀
         assertFalse(path.isEmpty());
         for (int[] c : path) assertTrue(chase.isFree(c[0], c[1], c[2]));
         int[] last = path.get(path.size() - 1);
-        assertTrue(Math.abs(last[1] - 10) <= 2 && Math.abs(last[2] - 20) <= 2);
+        assertTrue(Math.abs(last[1] - 20) <= 2 && Math.abs(last[2] - 30) <= 2);
     }
 
     private void openDoorByMom() {

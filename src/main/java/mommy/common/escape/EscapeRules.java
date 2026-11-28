@@ -59,9 +59,15 @@ public final class EscapeRules {
     /** 광란 때 인형: 돌아다니는·쫓는 빠르기 (m/s), 알아채는 거리 (m). 걷는 사람(3.0)과 비슷하게 */
     public static final double FRENZY_WANDER_SPEED = 1.8, FRENZY_CHASE_SPEED = 2.9, FRENZY_SIGHT_M = 14.0;
     /** 해피 박사 빠르기 (m/s): 걷는 사람보다 빠르고 달리는 사람(5.2)보다 느리다. 멈칫했다 튀어나가기를 되풀이 */
-    public static final double DOCTOR_SPEED = 3.7;
+    public static final double DOCTOR_SPEED = 4.3;
+    /**
+     * 협동: 열쇠를 안 든 사람이 박사 DOCTOR_LURE_M 안에서 눈에 띄면(벽에 안 가림, 열쇠 든 사람보다 가까움)
+     * 박사가 DOCTOR_LURE_MS 동안 그 사람을 쫓는다 → 한 사람이 꾀어내는 동안 열쇠 든 사람이 빠져나간다.
+     */
+    public static final double DOCTOR_LURE_M = 6.0;
+    public static final int DOCTOR_LURE_MS = 3500;
     /** 해피 박사가 나타나는 곳: 열쇠 든 사람에게서 길로 이만큼 떨어진 곳을 고른다 (칸) */
-    public static final int DOCTOR_SPAWN_MIN_CELLS = 12, DOCTOR_SPAWN_MAX_CELLS = 24;
+    public static final int DOCTOR_SPAWN_MIN_CELLS = 10, DOCTOR_SPAWN_MAX_CELLS = 20;
     /** 인형이 쫓다가 이 시간 동안 못 보면 포기 (ms) */
     public static final int LOSE_SIGHT_MS = 4500;
     /** 잡힌 뒤 점프스케어를 보여 주는 시간 (ms). 이 동안과 그 뒤 잠깐은 아무도 다시 잡히지 않는다 */

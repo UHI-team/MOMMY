@@ -6,9 +6,9 @@ import java.util.Collections;
 import java.util.List;
 
 /**
- * 3D 탈출 맵: 문을 닫고 갇힌 낡은 "해피 피자" 건물 (1층 + 계단으로 내려가는 지하).
+ * 3D 탈출 맵: 문을 닫고 갇힌 낡은 "해피 피자" 건물 (1층 + 계단으로 내려가는 지하). 방·복도가 얽히고 막다른 길이 있다.
  *
- * 서버(열쇠·문·출구 판정, 2단계 인형 길찾기)와 클라이언트(충돌·화면)가 같은 이 데이터를 쓴다.
+ * 서버(열쇠·문·출구 판정, 인형 길찾기)와 클라이언트(충돌·화면)가 같은 이 데이터를 쓴다.
  * 그림 정보(소품 재질, 전등)도 들어 있지만 서버는 읽지 않는다.
  *
  * 격자: 한 칸 = 1 m. 칸 (cx, cz) 는 x ∈ [cx, cx+1), z ∈ [cz, cz+1).
@@ -18,15 +18,17 @@ import java.util.List;
  *   (그림은 계단 모양으로 그리지만 몸은 비탈을 따라 부드럽게 오르내린다).
  *   몸의 y 가 LEVEL_SPLIT_Y(-1.8)보다 위면 1층 격자, 아래면 지하 격자로 충돌을 본다.
  *
- *   1층 (북쪽이 위)                                   지하
- *   ┌놀이방┬파티룸┐┌주방────┬사장실──┐               (식당 홀 아래) ┌인형 창고─────┐┌전기실┐
- *   ├─  ──┴─  ──┤├─  ─────┴── ──────┤                               └─  ─────  ─┘└─ ─┘
- *   │  식당 홀    ╞═════ 복도 ══════════[출구문]=골목(출구 구역)       ═════ 지하 복도 ══════╗(계단 아래)
- *   │            │┌창고┐┌화장실┐┌계단참┐                             ┌작업실┐┌냉동 창고┐┌보일러실┐
- *   │ (시작)      │└────┘└─────┘│계단↓ │
- *   └──[정문]────┘              └──────┘
+ *   1층 (북쪽이 위, x 0~71)
+ *     파티룸2 │막다른│ 상자 미로 창고 │ 박사 방 │화장실
+ *   ══════════ 북쪽 긴 복도 ═══════════════════════╗ 계단참
+ *   파티룸1   ┃무대(무대 뒤 문)┃            ┌주방─┐ ║계단↓ ║직원
+ *   놀이방    ┃   큰 식당 홀    ┃──────────┤     ├─휴게실[출구 문]= 뒷골목(출구 구역)
+ *             ┗━━ 입구 로비(정문, 시작) ━━┛
+ *   지하: 고리 모양 복도(큰 복도 ↔ 서쪽·가운데 세로 복도 ↔ 남쪽 복도), 선반 미로 인형 창고, 박사의 작업실,
+ *         냉동 창고, 보일러실, 전기실, 서쪽 막다른 굴과 골방. 계단 아래는 큰 복도 동쪽 끝.
  *
- * 열쇠 후보 자리 8곳(KeySpot), 잠긴 출구 문 하나(동쪽 복도 끝), 문 밖 골목이 출구 구역이다.
+ * 열쇠 후보 13곳(KeySpot, 1층 7·지하 6), 잠긴 출구 문 하나(직원 휴게실 동쪽 벽), 문 밖 뒷골목이 출구 구역이다.
+ * 탈출 길은 둘: 홀 → 주방 → 휴게실, 또는 북쪽 복도 → 계단참 옆 직원 통로 → 휴게실.
  *
  * 담당: 허윤(맵·화면) / 이성수(서버가 쓰는 열쇠·문·출구 자리)
  */
@@ -37,7 +39,7 @@ public final class EscapeMap {
     // ==================================================================
 
     /** 격자 크기 (칸) */
-    public static final int W = 52, H = 40;
+    public static final int W = 72, H = 48;
     /** 층 번호 */
     public static final int F1 = 0, B1 = 1;
     public static final double F1_FLOOR = 0.0, F1_CEIL = 3.0;
@@ -52,7 +54,8 @@ public final class EscapeMap {
     /** 칸의 구역 (바닥·벽 그림과 방 이름) */
     public enum Zone {
         SOLID("벽"),
-        HALL("식당 홀"), PLAY("놀이방"), PARTY("파티룸"), KITCHEN("주방"), OFFICE("사장실"),
+        HALL("식당 홀"), LOBBY("입구 로비"), STAGE("무대"), PLAY("놀이방"), PARTY("파티룸"), KITCHEN("주방"), OFFICE("박사 방"),
+        STAFF("직원 통로"),
         CORRIDOR("복도"), STORAGE("창고"), RESTROOM("화장실"), STAIR("계단"), DOOR("출구 문"), OUTSIDE("뒷골목"),
         B_CORRIDOR("지하 복도"), DOLLROOM("인형 창고"), WORKSHOP("박사의 작업실"), FREEZER("냉동 창고"),
         BOILER("보일러실"), ELECTRIC("전기실");
@@ -167,28 +170,33 @@ public final class EscapeMap {
     private final List<KeySpot> keySpots = new ArrayList<>();
     private final List<DecorDoll> dolls = new ArrayList<>();
     private final List<ChaserSpawn> chasers = List.of(
-            new ChaserSpawn(1, "DOCTOR", F1, 38.5, 6.5, List.of(Zone.values()), true),
-            new ChaserSpawn(2, "RABBIT", F1, 16.0, 7.5, List.of(Zone.PARTY, Zone.PLAY, Zone.HALL), false),
-            new ChaserSpawn(3, "PORCELAIN", B1, 19.0, 17.5, List.of(Zone.DOLLROOM, Zone.B_CORRIDOR), false),
-            new ChaserSpawn(4, "SLICE", B1, 13.0, 31.5, List.of(Zone.WORKSHOP, Zone.FREEZER, Zone.B_CORRIDOR, Zone.BOILER), false),
-            new ChaserSpawn(5, "ROLYPOLY", F1, 30.0, 12.0, List.of(Zone.CORRIDOR, Zone.KITCHEN, Zone.OFFICE, Zone.STORAGE, Zone.RESTROOM), true),
-            new ChaserSpawn(6, "RABBIT", B1, 35.0, 27.5, List.of(Zone.B_CORRIDOR, Zone.BOILER, Zone.ELECTRIC, Zone.FREEZER), true),
-            new ChaserSpawn(7, "PORCELAIN", F1, 8.0, 23.5, List.of(Zone.HALL, Zone.PLAY, Zone.PARTY), true));
+            new ChaserSpawn(1, "DOCTOR", F1, 49.5, 7.5, List.of(Zone.values()), true),
+            new ChaserSpawn(2, "RABBIT", F1, 31.5, 20.8, List.of(Zone.HALL, Zone.STAGE, Zone.PLAY, Zone.PARTY, Zone.LOBBY), false),
+            new ChaserSpawn(3, "PORCELAIN", B1, 35.5, 24.0, List.of(Zone.DOLLROOM), false),
+            new ChaserSpawn(4, "SLICE", B1, 6.5, 31.5, List.of(Zone.WORKSHOP, Zone.FREEZER, Zone.B_CORRIDOR), false),
+            new ChaserSpawn(5, "ROLYPOLY", F1, 30.5, 3.5, List.of(Zone.CORRIDOR, Zone.STORAGE, Zone.KITCHEN, Zone.OFFICE, Zone.RESTROOM), true),
+            new ChaserSpawn(6, "RABBIT", B1, 57.5, 40.5, List.of(Zone.B_CORRIDOR, Zone.BOILER, Zone.ELECTRIC, Zone.FREEZER), true),
+            new ChaserSpawn(7, "PORCELAIN", F1, 16.5, 3.5, List.of(Zone.HALL, Zone.PLAY, Zone.PARTY, Zone.LOBBY, Zone.STAGE), true),
+            new ChaserSpawn(8, "SLICE", B1, 23.5, 9.0, List.of(Zone.DOLLROOM, Zone.B_CORRIDOR), true));
     private final List<DoctorSpawn> doctorSpawns = List.of(
-            new DoctorSpawn(F1, 38.5, 6.5), new DoctorSpawn(F1, 26.5, 8.2), new DoctorSpawn(F1, 16.0, 7.5),
-            new DoctorSpawn(F1, 2.5, 12.5), new DoctorSpawn(F1, 24.5, 17.5), new DoctorSpawn(F1, 40.5, 15.0),
-            new DoctorSpawn(B1, 13.0, 31.5), new DoctorSpawn(B1, 39.0, 31.5), new DoctorSpawn(B1, 25.5, 31.0),
-            new DoctorSpawn(B1, 19.0, 17.5), new DoctorSpawn(B1, 9.5, 27.5));
-    private final Stair stair = new Stair(38, 17, 39, 26, F1_FLOOR, B1_FLOOR);
+            new DoctorSpawn(F1, 49.5, 7.5), new DoctorSpawn(F1, 39.5, 3.5), new DoctorSpawn(F1, 16.5, 3.5),
+            new DoctorSpawn(F1, 3.5, 17.5), new DoctorSpawn(F1, 3.5, 34.5), new DoctorSpawn(F1, 15.5, 36.5),
+            new DoctorSpawn(F1, 41.5, 36.5), new DoctorSpawn(F1, 54.5, 19.5), new DoctorSpawn(F1, 4.5, 13.5),
+            new DoctorSpawn(F1, 25.5, 5.5), new DoctorSpawn(F1, 59.5, 4.5), new DoctorSpawn(F1, 26.5, 44.5),
+            new DoctorSpawn(B1, 5.5, 37.5), new DoctorSpawn(B1, 8.5, 11.5), new DoctorSpawn(B1, 23.5, 9.0),
+            new DoctorSpawn(B1, 47.5, 9.0), new DoctorSpawn(B1, 22.5, 36.5), new DoctorSpawn(B1, 59.5, 41.5),
+            new DoctorSpawn(B1, 44.5, 41.5), new DoctorSpawn(B1, 54.5, 20.5), new DoctorSpawn(B1, 29.5, 39.5),
+            new DoctorSpawn(B1, 18.5, 27.5));
+    private final Stair stair = new Stair(58, 17, 59, 26, F1_FLOOR, B1_FLOOR);
 
     /** 출구 문 칸 (1층) */
-    public static final int DOOR_CX = 43, DOOR_CZ0 = 11, DOOR_CZ1 = 12;
+    public static final int DOOR_CX = 62, DOOR_CZ0 = 32, DOOR_CZ1 = 33;
     /** 출구 문 높이 (m) */
     public static final double DOOR_H = 2.4;
     /** 출구 구역: 문 밖 골목. 여기에 들어가면 "밖으로 나옴" */
-    public static final Box EXIT_ZONE = new Box(45.2, -1.0, 6.0, 51.0, 5.0, 18.0);
+    public static final Box EXIT_ZONE = new Box(64.2, -1.0, 26.0, 71.0, 5.0, 40.0);
     /** 시작 자리 (정문 안쪽, 식당 홀) 와 처음 보는 방향 (북쪽) */
-    public static final double START_X = 10.0, START_Z = 26.6, START_YAW = 0;
+    public static final double START_X = 32.0, START_Z = 43.6, START_YAW = 0;
 
     private static EscapeMap instance;
 
@@ -465,6 +473,12 @@ public final class EscapeMap {
      */
     private void shelf(double x0, double z0, double x1, double z1, int levels, double h, Surface s, int level,
                        int dollSeed, int... dollsFacing) {
+        shelf(x0, z0, x1, z1, levels, h, s, level, 0.55, 2, dollSeed, dollsFacing);
+    }
+
+    /** dollGap = 인형 간격 (m), maxDollLevels = 인형을 앉힐 단 수 (아래에서 두 번째 단부터) */
+    private void shelf(double x0, double z0, double x1, double z1, int levels, double h, Surface s, int level,
+                       double dollGap, int maxDollLevels, int dollSeed, int... dollsFacing) {
         double y = floorOf(level);
         double post = 0.06;
         // 기둥 넷
@@ -478,14 +492,16 @@ public final class EscapeMap {
             part(s, x0, by - 0.03, z0, x1, by, z1);
             // 인형은 맨 아래·맨 위 단을 빼고 앉힌다 (너무 많으면 그리기가 무거워짐)
             if (dollsFacing.length == 0 || i == levels - 1 || (i == 0 && levels > 3)) continue;
+            int firstDollLevel = levels > 3 ? 1 : 0;
+            if (i - firstDollLevel >= maxDollLevels) continue;
             boolean alongX = (x1 - x0) >= (z1 - z0);
             double len = alongX ? (x1 - x0) : (z1 - z0);
-            int count = (int) Math.floor((len - 0.2) / 0.55);
+            int count = (int) Math.floor((len - 0.2) / dollGap);
             for (int f : dollsFacing) {
                 for (int k = 0; k < count; k++) {
                     int seed = dollSeed + i * 7 + k * 3 + f;
                     if (Math.floorMod(seed * 31 + 7, 4) == 0) continue; // 빈자리도 조금
-                    double t = 0.35 + k * 0.55;
+                    double t = 0.35 + k * dollGap;
                     double px = alongX ? x0 + t : (f == 1 ? (x0 + x1) / 2 + 0.12 : (x0 + x1) / 2 - 0.12);
                     double pz = alongX ? (f == 2 ? (z0 + z1) / 2 + 0.12 : (z0 + z1) / 2 - 0.12) : z0 + t;
                     dolls.add(new DecorDoll(px, by, pz, f, Math.floorMod(seed, 4), 0.85 + Math.floorMod(seed, 3) * 0.08));
@@ -507,220 +523,341 @@ public final class EscapeMap {
     }
 
     // ==================================================================
-    // 1층
+    // 1층: 로비 → 큰 식당 홀 → 무대 / 북쪽 긴 복도에 방들 / 동쪽 주방·직원 통로·휴게실(출구)
     // ==================================================================
 
     private void buildFirstFloor() {
         final int L = F1;
+        buildingLevel = F1;
         // ---- 방 파기 ----
-        carve(L, 1, 11, 19, 28, Zone.HALL);
-        carve(L, 1, 1, 9, 9, Zone.PLAY);
-        doorway(L, 4, 10, 5, 10, Zone.PLAY);
-        carve(L, 11, 1, 19, 9, Zone.PARTY);
-        doorway(L, 14, 10, 15, 10, Zone.PARTY);
-        carve(L, 21, 11, 42, 12, Zone.CORRIDOR);
-        doorway(L, 20, 11, 20, 12, Zone.CORRIDOR);
-        carve(L, 21, 1, 31, 9, Zone.KITCHEN);
-        doorway(L, 24, 10, 25, 10, Zone.KITCHEN);
-        carve(L, 33, 1, 42, 9, Zone.OFFICE);
-        doorway(L, 37, 10, 37, 10, Zone.OFFICE);
-        carve(L, 21, 14, 28, 21, Zone.STORAGE);
-        doorway(L, 23, 13, 24, 13, Zone.STORAGE);
-        carve(L, 30, 14, 35, 21, Zone.RESTROOM);
-        doorway(L, 32, 13, 32, 13, Zone.RESTROOM);
-        carve(L, 37, 14, 42, 16, Zone.CORRIDOR);
-        doorway(L, 38, 13, 41, 13, Zone.CORRIDOR);
+        carve(L, 25, 39, 38, 45, Zone.LOBBY);
+        doorway(L, 28, 38, 35, 38, Zone.LOBBY);         // 로비 → 홀 (넓은 입구)
+        carve(L, 14, 22, 42, 37, Zone.HALL);
+        carve(L, 22, 16, 34, 21, Zone.STAGE);           // 홀 북쪽에 붙은 무대
+        doorway(L, 28, 15, 29, 15, Zone.STAGE);         // 무대 뒤 문 → 복도
+        carve(L, 2, 13, 61, 14, Zone.CORRIDOR);         // 북쪽 긴 복도
+        carve(L, 2, 16, 12, 23, Zone.PARTY);            // 파티룸 1
+        doorway(L, 13, 22, 13, 23, Zone.PARTY);
+        doorway(L, 7, 15, 7, 15, Zone.PARTY);
+        carve(L, 2, 26, 12, 36, Zone.PLAY);
+        doorway(L, 13, 30, 13, 31, Zone.PLAY);
+        carve(L, 14, 2, 22, 11, Zone.PARTY);            // 파티룸 2
+        doorway(L, 18, 12, 18, 12, Zone.PARTY);
+        carve(L, 25, 4, 26, 12, Zone.CORRIDOR);         // 막다른 복도 (끝에 인형 진열장)
+        carve(L, 29, 2, 41, 11, Zone.STORAGE);          // 상자 미로 창고
+        doorway(L, 34, 12, 35, 12, Zone.STORAGE);
+        carve(L, 44, 2, 54, 11, Zone.OFFICE);           // 박사 방
+        doorway(L, 49, 12, 49, 12, Zone.OFFICE);
+        carve(L, 57, 2, 61, 11, Zone.RESTROOM);
+        doorway(L, 58, 12, 58, 12, Zone.RESTROOM);
+        carve(L, 45, 18, 55, 30, Zone.KITCHEN);
+        doorway(L, 43, 24, 44, 25, Zone.KITCHEN);       // 홀 → 주방
+        doorway(L, 50, 15, 50, 17, Zone.KITCHEN);       // 복도 → 주방 (좁은 길)
+        carve(L, 57, 15, 61, 16, Zone.CORRIDOR);        // 계단참
+        carve(L, 61, 17, 61, 27, Zone.STAFF);           // 직원 통로 (계단 옆 좁은 길)
+        carve(L, 57, 28, 61, 37, Zone.STAFF);           // 직원 휴게실 (출구 문)
+        doorway(L, 56, 29, 56, 29, Zone.STAFF);         // 주방 → 휴게실
         for (int z = DOOR_CZ0; z <= DOOR_CZ1; z++) zones[L][z][DOOR_CX] = Zone.DOOR;
-        carve(L, 44, 6, 50, 17, Zone.OUTSIDE);
+        carve(L, 63, 26, 70, 39, Zone.OUTSIDE);
 
-        // ---- 식당 홀: 파티 탁자 여섯, 오락기, 경품 진열대, 간판 ----
-        for (int row = 0; row < 2; row++) {
-            for (int col = 0; col < 3; col++) {
-                double cx = 5 + col * 5, cz = 15.5 + row * 5;
+        // ---- 입구 로비: 오락기, 경품 계산대·진열장, 정문 ----
+        for (int i = 0; i < 3; i++) {
+            double z0 = 40.3 + i * 1.4;
+            block(Surface.PLASTIC_BLUE, 25.0, 0, z0, 25.8, 1.8, z0 + 1.0);
+            part(Surface.SCREEN_GLOW, 1, 25.8, 1.05, z0 + 0.15, 25.84, 1.55, z0 + 0.85);
+        }
+        block(Surface.DARK_WOOD, 35.4, 0, 41.0, 36.2, 1.0, 45.0);
+        shelf(38.25, 40.6, 38.95, 45.6, 4, 2.2, Surface.DARK_WOOD, L, 3, 3);
+        part(Surface.DOOR_WOOD, 0, 30.5, 0, 46.0 - 0.08, 33.5, 2.4, 46.0);
+        part(Surface.CHAIN, 31.6, 1.0, 45.86, 32.4, 1.2, 45.92);
+        sign(Surface.BANNER_PIZZA, 2, 28.2, 2.35, 39.0, 35.8, 2.95, 39.06);
+        bulb(31.5, 42.0, L, Surface.BULB_WARM, 0xffa060, 0.65, 7.5);
+
+        // ---- 식당 홀: 파티 탁자 열(가운데 길은 비움), 오락기, 장식 줄 ----
+        double[] cols = {17.5, 22.5, 27.0, 37.0, 41.0};
+        double[] rows = {25.0, 29.5, 34.0};
+        for (int r = 0; r < rows.length; r++) {
+            for (int c = 0; c < cols.length; c++) {
+                double cx = cols[c], cz = rows[r];
+                if (cx > 40 && cz < 26) continue; // 주방 문 앞은 비움
                 table(cx - 1.0, cz - 0.5, cx + 1.0, cz + 0.5, 0.75, Surface.TABLECLOTH, Surface.METAL, L);
-                Surface cs = (row + col) % 2 == 0 ? Surface.PLASTIC_RED : Surface.PLASTIC_YELLOW;
+                Surface cs = (r + c) % 2 == 0 ? Surface.PLASTIC_RED : Surface.PLASTIC_YELLOW;
                 chair(cx - 0.5, cz - 0.95, 0, cs, L);
                 chair(cx + 0.5, cz - 0.95, 0, cs, L);
                 chair(cx - 0.5, cz + 0.95, 2, cs, L);
-                if (!(row == 1 && col == 1)) chair(cx + 0.5, cz + 0.95, 2, cs, L); // 하나는 넘어져 사라진 자리
+                if ((r * 7 + c) % 4 != 0) chair(cx + 0.5, cz + 0.95, 2, cs, L);
             }
         }
-        // 오락기 셋 (서쪽 벽, 화면이 동쪽을 봄)
         for (int i = 0; i < 3; i++) {
-            double z0 = 22.0 + i * 1.3;
-            block(Surface.PLASTIC_BLUE, 1.0, 0, z0, 1.8, 1.8, z0 + 1.0);
-            part(Surface.SCREEN_GLOW, 1, 1.8, 1.05, z0 + 0.15, 1.84, 1.55, z0 + 0.85);
+            double z0 = 33.0 + i * 1.3;
+            block(Surface.PLASTIC_BLUE, 14.0, 0, z0, 14.8, 1.8, z0 + 1.0);
+            part(Surface.SCREEN_GLOW, 1, 14.8, 1.05, z0 + 0.15, 14.84, 1.55, z0 + 0.85);
         }
-        // 경품 진열대 (정문 동쪽) + 뒤 선반의 경품 인형
-        block(Surface.DARK_WOOD, 14.0, 0, 25.2, 19.0, 1.0, 26.0);
-        shelf(14.2, 27.8, 19.0, 28.9, 4, 2.2, Surface.DARK_WOOD, L, 3, 0);
-        // 간판 (홀 북쪽 벽)
-        sign(Surface.BANNER_PIZZA, 2, 7.0, 2.0, 11.0, 13.0, 2.7, 11.06);
-        // 정문 (안에서 잠김, 사슬)
-        part(Surface.DOOR_WOOD, 0, 9.0, 0, 29.0 - 0.08, 11.0, 2.4, 29.0);
-        part(Surface.CHAIN, 9.6, 1.0, 28.86, 10.4, 1.2, 28.92);
-        lamp(6, 2.4, 17.5, 0xffb070, 0.75, 7.5);
-        bulb(14, 23, L, Surface.BULB_WARM, 0xffa060, 0.85, 8.0);
-        bulb(5, 26, L, Surface.BULB_WARM, 0xff9a50, 0.55, 5.5);
-        part(Surface.BULB_WARM, 5.9, 2.65, 17.4, 6.1, 2.85, 17.6); // 위 lamp(6,..17.5) 의 전구
-        part(Surface.BLACK, 5.98, 2.85, 17.48, 6.02, 3.0, 17.52);
-
-        // ---- 놀이방: 공 풀장, 장난감 상자, 큰 곰 인형 ----
-        block(Surface.PLASTIC_BLUE, 1.0, 0, 1.0, 5.2, 0.55, 4.6);
-        part(Surface.BALLS, 1.15, 0.55, 1.15, 5.05, 0.58, 4.45);
-        block(Surface.PLASTIC_YELLOW, 7.0, 0, 1.2, 8.8, 0.5, 2.4);
-        dolls.add(new DecorDoll(2.0, 0, 8.4, 2, 1, 2.6)); // 큰 곰 인형이 들어오는 사람을 본다
-        dolls.add(new DecorDoll(8.4, 0, 7.6, 3, 2, 1.4));
-        solid(1.4, 0, 7.8, 2.6, 1.3, 9.0);
-        bulb(5, 5.5, L, Surface.BULB_COLD, 0x7080ff, 0.45, 6.0);
-
-        // ---- 파티룸: 긴 탁자, 생일 현수막 ----
-        table(12.5, 4.0, 18.5, 5.4, 0.75, Surface.TABLECLOTH, Surface.METAL, L);
-        for (int i = 0; i < 5; i++) {
-            chair(13.2 + i * 1.2, 3.4, 0, Surface.PLASTIC_GREEN, L);
-            if (i != 2) chair(13.2 + i * 1.2, 6.0, 2, Surface.PLASTIC_GREEN, L);
+        Surface[] flags = {Surface.PLASTIC_RED, Surface.PLASTIC_YELLOW, Surface.PLASTIC_BLUE, Surface.PLASTIC_GREEN};
+        for (double fz : new double[]{27.0, 32.0}) { // 장식 줄 (깃발)
+            part(Surface.BLACK, 14.2, 2.68, fz - 0.01, 42.8, 2.7, fz + 0.01);
+            int k = 0;
+            for (double fx = 14.6; fx < 42.6; fx += 0.7) {
+                part(flags[k++ % 4], fx - 0.14, 2.42, fz - 0.01, fx + 0.14, 2.68, fz + 0.01);
+            }
         }
-        dolls.add(new DecorDoll(15.6, 0.75, 4.7, 2, 0, 1.0)); // 탁자 위에 앉은 인형 (생일 주인공 자리)
-        sign(Surface.BANNER_BIRTHDAY, 2, 12.5, 2.0, 1.0, 18.5, 2.6, 1.06);
-        bulb(15.5, 5, L, Surface.BULB_RED, 0xff5a5a, 0.6, 6.5);
+        sign(Surface.POSTER, 0, 19.5, 1.3, 37.96, 20.6, 2.2, 38.0);
+        bulb(18.5, 27.5, L, Surface.BULB_WARM, 0xffa060, 0.6, 8.0);
+        bulb(31.5, 30.5, L, Surface.BULB_WARM, 0xffb070, 0.5, 8.0);
+        bulb(39.0, 28.0, L, Surface.BULB_WARM, 0xff9a50, 0.55, 7.0);
+        bulb(23.0, 35.0, L, Surface.BULB_RED, 0xff5050, 0.45, 6.5);
+        bulb(37.5, 35.5, L, Surface.BULB_WARM, 0xffa060, 0.45, 6.5);
 
-        // ---- 주방: 조리대, 피자 화덕, 냉장고, 가운데 작업대 ----
-        block(Surface.METAL, 24.0, 0, 1.0, 29.8, 0.95, 1.8);
-        block(Surface.CONCRETE, 21.0, 0, 1.0, 23.6, 1.7, 3.0);
-        part(Surface.OVEN_GLOW, 2, 21.6, 0.5, 3.0, 23.0, 1.0, 3.03);
-        block(Surface.METAL, 30.2, 0, 1.0, 31.9, 2.0, 1.9);
-        table(25.0, 4.5, 29.0, 6.0, 0.9, Surface.METAL, Surface.METAL, L);
-        block(Surface.METAL, 21.0, 0, 6.0, 21.8, 0.95, 9.8);
-        bulb(26.5, 5.2, L, Surface.BULB_COLD, 0xd8e6ff, 0.7, 7.0);
-        lamp(22.3, 0.8, 3.4, 0xff6020, 0.6, 3.5); // 화덕 불씨
+        // ---- 무대: 단 둘(가운데는 무대 뒤 문으로 가는 길), 커튼, 큰 마스코트 인형, 마이크대 ----
+        block(Surface.DARK_WOOD, 23.0, 0, 16.0, 27.8, 0.7, 19.6);
+        block(Surface.DARK_WOOD, 29.8, 0, 16.0, 34.0, 0.7, 19.6);
+        part(Surface.PLASTIC_RED, 22.6, 0.0, 16.0, 23.0, 3.0, 19.8);
+        part(Surface.PLASTIC_RED, 34.0, 0.0, 16.0, 34.4, 3.0, 19.8);
+        part(Surface.PLASTIC_RED, 23.0, 1.6, 16.0, 34.0, 3.0, 16.15);
+        sign(Surface.BANNER_PIZZA, 2, 24.0, 2.2, 16.15, 33.0, 2.8, 16.21);
+        dolls.add(new DecorDoll(25.4, 0.7, 17.6, 2, 0, 3.2)); // 해피 피자 마스코트 (크고 낡음)
+        dolls.add(new DecorDoll(32.0, 0.7, 17.8, 2, 2, 2.0));
+        part(Surface.METAL, 31.0, 0.7, 19.0, 31.05, 1.9, 19.05);
+        part(Surface.BLACK, 30.95, 1.9, 18.95, 31.1, 2.0, 19.1);
+        bulb(28.5, 19.5, L, Surface.BULB_RED, 0xff6a8a, 0.6, 7.0);
 
-        // ---- 사장실: 책상, 모니터, 서류함, 책장 ----
-        table(36.0, 3.0, 39.2, 4.2, 0.78, Surface.DARK_WOOD, Surface.DARK_WOOD, L);
-        part(Surface.BLACK, 37.0, 0.78, 3.15, 37.9, 1.35, 3.7);
-        part(Surface.SCREEN_GLOW, 2, 37.08, 0.84, 3.7, 37.82, 1.28, 3.72);
-        chair(37.5, 4.8, 2, Surface.FABRIC_BROWN, L);
-        block(Surface.METAL, 41.5, 0, 1.0, 42.9, 1.3, 2.4);
-        block(Surface.METAL, 41.5, 0, 2.5, 42.9, 1.3, 3.9);
-        shelf(33.0, 3.0, 33.6, 8.0, 5, 2.1, Surface.DARK_WOOD, L, 11, 1);
-        sign(Surface.POSTER, 2, 39.5, 1.3, 1.0, 40.6, 2.2, 1.04);
-        lamp(36.6, 1.25, 3.4, 0xffc890, 0.8, 4.5);
-        part(Surface.BULB_WARM, 36.5, 0.78, 3.3, 36.7, 1.2, 3.5);
+        // ---- 복도: 전구, 서쪽 끝 청소 도구 ----
+        for (double bx : new double[]{6.0, 15.0, 23.0, 31.5, 39.0, 47.0, 55.0}) {
+            boolean red = bx == 31.5 || bx == 55.0;
+            bulb(bx, 13.5, L, red ? Surface.BULB_RED : Surface.BULB_WARM, red ? 0xff4040 : 0xffa060, red ? 0.4 : 0.45, 5.5);
+        }
+        block(Surface.PLASTIC_YELLOW, 2.1, 0, 13.1, 2.9, 0.6, 13.9);
+        part(Surface.WOOD, 2.45, 0.6, 13.45, 2.5, 1.6, 13.5);
 
-        // ---- 복도: 전구, 비상구 표지 ----
-        bulb(24.5, 12, L, Surface.BULB_WARM, 0xffb070, 0.6, 6.0);
-        bulb(33.0, 12, L, Surface.BULB_WARM, 0xffa060, 0.45, 5.5);
-        part(Surface.EXIT_SIGN, 3, 42.72, 2.42, 11.35, 42.98, 2.78, 12.65);
-        lamp(42.2, 2.5, 12.0, 0x40ff70, 0.9, 6.5);
+        // ---- 파티룸 1: 긴 탁자, 생일 현수막 ----
+        table(4.0, 19.0, 11.0, 20.4, 0.75, Surface.TABLECLOTH, Surface.METAL, L);
+        for (int i = 0; i < 6; i++) {
+            chair(4.6 + i * 1.25, 18.4, 0, Surface.PLASTIC_GREEN, L);
+            if (i != 3) chair(4.6 + i * 1.25, 21.0, 2, Surface.PLASTIC_GREEN, L);
+        }
+        dolls.add(new DecorDoll(7.5, 0.75, 19.7, 2, 0, 1.0));
+        dolls.add(new DecorDoll(9.0, 0.75, 19.6, 0, 3, 0.9));
+        sign(Surface.BANNER_BIRTHDAY, 2, 3.0, 2.0, 16.0, 6.6, 2.6, 16.06);
+        bulb(7.5, 20.0, L, Surface.BULB_RED, 0xff5a5a, 0.55, 6.5);
 
-        // ---- 창고: 상자 더미와 선반 (미로처럼) ----
-        crate(21.2, 14.2, 1.0, 1.0, L);
-        crate(22.3, 14.2, 1.0, 1.6, L);
-        crate(21.2, 15.3, 1.0, 0.8, L);
-        crate(25.5, 16.0, 1.2, 1.2, L);
-        crate(25.6, 17.3, 0.9, 0.9, L);
-        crate(22.0, 19.0, 1.1, 1.4, L);
-        crate(23.3, 19.2, 0.9, 0.7, L);
-        crate(27.6, 20.6, 1.2, 1.2, L);
-        shelf(27.9, 14.2, 28.9, 19.5, 4, 2.2, Surface.METAL, L, 0);
-        bulb(24.5, 17.5, L, Surface.BULB_WARM, 0xffa060, 0.4, 5.0);
+        // ---- 놀이방: 공 풀장, 장난감 상자, 미끄럼틀, 큰 곰 인형 ----
+        block(Surface.PLASTIC_BLUE, 2.0, 0, 26.0, 6.4, 0.55, 30.0);
+        part(Surface.BALLS, 2.15, 0.55, 26.15, 6.25, 0.58, 29.85);
+        block(Surface.PLASTIC_YELLOW, 10.0, 0, 26.3, 11.8, 0.5, 27.5);
+        block(Surface.PLASTIC_RED, 3.0, 0, 33.0, 4.2, 1.6, 36.8);
+        block(Surface.PLASTIC_YELLOW, 4.2, 0, 33.6, 6.6, 0.9, 34.4);
+        dolls.add(new DecorDoll(11.0, 0, 35.5, 3, 1, 2.6));
+        solid(10.4, 0, 34.9, 11.6, 1.3, 36.1);
+        dolls.add(new DecorDoll(8.0, 0, 30.5, 0, 2, 1.3));
+        bulb(7.5, 31.0, L, Surface.BULB_COLD, 0x7080ff, 0.45, 6.5);
 
-        // ---- 화장실: 세면대·거울(서쪽), 칸막이(동쪽) ----
-        block(Surface.WHITE_TILE, 30.0, 0, 15.0, 30.6, 0.85, 19.5);
-        part(Surface.MIRROR, 1, 30.0, 1.2, 15.2, 30.04, 2.1, 19.3);
+        // ---- 파티룸 2: 케이크 탁자, 둥근 탁자, 천장 풍선 ----
+        table(15.0, 5.5, 18.0, 7.0, 0.75, Surface.TABLECLOTH, Surface.METAL, L);
+        part(Surface.FABRIC_PINK, 16.1, 0.75, 6.0, 16.9, 1.0, 6.6); // 상한 케이크
+        dolls.add(new DecorDoll(15.5, 0.75, 6.2, 1, 0, 1.0));
+        table(19.0, 3.0, 21.5, 4.2, 0.75, Surface.TABLECLOTH, Surface.METAL, L);
+        table(19.0, 8.0, 21.5, 9.2, 0.75, Surface.TABLECLOTH, Surface.METAL, L);
+        chair(20.2, 2.5, 0, Surface.PLASTIC_RED, L);
+        chair(20.2, 9.8, 2, Surface.PLASTIC_YELLOW, L);
+        for (int i = 0; i < 9; i++) {
+            double bx = 14.6 + (i * 37 % 8) + 0.3, bz = 2.6 + (i * 53 % 9);
+            part(flags[i % 4], bx - 0.15, 2.45, bz - 0.15, bx + 0.15, 2.8, bz + 0.15);
+            part(Surface.BLACK, bx - 0.01, 2.8, bz - 0.01, bx + 0.01, 3.0, bz + 0.01);
+        }
+        bulb(18.5, 6.5, L, Surface.BULB_WARM, 0xffa070, 0.45, 6.0);
+
+        // ---- 막다른 복도: 끝에 인형이 빽빽한 진열장 ----
+        shelf(25.05, 4.0, 26.95, 4.7, 4, 2.0, Surface.DARK_WOOD, L, 0.42, 3, 71, 2);
+        bulb(25.95, 8.0, L, Surface.BULB_RED, 0xff3030, 0.4, 5.0);
+
+        // ---- 창고: 상자·선반 미로 ----
+        shelf(29.1, 2.2, 29.8, 10.8, 4, 2.3, Surface.METAL, L, 0);
+        shelf(31.0, 6.0, 37.0, 6.7, 4, 2.2, Surface.METAL, L, 0);
+        shelf(33.0, 8.6, 41.8, 9.3, 4, 2.2, Surface.METAL, L, 0);
+        crate(31.0, 3.0, 1.0, 1.8, L);
+        crate(31.0, 4.1, 1.0, 1.2, L);
+        crate(32.1, 3.0, 1.0, 1.0, L);
+        crate(34.5, 2.2, 1.1, 1.4, L);
+        crate(36.0, 3.2, 1.2, 1.9, L);
+        crate(38.0, 5.5, 1.2, 1.6, L);
+        crate(38.1, 6.8, 1.0, 1.1, L);
+        crate(40.5, 2.2, 1.2, 1.2, L);
+        crate(40.6, 3.5, 1.0, 0.9, L);
+        crate(40.5, 7.0, 1.2, 1.0, L);
+        crate(30.2, 10.0, 1.0, 0.8, L);
+        bulb(35.0, 4.5, L, Surface.BULB_WARM, 0xffa060, 0.35, 6.0);
+
+        // ---- 박사 방: 책상·모니터, 서류함, 인형 책장, 수칙 포스터, 구석의 큰 인형 ----
+        table(47.0, 4.0, 50.2, 5.2, 0.78, Surface.DARK_WOOD, Surface.DARK_WOOD, L);
+        part(Surface.BLACK, 48.0, 0.78, 4.15, 48.9, 1.35, 4.7);
+        part(Surface.SCREEN_GLOW, 2, 48.08, 0.84, 4.7, 48.82, 1.28, 4.72);
+        chair(48.5, 5.8, 2, Surface.FABRIC_BROWN, L);
+        block(Surface.METAL, 52.5, 0, 2.0, 53.9, 1.3, 3.4);
+        block(Surface.METAL, 52.5, 0, 3.5, 53.9, 1.3, 4.9);
+        shelf(44.0, 4.0, 44.6, 10.0, 5, 2.1, Surface.DARK_WOOD, L, 11, 1);
+        sign(Surface.POSTER, 2, 50.5, 1.3, 2.0, 51.6, 2.2, 2.04);
+        dolls.add(new DecorDoll(53.6, 0, 10.4, 3, 1, 1.7));
+        solid(53.0, 0, 9.8, 54.2, 0.9, 11.0);
+        lamp(47.6, 1.25, 4.4, 0xffc890, 0.8, 4.5);
+        part(Surface.BULB_WARM, 47.5, 0.78, 4.3, 47.7, 1.2, 4.5);
+
+        // ---- 화장실: 세면대·거울, 칸막이 ----
+        block(Surface.WHITE_TILE, 57.0, 0, 3.0, 57.6, 0.85, 7.5);
+        part(Surface.MIRROR, 1, 57.0, 1.2, 3.2, 57.04, 2.1, 7.3);
         for (int i = 0; i < 3; i++) {
-            double z0 = 14.0 + i * 2.6;
-            part(Surface.PLASTIC_GREEN, 33.6, 0.1, z0 + 2.5, 36.0, 2.1, z0 + 2.56); // 칸막이 벽
-            solid(33.6, 0, z0 + 2.5, 36.0, 2.1, z0 + 2.56);
-            block(Surface.WHITE_TILE, 35.3, 0, z0 + 1.0, 36.0, 0.45, z0 + 1.6); // 변기
+            double z0 = 2.0 + i * 3.0;
+            part(Surface.PLASTIC_GREEN, 59.6, 0.1, z0 + 2.9, 62.0, 2.1, z0 + 2.96);
+            solid(59.6, 0, z0 + 2.9, 62.0, 2.1, z0 + 2.96);
+            block(Surface.WHITE_TILE, 61.3, 0, z0 + 1.0, 62.0, 0.45, z0 + 1.6);
         }
-        bulb(32.0, 17.5, L, Surface.BULB_COLD, 0xc0d8ff, 0.5, 5.5);
+        bulb(59.0, 7.0, L, Surface.BULB_COLD, 0xc0d8ff, 0.45, 5.5);
 
-        // ---- 계단참: 출입 금지 표지 ----
-        sign(Surface.SIGN_BASEMENT, 1, 38.0, 0.9, 17.4, 38.04, 1.5, 19.2); // 계단 들머리 서쪽 벽
-        bulb(40.5, 15.0, L, Surface.BULB_RED, 0xff4040, 0.6, 6.0);
+        // ---- 주방: 조리대(통로 앞은 비움), 화덕, 냉장고, 작업대 둘, 싱크대 ----
+        block(Surface.METAL, 45.0, 0, 18.0, 49.6, 0.95, 18.8);
+        block(Surface.METAL, 51.4, 0, 18.0, 56.0, 0.95, 18.8);
+        block(Surface.CONCRETE, 45.0, 0, 19.2, 47.4, 1.7, 21.2);
+        part(Surface.OVEN_GLOW, 1, 47.4, 0.5, 19.6, 47.43, 1.0, 20.8);
+        lamp(48.0, 0.8, 20.2, 0xff6020, 0.6, 3.5);
+        block(Surface.METAL, 54.2, 0, 22.0, 56.0, 2.0, 23.8);
+        block(Surface.METAL, 54.2, 0, 24.0, 56.0, 2.0, 25.8);
+        table(48.5, 23.0, 52.5, 24.5, 0.9, Surface.METAL, Surface.METAL, L);
+        table(48.5, 26.5, 52.5, 28.0, 0.9, Surface.METAL, Surface.METAL, L);
+        block(Surface.METAL, 45.0, 0, 28.5, 46.0, 0.95, 31.0);
+        for (int i = 0; i < 4; i++) part(Surface.RUSTY, 49.0 + i * 0.9, 2.1, 23.6, 49.4 + i * 0.9, 2.4, 24.0); // 매달린 냄비
+        bulb(50.5, 22.0, L, Surface.BULB_COLD, 0xd8e6ff, 0.65, 7.0);
+        bulb(50.5, 28.5, L, Surface.BULB_COLD, 0xd8e6ff, 0.45, 6.0);
+
+        // ---- 계단참·직원 통로·휴게실(출구) ----
+        sign(Surface.SIGN_BASEMENT, 1, 58.0, 0.9, 17.4, 58.04, 1.5, 19.2);
+        bulb(59.5, 15.5, L, Surface.BULB_RED, 0xff4040, 0.55, 6.0);
+        bulb(61.5, 22.0, L, Surface.BULB_WARM, 0xff9a40, 0.35, 5.0);
+        for (int i = 0; i < 6; i++) block(Surface.METAL, 57.0, 0, 30.2 + i * 1.1, 57.6, 2.0, 30.2 + i * 1.1 + 1.0); // 사물함
+        table(58.6, 34.5, 60.2, 35.8, 0.75, Surface.WOOD, Surface.METAL, L);
+        block(Surface.FABRIC_BROWN, 59.0, 0, 36.6, 61.8, 0.8, 37.8);
+        part(Surface.EXIT_SIGN, 3, 61.72, 2.42, 32.35, 61.98, 2.78, 33.65);
+        lamp(61.2, 2.5, 33.0, 0x40ff70, 0.9, 6.5);
+        bulb(59.5, 30.5, L, Surface.BULB_COLD, 0xc8d8ff, 0.4, 5.5);
 
         // ---- 뒷골목 (출구 구역): 쓰레기통, 가로등 ----
-        block(Surface.PLASTIC_GREEN, 48.4, 0, 6.2, 50.8, 1.3, 7.6);
-        part(Surface.METAL, 49.8, 0, 11.8, 50.0, 4.6, 12.0);
-        part(Surface.METAL, 49.0, 4.5, 11.8, 50.0, 4.6, 12.0);
-        part(Surface.BULB_COLD, 49.0, 4.35, 11.75, 49.3, 4.5, 12.05);
-        lamp(49.1, 4.2, 11.9, 0x9fb8ff, 1.2, 12.0);
+        block(Surface.PLASTIC_GREEN, 68.4, 0, 26.2, 70.8, 1.3, 27.6);
+        part(Surface.METAL, 69.8, 0, 32.0, 70.0, 4.6, 32.2);
+        part(Surface.METAL, 69.0, 4.5, 32.0, 70.0, 4.6, 32.2);
+        part(Surface.BULB_COLD, 69.0, 4.35, 31.95, 69.3, 4.5, 32.25);
+        lamp(69.1, 4.2, 32.1, 0x9fb8ff, 1.2, 12.0);
     }
 
     // ==================================================================
-    // 지하
+    // 지하: 고리 모양 복도, 선반 미로 인형 창고, 작업실, 냉동 창고, 보일러실, 전기실, 막다른 굴·골방
     // ==================================================================
 
     private void buildBasement() {
         final int L = B1;
         buildingLevel = B1;
         final double y = B1_FLOOR;
-        carve(L, 8, 27, 43, 28, Zone.B_CORRIDOR);
-        carve(L, 33, 30, 43, 37, Zone.BOILER);
-        doorway(L, 37, 29, 38, 29, Zone.BOILER);
-        carve(L, 21, 30, 30, 37, Zone.FREEZER);
-        doorway(L, 25, 29, 25, 29, Zone.FREEZER);
-        carve(L, 8, 30, 18, 38, Zone.WORKSHOP);
-        doorway(L, 12, 29, 13, 29, Zone.WORKSHOP);
-        carve(L, 8, 17, 30, 25, Zone.DOLLROOM);
-        doorway(L, 12, 26, 13, 26, Zone.DOLLROOM);
-        doorway(L, 26, 26, 27, 26, Zone.DOLLROOM);
-        carve(L, 32, 21, 36, 25, Zone.ELECTRIC);
-        doorway(L, 34, 26, 34, 26, Zone.ELECTRIC);
+        carve(L, 8, 27, 61, 28, Zone.B_CORRIDOR);       // 큰 복도 (동쪽 끝이 계단 아래)
+        carve(L, 18, 29, 19, 40, Zone.B_CORRIDOR);      // 서쪽 세로 복도
+        carve(L, 40, 29, 41, 40, Zone.B_CORRIDOR);      // 가운데 세로 복도
+        carve(L, 18, 39, 41, 40, Zone.B_CORRIDOR);      // 남쪽 복도 (고리)
+        carve(L, 8, 10, 9, 26, Zone.B_CORRIDOR);        // 서쪽 막다른 굴
+        carve(L, 3, 10, 7, 14, Zone.B_CORRIDOR);        // 굴 끝 골방
+        carve(L, 22, 8, 48, 25, Zone.DOLLROOM);         // 선반 미로 인형 창고
+        doorway(L, 30, 26, 31, 26, Zone.DOLLROOM);
+        doorway(L, 44, 26, 45, 26, Zone.DOLLROOM);
+        carve(L, 51, 19, 56, 25, Zone.ELECTRIC);
+        doorway(L, 53, 26, 53, 26, Zone.ELECTRIC);
+        carve(L, 4, 30, 16, 38, Zone.WORKSHOP);
+        doorway(L, 17, 33, 17, 34, Zone.WORKSHOP);
+        carve(L, 21, 30, 38, 37, Zone.FREEZER);
+        doorway(L, 29, 29, 29, 29, Zone.FREEZER);
+        doorway(L, 39, 34, 39, 34, Zone.FREEZER);
+        carve(L, 43, 30, 60, 42, Zone.BOILER);
+        doorway(L, 42, 33, 42, 33, Zone.BOILER);
+        doorway(L, 55, 29, 55, 29, Zone.BOILER);
 
-        // ---- 지하 복도: 천장 배관, 전구 ----
-        part(Surface.RUSTY, 8, B1_CEIL - 0.45, 27.05, 44, B1_CEIL - 0.25, 27.25);
-        part(Surface.RUSTY, 8, B1_CEIL - 0.25, 27.35, 44, B1_CEIL - 0.1, 27.5);
-        bulb(40.5, 28.0, L, Surface.BULB_WARM, 0xffa050, 0.55, 6.5);
-        bulb(31.0, 28.0, L, Surface.BULB_RED, 0xff3030, 0.5, 6.0);
-        bulb(19.5, 28.0, L, Surface.BULB_WARM, 0xff9a40, 0.5, 6.0);
-        bulb(10.5, 28.0, L, Surface.BULB_WARM, 0xffa050, 0.4, 5.0);
+        // ---- 복도: 천장 배관, 전구 (군데군데 붉은 빛) ----
+        part(Surface.RUSTY, 8, B1_CEIL - 0.45, 27.05, 62, B1_CEIL - 0.25, 27.25);
+        part(Surface.RUSTY, 8, B1_CEIL - 0.25, 27.35, 62, B1_CEIL - 0.1, 27.5);
+        part(Surface.RUSTY, 18.05, B1_CEIL - 0.4, 29, 18.25, B1_CEIL - 0.2, 41);
+        bulb(12.0, 28.0, L, Surface.BULB_WARM, 0xffa050, 0.4, 5.5);
+        bulb(22.5, 28.0, L, Surface.BULB_RED, 0xff3030, 0.45, 6.0);
+        bulb(33.5, 28.0, L, Surface.BULB_WARM, 0xff9a40, 0.5, 6.0);
+        bulb(46.5, 28.0, L, Surface.BULB_WARM, 0xffa050, 0.45, 6.0);
+        bulb(56.5, 28.0, L, Surface.BULB_WARM, 0xffa050, 0.5, 6.0);
+        bulb(18.5, 34.5, L, Surface.BULB_WARM, 0xff9a40, 0.3, 5.0);
+        bulb(30.0, 39.5, L, Surface.BULB_RED, 0xff3030, 0.35, 5.5);
+        bulb(40.5, 33.0, L, Surface.BULB_WARM, 0xffa050, 0.3, 5.0);
+        crate(20.4, 39.1, 0.8, 0.9, L);
+        crate(33.0, 39.2, 0.7, 0.6, L);
 
-        // ---- 인형 창고: 인형이 빽빽한 선반 통로 ----
-        for (int i = 0; i < 3; i++) {
-            double z0 = 18.6 + i * 2.4;
-            shelf(9.5, z0, 18.0, z0 + 0.7, 4, 2.0, Surface.DARK_WOOD, L, 20 + i * 13, 0, 2);
-            shelf(20.0, z0, 29.0, z0 + 0.7, 4, 2.0, Surface.DARK_WOOD, L, 50 + i * 17, 0, 2);
+        // ---- 막다른 굴·골방: 버려진 인형 더미, 사슬 ----
+        bulb(8.5, 18.0, L, Surface.BULB_WARM, 0xff9040, 0.25, 4.5);
+        bulb(5.0, 12.0, L, Surface.BULB_RED, 0xff2020, 0.35, 4.5);
+        for (int i = 0; i < 7; i++) {
+            dolls.add(new DecorDoll(3.5 + (i * 37 % 4) * 0.8, y, 13.2 + (i % 2) * 0.5, (i * 3) % 4, i % 4, 0.9 + (i % 3) * 0.2));
         }
-        // 바닥에 쓰러진 인형 몇
-        dolls.add(new DecorDoll(19.0, y, 24.6, 1, 3, 1.1));
-        dolls.add(new DecorDoll(9.0, y, 17.6, 2, 0, 1.0));
-        bulb(14.0, 22.3, L, Surface.BULB_RED, 0xff6a8a, 0.55, 7.0);
-        bulb(25.0, 22.3, L, Surface.BULB_WARM, 0xffb080, 0.4, 6.0);
+        part(Surface.CHAIN, 6.6, y + 1.0, 10.0, 6.7, y + 2.6, 10.1);
+        part(Surface.CHAIN, 4.0, y + 1.2, 10.0, 4.1, y + 2.6, 10.1);
 
-        // ---- 박사의 작업실: 작업대, 인형 부품, 묶는 의자, 붉은 전등 ----
-        table(9.0, 37.6, 17.8, 38.9, 0.9, Surface.DARK_WOOD, Surface.DARK_WOOD, L);
-        for (int i = 0; i < 6; i++) {
-            dolls.add(new DecorDoll(9.8 + i * 1.35, y + 0.9, 38.2, 0, i % 4, 0.75)); // 만들다 만 인형
+        // ---- 인형 창고: 인형이 앉은 선반이 미로처럼 ----
+        int seed = 20;
+        double[][] rowsX = {
+                {10.0, 23.5, 30.0}, {10.0, 32.0, 40.0}, {10.0, 42.0, 47.5},
+                {13.0, 22.0, 26.0}, {13.0, 28.0, 36.0}, {13.0, 38.0, 46.0},
+                {16.0, 24.0, 33.0}, {16.0, 35.0, 48.0},
+                {19.0, 22.0, 28.0}, {19.0, 30.0, 39.0}, {19.0, 41.0, 47.0},
+                {22.0, 24.0, 31.0}, {22.0, 33.0, 44.0}, {22.0, 46.0, 48.0}};
+        for (double[] r : rowsX) {
+            shelf(r[1], r[0], r[2], r[0] + 0.7, 4, 2.0, Surface.DARK_WOOD, L, 0.8, 1, seed, 0, 2);
+            seed += 13;
         }
-        shelf(8.0, 31.0, 8.7, 36.0, 4, 2.2, Surface.DARK_WOOD, L, 91, 1);
-        chair(13.5, 33.5, 2, Surface.FABRIC_BROWN, L);
-        part(Surface.CHAIN, 13.25, y + 0.5, 33.2, 13.75, y + 0.56, 33.8);
-        sign(Surface.SIGN_WORKSHOP, 0, 15.0, y + 1.5, 38.94, 17.5, y + 2.2, 39.0);
-        block(Surface.METAL, 17.0, y, 30.0, 18.9, y + 2.0, 30.8);
-        bulb(13.0, 34.5, L, Surface.BULB_RED, 0xff2020, 0.9, 8.0);
+        double[][] colsZ = {{31.0, 13.7, 16.0}, {37.0, 19.7, 22.0}, {26.0, 16.7, 19.0}, {44.5, 10.7, 13.0}};
+        for (double[] c : colsZ) {
+            shelf(c[0], c[1], c[0] + 0.7, c[2], 4, 2.0, Surface.DARK_WOOD, L, 0.8, 1, seed, 1, 3);
+            seed += 11;
+        }
+        dolls.add(new DecorDoll(41.0, y, 21.6, 3, 3, 1.1));
+        dolls.add(new DecorDoll(23.0, y, 24.6, 2, 0, 1.0));
+        bulb(27.0, 11.5, L, Surface.BULB_RED, 0xff6a8a, 0.45, 6.5);
+        bulb(40.0, 17.5, L, Surface.BULB_WARM, 0xffb080, 0.35, 6.0);
+        bulb(33.0, 23.5, L, Surface.BULB_WARM, 0xffa070, 0.3, 5.5);
 
-        // ---- 냉동 창고: 금속 선반 두 줄, 차가운 빛 ----
-        shelf(22.0, 32.0, 29.6, 32.7, 4, 1.9, Surface.METAL, L, 0);
-        shelf(22.0, 34.8, 29.6, 35.5, 4, 1.9, Surface.METAL, L, 0);
-        block(Surface.FROST, 21.0, y, 36.6, 23.0, y + 1.2, 38.0);
-        block(Surface.FROST, 27.8, y, 36.8, 31.0, y + 0.9, 38.0);
-        bulb(25.5, 33.8, L, Surface.BULB_COLD, 0x80c8ff, 0.7, 7.5);
+        // ---- 전기실: 배전반 LED, 책상 ----
+        block(Surface.METAL, 51.2, y, 19.0, 56.8, y + 2.2, 19.6);
+        part(Surface.LED_PANEL, 2, 51.5, y + 0.8, 19.6, 56.5, y + 1.9, 19.63);
+        table(52.0, 23.0, 54.4, 24.0, 0.78, Surface.METAL, Surface.METAL, L);
+        lamp(54.0, y + 1.4, 20.5, 0x60ff90, 0.45, 4.5);
+
+        // ---- 박사의 작업실: 작업대(만들다 만 인형), 인형 선반, 묶는 의자, 붉은 전등 ----
+        table(5.0, 37.6, 15.8, 38.9, 0.9, Surface.DARK_WOOD, Surface.DARK_WOOD, L);
+        for (int i = 0; i < 6; i++) dolls.add(new DecorDoll(5.8 + i * 1.35, y + 0.9, 38.2, 0, i % 4, 0.75));
+        shelf(4.0, 31.0, 4.7, 36.0, 4, 2.2, Surface.DARK_WOOD, L, 91, 1);
+        chair(10.5, 34.0, 2, Surface.FABRIC_BROWN, L);
+        part(Surface.CHAIN, 10.25, y + 0.5, 33.7, 10.75, y + 0.56, 34.3);
+        sign(Surface.SIGN_WORKSHOP, 0, 11.0, y + 1.5, 38.94, 13.5, y + 2.2, 39.0);
+        block(Surface.METAL, 15.0, y, 30.0, 16.9, y + 2.0, 30.8);
+        bulb(10.0, 34.5, L, Surface.BULB_RED, 0xff2020, 0.9, 8.0);
+
+        // ---- 냉동 창고: 금속 선반 두 줄, 얼음 상자, 차가운 빛 ----
+        shelf(22.0, 31.5, 36.5, 32.2, 4, 1.9, Surface.METAL, L, 0);
+        shelf(22.0, 34.5, 36.5, 35.2, 4, 1.9, Surface.METAL, L, 0);
+        block(Surface.FROST, 21.0, y, 36.4, 24.0, y + 1.2, 38.0);
+        block(Surface.FROST, 30.0, y, 36.6, 33.5, y + 0.9, 38.0);
+        bulb(26.0, 33.3, L, Surface.BULB_COLD, 0x80c8ff, 0.65, 7.5);
+        bulb(34.5, 33.3, L, Surface.BULB_COLD, 0x80c8ff, 0.45, 6.0);
 
         // ---- 보일러실: 보일러 둘, 배관, 공구 선반 ----
-        block(Surface.RUSTY, 35.0, y, 32.0, 38.0, y + 2.4, 35.0);
-        part(Surface.BOILER_GLOW, 2, 35.8, y + 0.4, 35.0, 37.2, y + 0.9, 35.04);
-        block(Surface.RUSTY, 40.0, y, 33.0, 42.8, y + 2.6, 36.0);
-        part(Surface.RUSTY, 38.0, y + 2.0, 33.3, 40.0, y + 2.25, 33.55);
-        part(Surface.RUSTY, 33.0, B1_CEIL - 0.4, 30.2, 44, B1_CEIL - 0.2, 30.45);
-        shelf(33.0, 35.5, 33.7, 37.9, 3, 1.5, Surface.METAL, L, 0);
-        lamp(36.5, y + 0.6, 35.6, 0xff6a20, 0.9, 6.0);
-        bulb(39.0, 31.5, L, Surface.BULB_WARM, 0xffb060, 0.35, 5.0);
-
-        // ---- 전기실: 배전반 LED ----
-        block(Surface.METAL, 32.2, y, 21.0, 36.8, y + 2.2, 21.6);
-        part(Surface.LED_PANEL, 2, 32.5, y + 0.8, 21.6, 36.5, y + 1.9, 21.63);
-        lamp(34.5, y + 1.4, 22.3, 0x60ff90, 0.45, 4.0);
+        block(Surface.RUSTY, 46.0, y, 32.0, 49.0, y + 2.4, 35.0);
+        part(Surface.BOILER_GLOW, 2, 46.8, y + 0.4, 35.0, 48.2, y + 0.9, 35.04);
+        block(Surface.RUSTY, 51.0, y, 36.0, 54.0, y + 2.6, 39.0);
+        part(Surface.BOILER_GLOW, 3, 50.96, y + 0.4, 36.8, 51.0, y + 0.9, 38.2);
+        part(Surface.RUSTY, 49.0, y + 2.0, 33.3, 51.2, y + 2.25, 33.55);
+        part(Surface.RUSTY, 43.0, B1_CEIL - 0.4, 30.2, 61, B1_CEIL - 0.2, 30.45);
+        shelf(43.0, 37.0, 43.7, 41.5, 3, 1.5, Surface.METAL, L, 0);
+        crate(57.0, 31.0, 1.2, 1.4, L);
+        crate(58.4, 31.2, 1.0, 0.9, L);
+        lamp(47.5, y + 0.6, 35.6, 0xff6a20, 0.9, 6.0);
+        lamp(50.4, y + 0.6, 37.5, 0xff6a20, 0.7, 5.0);
+        bulb(55.0, 33.5, L, Surface.BULB_WARM, 0xffb060, 0.35, 5.0);
     }
 
     /** 계단 칸은 두 층 모두에 같은 자리로 판다 */
@@ -729,20 +866,26 @@ public final class EscapeMap {
         carve(F1, stair.x0(), stair.z0(), stair.x1(), stair.z1(), Zone.STAIR);
         carve(B1, stair.x0(), stair.z0(), stair.x1(), stair.z1(), Zone.STAIR);
         // 계단 중간 벽등 (어둡지만 발밑은 보이게)
-        lamp(38.95, -1.0, 21.5, 0xffb070, 0.55, 6.0);
-        part(Surface.BULB_WARM, 37.98, -0.1, 21.4, 38.04, 0.1, 21.6);
+        double mz = stair.z0() + stair.length() / 2;
+        lamp(stair.x0() + 0.95, -1.0, mz, 0xffb070, 0.55, 6.0);
+        part(Surface.BULB_WARM, stair.x0() - 0.02, -0.1, mz - 0.1, stair.x0() + 0.04, 0.1, mz + 0.1);
     }
 
-    /** 열쇠 후보 자리 8곳 (서버가 하나를 무작위로 고른다). 놓인 면 높이 + 0.02 */
+    /** 열쇠 후보 자리 13곳 (서버가 하나를 무작위로 고른다). 놓인 면 높이 + 0.02 */
     private void buildKeySpots() {
-        key(38.6, F1_FLOOR + 0.78, 3.55, "사장실 책상");
-        key(27.6, F1_FLOOR + 0.9, 5.2, "주방 작업대");
-        key(8.0, F1_FLOOR + 0.5, 1.8, "놀이방 장난감 상자");
-        key(30.3, F1_FLOOR + 0.85, 18.6, "화장실 세면대");
-        key(17.35, B1_FLOOR + 0.9, 38.25, "박사의 작업대");
-        key(33.35, B1_FLOOR + 0.78, 36.7, "보일러실 공구 선반");
-        key(28.8, B1_FLOOR + 0.67, 35.15, "냉동 창고 선반");
-        key(18.6, B1_FLOOR + 0.0, 24.2, "인형 창고 바닥");
+        key(49.6, F1_FLOOR + 0.78, 4.55, "박사 방 책상");
+        key(51.5, F1_FLOOR + 0.9, 23.7, "주방 작업대");
+        key(10.9, F1_FLOOR + 0.5, 26.9, "놀이방 장난감 상자");
+        key(57.3, F1_FLOOR + 0.85, 6.2, "화장실 세면대");
+        key(41.1, F1_FLOOR + 1.0, 7.6, "창고 안쪽 상자 위");
+        key(17.4, F1_FLOOR + 0.75, 6.3, "파티룸 케이크 탁자");
+        key(26.0, F1_FLOOR + 0.08, 4.35, "막다른 복도 인형 진열장");
+        key(14.6, B1_FLOOR + 0.9, 38.25, "박사의 작업대");
+        key(43.35, B1_FLOOR + 0.78, 39.5, "보일러실 공구 선반");
+        key(34.0, B1_FLOOR + 0.67, 34.85, "냉동 창고 선반");
+        key(41.5, B1_FLOOR + 0.0, 21.0, "인형 창고 미로 안쪽");
+        key(53.0, B1_FLOOR + 0.78, 23.5, "전기실 책상");
+        key(4.0, B1_FLOOR + 0.0, 11.0, "막다른 골방");
     }
 
     private void key(double x, double y, double z, String label) {

@@ -70,21 +70,22 @@ class EscapeGameTest {
         game.addLook(90, 0); // 동쪽을 봄
         step(1);
         assertEquals(90, game.me().yaw(), 1e-9);
+        game.addLook(-90, 0); // 다시 북쪽 (로비 → 홀 가운데 길은 비어 있다)
+        step(1);
         game.setMoveKeys(true, false, false, false, false);
-        double x0 = game.me().x();
+        double z0 = game.me().z();
         step(60);
-        double walked = game.me().x() - x0;
+        double walked = z0 - game.me().z();
         assertTrue(walked > 2.5 && walked < EscapeRules.WALK_SPEED + 0.01, "1초에 약 3 m: " + walked);
-        assertEquals(EscapeMap.START_Z, game.me().z(), 1e-6, "옆으로 새지 않음");
+        assertEquals(EscapeMap.START_X - EscapeRules.START_SIDE_OFFSET, game.me().x(), 1e-6, "옆으로 새지 않음");
         // 달리기
         EscapeGame g2 = new EscapeGame();
         g2.start(ME, Role.MOM, "a", Role.DAD, "b", () -> null, 0, EscapeMap.START_X, EscapeMap.START_Z);
         g2.update(1 / 60.0, now);
-        g2.addLook(90, 0);
         g2.setMoveKeys(true, false, false, false, true);
-        double gx = g2.me().x();
+        double gz = g2.me().z();
         for (int i = 0; i < 60; i++) g2.update(1 / 60.0, now + i);
-        assertTrue(g2.me().x() - gx > walked + 1.0, "Shift 로 더 빠르게");
+        assertTrue(gz - g2.me().z() > walked + 1.0, "Shift 로 더 빠르게");
     }
 
     @Test
@@ -158,15 +159,16 @@ class EscapeGameTest {
     @Test
     void chaserHeightFollowsItsFloorAndStairs() {
         // 지하에서 출발하는 3번 인형: 처음 위치는 지하 바닥
-        game.updateChaser(3, "PORCELAIN", 19.0, 17.5, 0);
+        game.updateChaser(3, "PORCELAIN", 35.5, 24.0, 0);
         step(1);
         EscapeGame.Chaser c = game.chasers().iterator().next();
         assertEquals(EscapeMap.B1_FLOOR, c.y, 1e-9);
         // 박사가 계단을 따라 내려가면 높이가 이어진다
-        game.updateChaser(1, "DOCTOR", 38.9, 15.5, 180);
+        double sx = EscapeMap.get().stair().x0() + 0.9;
+        game.updateChaser(1, "DOCTOR", sx, 15.5, 180);
         step(1);
         for (double z = 15.5; z <= 28.0; z += 0.3) {
-            game.updateChaser(1, "DOCTOR", 38.9, z, 180);
+            game.updateChaser(1, "DOCTOR", sx, z, 180);
             step(1);
         }
         step(30);

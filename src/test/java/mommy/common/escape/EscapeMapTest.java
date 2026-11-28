@@ -23,9 +23,10 @@ class EscapeMapTest {
     void hasKeySpotsDoorAndStair() {
         assertTrue(map.keySpots().size() >= 6, "열쇠 후보 6곳 이상");
         assertEquals(Zone.DOOR, map.zone(EscapeMap.F1, EscapeMap.DOOR_CX, EscapeMap.DOOR_CZ0));
-        assertEquals(Zone.STAIR, map.zone(EscapeMap.F1, 38, 20));
-        assertEquals(Zone.STAIR, map.zone(EscapeMap.B1, 38, 20));
-        assertEquals(Zone.HALL, map.zoneAt(EscapeMap.START_X, 0, EscapeMap.START_Z));
+        EscapeMap.Stair st = map.stair();
+        assertEquals(Zone.STAIR, map.zone(EscapeMap.F1, st.x0(), st.z0() + 3));
+        assertEquals(Zone.STAIR, map.zone(EscapeMap.B1, st.x1(), st.z1() - 2));
+        assertEquals(Zone.LOBBY, map.zoneAt(EscapeMap.START_X, 0, EscapeMap.START_Z));
         // 지하 열쇠 자리가 있다
         assertTrue(map.keySpots().stream().anyMatch(k -> EscapeMap.levelOf(k.y()) == EscapeMap.B1));
         assertTrue(map.keySpots().stream().anyMatch(k -> EscapeMap.levelOf(k.y()) == EscapeMap.F1));
@@ -74,19 +75,20 @@ class EscapeMapTest {
     @Test
     void lineOfSightIsBlockedByWalls() {
         // 홀 안은 보이고, 홀과 주방 사이는 벽이 가린다
-        assertTrue(map.lineOfSight(EscapeMap.F1, 3, 15, 17, 25, false));
-        assertFalse(map.lineOfSight(EscapeMap.F1, 10, 20, 27, 5, false));
+        assertTrue(map.lineOfSight(EscapeMap.F1, 16, 24, 40, 36, false));
+        assertFalse(map.lineOfSight(EscapeMap.F1, 20, 30, 50, 22, false));
         // 출구 문은 닫혀 있으면 가린다
-        assertFalse(map.lineOfSight(EscapeMap.F1, 41, 12, 47, 12, false));
-        assertTrue(map.lineOfSight(EscapeMap.F1, 41, 12, 47, 12, true));
+        double dz = EscapeMap.doorZ();
+        assertFalse(map.lineOfSight(EscapeMap.F1, EscapeMap.DOOR_CX - 2, dz, EscapeMap.DOOR_CX + 4, dz, false));
+        assertTrue(map.lineOfSight(EscapeMap.F1, EscapeMap.DOOR_CX - 2, dz, EscapeMap.DOOR_CX + 4, dz, true));
     }
 
     @Test
     void doorwaysHaveLintels() {
-        // 홀 → 복도 출입구는 천장이 문틀 높이로 낮다
-        assertEquals(EscapeMap.DOORWAY_H, map.ceilingAt(EscapeMap.F1, 20, 11), 1e-9);
-        assertEquals(EscapeMap.F1_CEIL, map.ceilingAt(EscapeMap.F1, 10, 20), 1e-9);
-        double[][] stairOpen = map.openIntervals(38, 20);
+        // 로비 → 홀 입구는 천장이 문틀 높이로 낮다
+        assertEquals(EscapeMap.DOORWAY_H, map.ceilingAt(EscapeMap.F1, 30, 38), 1e-9);
+        assertEquals(EscapeMap.F1_CEIL, map.ceilingAt(EscapeMap.F1, 20, 30), 1e-9);
+        double[][] stairOpen = map.openIntervals(map.stair().x0(), map.stair().z0() + 3);
         assertEquals(1, stairOpen.length);
         assertEquals(EscapeMap.B1_FLOOR, stairOpen[0][0], 1e-9);
         assertEquals(0, map.openIntervals(0, 0).length);

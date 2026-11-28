@@ -60,6 +60,8 @@ public class EscapePhase {
     private boolean exitOpen;
     private final EscapeChase chase;
     private boolean chaseEnabled = true;
+    /** 마지막으로 잡은 추격자 종류 (로그·균형 시험) */
+    private String lastCaughtBy = "";
     /** 마지막 tick 시각 (handle 에는 시각이 안 들어와서 열쇠 집은 시각으로 쓴다) */
     private long lastNow;
 
@@ -126,7 +128,10 @@ public class EscapePhase {
         inside.removeAll(escaped);
         EscapeChase.Event ev = chase.tick(nowMs, last, inside);
         for (String line : chase.takeMessages()) sendAll.accept(line);
-        if (ev != null && ev.caughtPlayerId() != 0) caught(ev.caughtPlayerId());
+        if (ev != null && ev.caughtPlayerId() != 0) {
+            lastCaughtBy = ev.byKind();
+            caught(ev.caughtPlayerId());
+        }
     }
 
     /** 사람이 나감·끊김 */
@@ -211,7 +216,7 @@ public class EscapePhase {
 
     /** 누가 잡힘 → 둘 다 시작 자리로, 열쇠는 제자리로, 문은 다시 잠김 (추격자는 EscapeChase 가 조용한 상태로 되돌림) */
     private void caught(int playerId) {
-        log("잡힘: " + playerId + " → 둘 다 처음 자리로, 열쇠 제자리");
+        log("잡힘: " + playerId + " (" + lastCaughtBy + ") → 둘 다 처음 자리로, 열쇠 제자리");
         sendAll.accept(Protocol.escapeCaught(playerId));
         last.clear();          // 옛 위치로 다시 잡히지 않게 (곧 시작 자리 FSTATE 가 온다)
         escaped.clear();
@@ -287,6 +292,10 @@ public class EscapePhase {
 
     EscapeChase chase() {
         return chase;
+    }
+
+    String lastCaughtBy() {
+        return lastCaughtBy;
     }
 
     private static void log(String msg) {
