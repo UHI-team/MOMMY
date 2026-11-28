@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-14, macos-15-intel, windows-latest]   # 맥 Apple Silicon, 맥 Intel, 윈도우
+        os: [macos-latest, macos-15-intel, windows-latest]   # 맥 Apple Silicon, 맥 Intel, 윈도우 (macos-14 는 더 이상 지원 안 됨)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
