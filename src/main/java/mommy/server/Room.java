@@ -138,9 +138,11 @@ public class Room {
     /** 지금까지 SWITCH 로 알게 된 장치 id → 켜짐 여부 (처음 알게 된 순서. CLIMB_START 때 전부 다시 보냄) */
     private final Map<String, Boolean> devices = new LinkedHashMap<>();
 
-    // ---- 12주차: 박사의 인형·연타 ----
-    /** 지금 나와 있는 인형 (없으면 null). 한 번에 하나만 */
-    private Doll doll;
+    // ---- 12주차: 박사의 인형·연타 (대개편: 한 번에 여러 마리) ----
+    /** 지금 나와 있는 인형들 (없으면 빈 목록). 구간이 높을수록 한 번에 여러 마리(GameRules.dollCount) */
+    private final List<Doll> dolls = new ArrayList<>();
+    /** 연타 중이면 붙잡은 인형, 아니면 null */
+    private Doll catcher;
     /** 연타 중이면 그 연타 (인형이 누군가를 붙잡은 상태), 아니면 null */
     private Mash mash;
     private int nextDollId = 1;
@@ -248,9 +250,7 @@ public class Room {
 
         if (phase != Phase.WAITING) {
             log("게임 중에 나가서 게임을 끝내고 대기실로 돌아감 (" + phase + ")");
-            if (doll != null) {
-                removeDoll(Protocol.GONE_RESET, now()); // 나간 사람은 이미 목록에서 빠져서 남은 사람에게만 감
-            }
+            removeDolls(Protocol.GONE_RESET, now()); // 나간 사람은 이미 목록에서 빠져서 남은 사람에게만 감
             endHelp("나감"); // 끌어올리기 중이었으면 남은 사람 화면에서도 망치·매달림을 풀게
             backToWaiting();
         }
@@ -375,7 +375,8 @@ public class Room {
         cleared = false;
         lastStoryPlayed = 0;
         lastDollGoneAt = -1;
-        doll = null;
+        dolls.clear();
+        catcher = null;
         mash = null;
         devices.clear();
         help = null;
@@ -390,9 +391,7 @@ public class Room {
      * 도착했다는 뜻이고, ENDING 은 둘 다 정상이다. (연타 실패 뒤의 PUSHED 는 이미 인형을 치운 뒤에 부른다.)
      */
     private void playScene(SceneId scene) {
-        if (doll != null) {
-            removeDoll(Protocol.GONE_ESCAPED, now());
-        }
+        removeDolls(Protocol.GONE_ESCAPED, now());
         endHelp("컷신"); // 끌어올리기 중이었으면 놓는다 (보통 체크포인트 스토리)
         phase = Phase.CUTSCENE; // 컷신 동안은 인형 타이머가 멈춘다 (tick 이 CLIMBING 만 봄)
         currentScene = scene;
@@ -507,9 +506,9 @@ public class Room {
         if (me.reachedSummit()) {
             endHelp("정상");
         }
-        // 쫓기던 사람이 정상에 닿으면 인형은 물러간다 (정상 도착자는 쫓지 않음)
-        if (doll != null && mash == null && doll.target == me && me.reachedSummit()) {
-            removeDoll(Protocol.GONE_ESCAPED, now());
+        // 쫓기던 사람이 정상에 닿으면 그 사람을 쫓던 인형은 물러간다 (정상 도착자는 쫓지 않음)
+        if (mash == null && me.reachedSummit()) {
+            dollsGiveUpOn(me, now());
         }
         if (phase == Phase.CLIMBING && mash == null) {
             checkClimbProgress();
@@ -570,7 +569,8 @@ public class Room {
         climbStartedAt = -1;
         cleared = false;
         help = null;
-        doll = null;
+        dolls.clear();
+        catcher = null;
         mash = null;
         devices.clear();
         for (RoomPlayer p : players) {
@@ -592,9 +592,7 @@ public class Room {
      * 이미 본 스토리(lastStoryPlayed)와 클리어 시간(climbStartedAt)은 그대로 둔다.
      */
     private void respawn(int checkpointIndex) {
-        if (doll != null) {
-            removeDoll(Protocol.GONE_RESET, now()); // 보통은 이미 치웠다 (혹시 남았을 때만)
-        }
+        removeDolls(Protocol.GONE_RESET, now()); // 보통은 이미 치웠다 (혹시 남았을 때만)
         mash = null;
         endHelp("다시 시작"); // 보통은 게임오버·컷신 때 이미 끝났다 (혹시 남았을 때만)
         for (RoomPlayer p : players) {
@@ -717,33 +715,58 @@ public class Room {
         }
     }
 
-    /** 인형이 목표를 붙잡음 → MASH_START|인형id|잡힌사람|필요|제한ms */
-    private void startMash(long now) {
-        PlayerState s = doll.target.lastState;
-        doll.holdAt(s.x(), s.y(), now); // 붙잡은 뒤에는 목표에 붙어 있다
-        mash = new Mash(now + GameConfig.CATCH_SCARE_MS, GameRules.mashRequired(doll.section)); // 점프스케어 뒤부터
+    /**
+     * 인형이 목표를 붙잡음 → MASH_START|인형id|잡힌사람|필요|제한ms.
+     * 연타하는 동안 다른 인형은 그 자리에 멈춰 기다린다(연타 중에 또 붙잡히지 않게).
+     */
+    private void startMash(Doll d, long now) {
+        PlayerState s = d.target.lastState;
+        d.holdAt(s.x(), s.y(), now); // 붙잡은 뒤에는 목표에 붙어 있다
+        catcher = d;
+        mash = new Mash(now + GameConfig.CATCH_SCARE_MS, GameRules.mashRequired(d.section)); // 점프스케어 뒤부터
         endHelp("인형"); // MASH_START 보다 먼저: 매달림을 풀고 나서 붙잡힌다
         for (RoomPlayer p : players) {
             p.resetMash();
         }
-        log("인형 " + doll.id + " 이(가) " + doll.target.nickname() + " 을(를) 붙잡음! "
-                + (GameConfig.MASH_DURATION_MS / 1000) + "초 안에 연타 " + mash.required + "번");
-        sendAll(Protocol.mashStart(doll.id, doll.target.id(), mash.required, GameConfig.MASH_DURATION_MS));
+        log("인형 " + d.id + " 이(가) " + d.target.nickname() + " 을(를) 붙잡음! "
+                + (GameConfig.MASH_DURATION_MS / 1000) + "초 안에 연타 " + mash.required + "번"
+                + (dolls.size() > 1 ? " (다른 인형 " + (dolls.size() - 1) + "마리는 멈춰 기다림)" : ""));
+        sendAll(Protocol.mashStart(d.id, d.target.id(), mash.required, GameConfig.MASH_DURATION_MS));
     }
 
-    /** 필요 횟수를 채움 → MASH_RESULT|1, DOLL_GONE|id|PUSHED, 쿨다운. 미뤄 둔 스토리·CLEAR 판정을 이제 한다. */
+    /**
+     * 필요 횟수를 채움 → MASH_RESULT|1, 붙잡은 인형과 같은 사람을 쫓던 인형들이 DOLL_GONE|id|PUSHED.
+     * 다른 사람을 쫓던 인형은 남아서 다시 쫓는다. 모두 사라지면 그때부터 쉬는 시간.
+     * 미뤄 둔 스토리·CLEAR 판정을 이제 한다.
+     */
     private void mashSucceeded(long now) {
         log("연타 성공! " + mashSummary());
         sendAll(Protocol.mashResult(true));
-        removeDoll(Protocol.GONE_PUSHED, now);
+        RoomPlayer victim = catcher.target;
+        mash = null;
+        catcher = null;
+        for (java.util.Iterator<Doll> it = dolls.iterator(); it.hasNext(); ) {
+            Doll d = it.next();
+            if (d.target == victim) {
+                sendAll(Protocol.dollGone(d.id, Protocol.GONE_PUSHED));
+                it.remove();
+            } else {
+                d.lastMovedAt = now; // 멈춰 있던 동안의 시간만큼 한 번에 뛰지 않게
+            }
+        }
+        if (dolls.isEmpty()) {
+            lastDollGoneAt = now;
+        } else {
+            log("남은 인형 " + dolls.size() + "마리가 다시 쫓아옴");
+        }
         checkClimbProgress();
     }
 
-    /** 제한 시간 안에 못 채움 → MASH_RESULT|0, DOLL_GONE|id|RESET, SCENE_PLAY|PUSHED (그 뒤 RESPAWN|0) */
+    /** 제한 시간 안에 못 채움 → MASH_RESULT|0, 모든 인형 DOLL_GONE|id|RESET, SCENE_PLAY|PUSHED (그 뒤 RESPAWN|0) */
     private void mashFailed(long now) {
         log("연타 실패 " + mashSummary() + " → 인형이 둘을 맨 아래로 밀어 떨어뜨림");
         sendAll(Protocol.mashResult(false));
-        removeDoll(Protocol.GONE_RESET, now);
+        removeDolls(Protocol.GONE_RESET, now);
         playScene(SceneId.PUSHED);
     }
 
@@ -781,9 +804,7 @@ public class Room {
             return;
         }
         long now = now();
-        if (doll != null) {
-            removeDoll(Protocol.GONE_RESET, now); // 연타 중이었으면 연타도 같이 취소
-        }
+        removeDolls(Protocol.GONE_RESET, now); // 연타 중이었으면 연타도 같이 취소
         endHelp("게임오버"); // FALL_GAMEOVER 보다 먼저
         // 두 사람이 모두 도착한 가장 높은 체크포인트 = 둘 중 작은 도착 번호 (정상 4 는 세이브 포인트가 아니라 3까지)
         int cp = GameRules.section(lowestCheckpoint());
@@ -976,19 +997,23 @@ public class Room {
      * 등반 중 한 번의 tick.
      *   1. 정체 시간 확인 (누가 1m 이상 올라갔으면 다시 잼)
      *   (먼저 끌어올리기 시간 끝·벌어짐 확인)
-     *   2. 연타 중이면 → 시간 확인, 인형은 붙잡은 사람에게 붙어 있음
-     *      인형이 쫓는 중이면 → 한 걸음 다가감, 붙잡음·도망 판정
-     *      인형이 없으면 → 나올 때인지 판정 (한 번에 하나)
+     *   2. 연타 중이면 → 시간 확인, 붙잡은 인형은 잡힌 사람에게 붙어 있고 나머지는 멈춤
+     *      인형이 쫓는 중이면 → 인형마다 한 걸음 다가감, 붙잡음·도망 판정
+     *      인형이 없으면 → 나올 때인지 판정 (구간이 높을수록 문턱·쉬는 시간이 짧고, 한 번에 여러 마리)
      */
     private void tickClimbing(long now) {
         tickHelp(now);
         RoomPlayer lowest = checkIdle(now);
         if (mash != null) {
             tickMash(now);
-        } else if (doll != null) {
-            moveDoll(now);
-        } else if (lowest != null && GameRules.dollDue(now, idleSince, lastDollGoneAt, threatIdleMs)) {
-            spawnDoll(lowest, now);
+        } else if (!dolls.isEmpty()) {
+            moveDolls(now);
+        } else if (lowest != null) {
+            int section = waveSection();
+            if (GameRules.dollDue(now, idleSince, lastDollGoneAt, GameRules.dollIdleMs(threatIdleMs, section),
+                    GameRules.dollCooldownMs(section))) {
+                spawnDolls(section, now);
+            }
         }
     }
 
@@ -1030,42 +1055,84 @@ public class Room {
         }
     }
 
-    /**
-     * 박사의 인형 등장: 쫓을 사람(더 낮은 사람) 아래 DOLL_SPAWN_BELOW_M(8m)에 나타난다.
-     * 종류·빠르기는 그 사람의 구간(도착한 체크포인트 수)으로 정한다.
-     */
-    private void spawnDoll(RoomPlayer target, long now) {
-        int section = GameRules.section(target.checkpoint);
-        double x = target.lastState.x();
-        double y = target.lastState.y() - GameConfig.DOLL_SPAWN_BELOW_M;
-        lastDollKind = GameRules.pickDollKind(lastDollKind, dollRandom);
-        doll = new Doll(nextDollId++, section, lastDollKind, target, x, y, now);
-        log(String.format(Locale.ROOT, "박사의 인형 %d(%s) 등장! %d초 동안 아무도 못 올라감 → %s 을(를) 쫓음 (빠르기 %.2fm/s)",
-                doll.id, doll.kind, (now - idleSince) / 1000, target.nickname(), doll.speed));
-        sendAll(dollMessage());
+    /** 인형 무리의 구간 = 정상 안 간 사람 중 더 높이 간 사람의 구간 (누구든 올라가면 그때부터 더 어렵다) */
+    private int waveSection() {
+        int section = 0;
+        for (RoomPlayer p : players) {
+            if (!p.reachedSummit()) {
+                section = Math.max(section, GameRules.section(p.checkpoint));
+            }
+        }
+        return section;
     }
 
     /**
-     * 인형이 쫓는 사람의 최신 위치로 한 걸음 다가가고 위치(DOLL)를 둘에게 보낸다.
-     *   - DOLL_CATCH_RADIUS(0.9m) 안이면 붙잡음 → MASH_START
-     *   - DOLL_GIVE_UP_M(14m) 넘게 멀어졌으면 도망 성공 → DOLL_GONE|id|ESCAPED
+     * 박사의 인형 무리 등장 (대개편). 구간에 따라 1·2·2·3마리.
+     * 쫓을 사람(정상 전, 위치를 앎)을 낮은 순서로 세우고 GameRules.dollTargets 로 나눈다(2마리 = 한 명씩 따로).
+     * 같은 사람의 첫 인형은 그 사람 아래 8m, 두 번째는 위쪽 비스듬히(GameRules.dollSpawnAt) 나타난다.
+     * 종류는 넷 중 무작위(바로 앞 것과 다르게), 빠르기·필요 연타 수는 쫓는 사람의 구간으로 정한다.
      */
-    private void moveDoll(long now) {
-        PlayerState s = doll.target.lastState;
-        if (s == null) {
-            return; // 위치를 모름 (RESPAWN 직후라면 인형은 이미 없어서 보통은 안 생김)
+    private void spawnDolls(int section, long now) {
+        List<RoomPlayer> chasable = new ArrayList<>();
+        for (RoomPlayer p : players) {
+            if (!p.reachedSummit() && p.lastState != null) {
+                chasable.add(p);
+            }
         }
-        double left = doll.chase(s.x(), s.y(), now);
-        sendAllQuiet(dollMessage()); // 초당 10번이라 로그는 남기지 않는다
-        if (left <= GameConfig.DOLL_CATCH_RADIUS) {
-            startMash(now);
-        } else if (left > GameConfig.DOLL_GIVE_UP_M) {
-            log(doll.target.nickname() + " 이(가) 인형 " + doll.id + " 에게서 도망침");
-            removeDoll(Protocol.GONE_ESCAPED, now);
+        if (chasable.isEmpty()) {
+            return;
+        }
+        chasable.sort((a, b) -> Double.compare(a.lastState.y(), b.lastState.y()));
+        int[] targets = GameRules.dollTargets(GameRules.dollCount(section), chasable.size());
+        int[] nthOnTarget = new int[chasable.size()];
+        StringBuilder names = new StringBuilder();
+        for (int t : targets) {
+            RoomPlayer target = chasable.get(t);
+            double[] at = GameRules.dollSpawnAt(target.lastState.x(), target.lastState.y(), nthOnTarget[t]++);
+            lastDollKind = GameRules.pickDollKind(lastDollKind, dollRandom);
+            int dollSection = GameRules.section(target.checkpoint);
+            Doll d = new Doll(nextDollId++, dollSection, lastDollKind, target, at[0], at[1], now);
+            dolls.add(d);
+            names.append(String.format(Locale.ROOT, " %d(%s→%s, %.1fm/s)", d.id, d.kind, target.nickname(), d.speed));
+        }
+        log(String.format(Locale.ROOT, "박사의 인형 %d마리 등장! 구간 %d, %d초 동안 아무도 못 올라감:%s",
+                dolls.size(), section, (now - idleSince) / 1000, names));
+        for (Doll d : dolls) {
+            sendAll(dollMessage(d));
         }
     }
 
-    /** 연타 중 tick: 시간이 다 됐으면 실패, 아니면 인형을 붙잡은 사람 위치에 붙여서 보낸다 */
+    /**
+     * 인형마다 쫓는 사람의 최신 위치로 한 걸음 다가가고 위치(DOLL)를 둘에게 보낸다.
+     *   - DOLL_CATCH_RADIUS(0.9m) 안이면 붙잡음 → MASH_START (그 tick 은 거기서 멈춤)
+     *   - DOLL_GIVE_UP_M(14m) 넘게 멀어졌으면 그 인형만 물러감 → DOLL_GONE|id|ESCAPED
+     * 모두 사라지면 그때부터 쉬는 시간.
+     */
+    private void moveDolls(long now) {
+        for (java.util.Iterator<Doll> it = dolls.iterator(); it.hasNext(); ) {
+            Doll d = it.next();
+            PlayerState s = d.target.lastState;
+            if (s == null) {
+                continue; // 위치를 모름 (RESPAWN 직후라면 인형은 이미 없어서 보통은 안 생김)
+            }
+            double left = d.chase(s.x(), s.y(), now);
+            sendAllQuiet(dollMessage(d)); // 초당 10번이라 로그는 남기지 않는다
+            if (left <= GameConfig.DOLL_CATCH_RADIUS) {
+                startMash(d, now);
+                return;
+            }
+            if (left > GameConfig.DOLL_GIVE_UP_M) {
+                log(d.target.nickname() + " 이(가) 인형 " + d.id + " 에게서 도망침");
+                sendAll(Protocol.dollGone(d.id, Protocol.GONE_ESCAPED));
+                it.remove();
+            }
+        }
+        if (dolls.isEmpty()) {
+            lastDollGoneAt = now;
+        }
+    }
+
+    /** 연타 중 tick: 시간이 다 됐으면 실패. 아니면 붙잡은 인형은 잡힌 사람에게 붙이고, 나머지는 제자리에서 기다린다 */
     private void tickMash(long now) {
         if (!mash.open && now >= mash.startedAt) {
             mash.open = true; // 점프스케어 끝 → 이제부터 연타를 센다
@@ -1074,24 +1141,52 @@ public class Room {
             mashFailed(now);
             return;
         }
-        PlayerState s = doll.target.lastState;
-        if (s != null) {
-            doll.holdAt(s.x(), s.y(), now);
-            sendAllQuiet(dollMessage());
+        for (Doll d : dolls) {
+            if (d == catcher) {
+                PlayerState s = d.target.lastState;
+                if (s != null) {
+                    d.holdAt(s.x(), s.y(), now);
+                }
+            } else {
+                d.holdAt(d.x, d.y, now); // 멈춤
+            }
+            sendAllQuiet(dollMessage(d));
         }
     }
 
-    /** 인형을 없앤다: DOLL_GONE|id|이유 를 둘에게, 연타도 끝, 이때부터 쿨다운 */
-    private void removeDoll(String reason, long now) {
-        sendAll(Protocol.dollGone(doll.id, reason));
-        doll = null;
+    /** 인형을 모두 없앤다: 인형마다 DOLL_GONE|id|이유 를 둘에게, 연타도 끝, 이때부터 쉬는 시간. 없으면 아무것도 안 함 */
+    private void removeDolls(String reason, long now) {
+        if (dolls.isEmpty()) {
+            return;
+        }
+        for (Doll d : dolls) {
+            sendAll(Protocol.dollGone(d.id, reason));
+        }
+        dolls.clear();
+        catcher = null;
         mash = null;
         lastDollGoneAt = now;
     }
 
+    /** 정상에 닿은 사람(me)을 쫓던 인형은 물러간다 (DOLL_GONE|id|ESCAPED). 모두 사라지면 쉬는 시간 */
+    private void dollsGiveUpOn(RoomPlayer me, long now) {
+        boolean removed = false;
+        for (java.util.Iterator<Doll> it = dolls.iterator(); it.hasNext(); ) {
+            Doll d = it.next();
+            if (d.target == me) {
+                sendAll(Protocol.dollGone(d.id, Protocol.GONE_ESCAPED));
+                it.remove();
+                removed = true;
+            }
+        }
+        if (removed && dolls.isEmpty()) {
+            lastDollGoneAt = now;
+        }
+    }
+
     /** DOLL|id|종류|x|y|쫓는사람 */
-    private String dollMessage() {
-        return Protocol.doll(doll.id, doll.kind, doll.x, doll.y, doll.target.id());
+    private String dollMessage(Doll d) {
+        return Protocol.doll(d.id, d.kind, d.x, d.y, d.target.id());
     }
 
     /** 몇 초마다 STATE 개수와 높이만 요약해서 찍는다 */

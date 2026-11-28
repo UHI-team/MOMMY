@@ -16,7 +16,8 @@ import mommy.common.SceneId;
  *   - 둘 다 45초 동안 1m 도 못 올라가면 더 낮은 사람(정상 도착자 제외) 8m 아래에 인형
  *   - 종류·빠르기는 쫓는 사람의 구간(도착한 체크포인트 수)
  *   - 지형을 무시하고 목표의 최신 위치로 똑바로 다가감, 0.9m 안 → MASH_START, 14m 넘게 멀어짐 → ESCAPED
- *   - 한 번에 하나, 사라진 뒤 20초 쿨다운, 컷신 중엔 멈춤
+ *   - 구간 0 은 한 번에 하나, 사라진 뒤 20초 쿨다운, 컷신 중엔 멈춤
+ *   - 대개편: 구간이 높을수록 정체 문턱·쿨다운이 짧고 한 번에 여러 마리 (아래 "여러 마리" 시험)
  *
  * 45초를 실제로 기다릴 수는 없으니 서버 타이머를 끄고, 방의 tick(now) 를 테스트가 직접 부르면서
  * now 에 미래 시각을 넣는다. 그래서 sleep 없이 바로 끝나고 결과도 항상 같다.
@@ -127,16 +128,20 @@ class DollTest extends ServerTestBase {
 
         long t = Room.now();
         room.tick(t);
-        long spawn = t + IDLE_MS + 10;
+        // 무리 구간 2 (b) → 정체 문턱 45 × 0.65 ≈ 29초, 두 마리: 1번은 더 낮은 b(구간 2), 2번은 a(구간 0)
+        long spawn = t + GameRules.dollIdleMs(IDLE_MS, 2) + 10;
         room.tick(spawn);
-        assertDoll(a.next(), 1, "SLICE", 4.0, -5.0, b.id); // 구간 2 = SLICE
+        assertDoll(a.next(), 1, "SLICE", 4.0, -5.0, b.id);
+        assertDoll(a.next(), 2, "RABBIT", 2.0, 2.0, a.id);
 
-        room.tick(spawn + 1000); // 빠르기 1.0 + 0.5 × 2 = 2.0 m/s → 1초에 2.0m
+        room.tick(spawn + 1000); // 1번: 빠르기 1.0 + 0.5 × 2 = 2.0 m/s → 1초에 2.0m, 2번: 구간 0 → 1.0m
         assertDoll(a.next(), 1, "SLICE", 4.0, -5.0 + 2.0, b.id);
+        assertDoll(a.next(), 2, "RABBIT", 2.0, 3.0, a.id);
 
-        room.tick(spawn + 11_000); // 충분히 지나면 붙잡힘. 필요 연타 = 24 + 10 × 2 = 44
-        a.next(); // 마지막 위치
-        assertEquals("MASH_START|1|" + b.id + "|44|" + GameConfig.MASH_DURATION_MS, a.next().raw());
+        room.tick(spawn + 4_000); // 1번이 먼저 b 에 닿음. 필요 연타 = 구간 2 → 60
+        a.next(); // 1번 마지막 위치
+        assertEquals("MASH_START|1|" + b.id + "|" + GameRules.mashRequired(2) + "|" + GameConfig.MASH_DURATION_MS,
+                a.next().raw());
     }
 
     @Test
@@ -159,7 +164,8 @@ class DollTest extends ServerTestBase {
 
         room.tick(spawn + 9_200); // 0.2m 더 → 남은 거리 0.8m ≤ 0.9m → 붙잡힘
         assertDoll(a.next(), 1, "RABBIT", 9.4 + 0.12, 2.2 + 0.16, b.id);
-        String mashStart = "MASH_START|1|" + b.id + "|24|" + GameConfig.MASH_DURATION_MS; // 구간 0 → 24번
+        String mashStart = "MASH_START|1|" + b.id + "|" + GameRules.mashRequired(0) + "|"
+                + GameConfig.MASH_DURATION_MS; // 구간 0 → 30번
         assertEquals(mashStart, a.next().raw());
         assertEquals(mashStart, b.waitFor(Protocol.MASH_START).raw());
 
@@ -219,10 +225,12 @@ class DollTest extends ServerTestBase {
 
         finishSceneAndClimb(SceneId.STORY_1, a, b);
         long resumed = Room.now();
-        room.tick(resumed + IDLE_MS - 1000); // CLIMB_START 때 기준 시간을 다시 잡았으므로 아직
+        long idle1 = GameRules.dollIdleMs(IDLE_MS, 1); // 이제 구간 1 → 문턱 36초
+        room.tick(resumed + idle1 - 1000); // CLIMB_START 때 기준 시간을 다시 잡았으므로 아직
         assertFalse(dollArrived(), "재개 직후 바로 인형이 나옴");
-        room.tick(resumed + IDLE_MS + 10);
-        assertDoll(a.waitFor(Protocol.DOLL), 2, "PORCELAIN", 4.0, -5.0, b.id); // 이제 구간 1
+        room.tick(resumed + idle1 + 10);
+        assertDoll(a.waitFor(Protocol.DOLL), 2, "PORCELAIN", 4.0, -5.0, b.id); // 구간 1: 두 마리 중 첫째(b 아래)
+        assertDoll(a.next(), 3, "RABBIT", 2.0, 2.0, a.id);                       // 둘째는 a 를 따로 쫓음
     }
 
     @Test
@@ -239,5 +247,114 @@ class DollTest extends ServerTestBase {
             expectNext("CHECKPOINT|" + b.id + "|" + GameConfig.SUMMIT_INDEX, c);
             expectNext("DOLL_GONE|1|" + Protocol.GONE_ESCAPED, c);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 대개편: 여러 마리
+    // ------------------------------------------------------------------
+
+    @Test
+    void sectionThreeSendsThreeDollsTwoOnLowerPlayerOneFromAbove() throws Exception {
+        climbWithPositions();
+        for (int cp = 1; cp <= 3; cp++) { // b 만 체크포인트 3 (a 는 0 이라 스토리 없음) → 무리 구간 3
+            b.send(Protocol.checkpoint(cp));
+            final int want = cp;
+            a.waitFor(Protocol.CHECKPOINT, m -> m.intArg(1) == want);
+        }
+        long t = Room.now();
+        room.tick(t);
+        long idle3 = GameRules.dollIdleMs(IDLE_MS, 3); // 45 × 0.5 = 22.5초
+        room.tick(t + idle3 - 100);
+        assertFalse(dollArrived(), "구간 3 문턱 전에는 없음");
+        room.tick(t + idle3 + 10);
+        // 1번: 더 낮은 b 아래 8m, 2번: b 의 위쪽 비스듬히 (맵 가운데 쪽 +5m, 위로 6m), 3번: a 아래 8m
+        assertDoll(a.next(), 1, "?", 4.0, 3.0 - GameConfig.DOLL_SPAWN_BELOW_M, b.id);
+        assertDoll(a.next(), 2, "?", 4.0 + GameConfig.DOLL_SPAWN_SIDE_M, 3.0 + GameConfig.DOLL_SPAWN_ABOVE_M, b.id);
+        assertDoll(a.next(), 3, "?", 2.0, 10.0 - GameConfig.DOLL_SPAWN_BELOW_M, a.id);
+        expectNothing(a);
+    }
+
+    @Test
+    void mashSuccessPushesOnlyDollsOnThatPlayerOthersWaitThenChaseAgain() throws Exception {
+        climbWithPositions();
+        b.send(Protocol.checkpoint(1)); // b 만 체크포인트 1 → 무리 구간 1 → 두 마리, 한 명씩 따로
+        a.waitFor(Protocol.CHECKPOINT);
+        b.waitFor(Protocol.CHECKPOINT);
+        long t = Room.now();
+        room.tick(t);
+        long spawn = t + GameRules.dollIdleMs(IDLE_MS, 1) + 10;
+        room.tick(spawn);
+        assertDoll(a.next(), 1, "?", 4.0, -5.0, b.id);
+        assertDoll(a.next(), 2, "?", 2.0, 2.0, a.id);
+
+        // 1번(구간 1, 1.5 m/s)이 b 를 8m 쫓아 붙잡음. 같은 tick 에 2번은 움직이지 않는다
+        long caught = spawn + 6_000;
+        room.tick(caught);
+        a.next(); // 1번 마지막 위치
+        assertEquals("MASH_START|1|" + b.id + "|" + GameRules.mashRequired(1) + "|" + GameConfig.MASH_DURATION_MS,
+                a.next().raw());
+        b.sync();
+
+        // 연타 중: 2번은 제자리에서 기다린다 (a 에게 다가가지 않음)
+        long open = caught + GameConfig.CATCH_SCARE_MS;
+        room.tick(open);
+        room.tick(open + 2_000);
+        java.util.List<Message> during = a.sync();
+        Message lastTwo = during.stream().filter(m -> m.is(Protocol.DOLL) && m.intArg(0) == 2)
+                .reduce((x, y) -> y).orElseThrow();
+        assertEquals(2.0, lastTwo.doubleArg(3), 1e-3, "연타 중 2번은 멈춰 있음");
+        b.sync();
+
+        // 두 사람이 채움 → 1번만 밀려나고 2번은 남는다
+        int need = GameRules.mashRequired(1);
+        for (int i = 0; i < need; i++) {
+            (i % 2 == 0 ? a : b).send(Protocol.mash());
+            if (i % 20 == 19) {
+                Thread.sleep(1100); // 사람마다 초당 14번 제한 안으로 (20번 = 한 사람 10번)
+            }
+        }
+        a.waitFor(Protocol.MASH_RESULT, m -> m.boolArg(0));
+        expectNext("DOLL_GONE|1|" + Protocol.GONE_PUSHED, a);
+        expectNothing(a);
+
+        // 2번은 이어서 a 를 쫓는다 (멈춰 있던 시간만큼 한 번에 뛰지 않음): 1초에 1.0m
+        long resume = Room.now();
+        room.tick(resume);
+        Message m0 = a.next();
+        assertEquals(2, m0.intArg(0));
+        assertEquals(2.0, m0.doubleArg(3), 0.05, "멈춰 있던 자리에서 다시 시작");
+        room.tick(resume + 1000);
+        Message m1 = a.next();
+        assertEquals(m0.doubleArg(3) + 1.0, m1.doubleArg(3), 1e-3, "1초에 1.0m");
+        room.tick(resume + 8000); // a 에게 닿음 → a 의 구간 0 → 30번
+        a.next();
+        assertEquals("MASH_START|2|" + a.id + "|" + GameRules.mashRequired(0) + "|" + GameConfig.MASH_DURATION_MS,
+                a.next().raw());
+    }
+
+    @Test
+    void cooldownIsShorterHigherUp() throws Exception {
+        climbWithPositions();
+        b.send(Protocol.checkpoint(1));
+        b.send(Protocol.checkpoint(2)); // 무리 구간 2 → 쉬는 시간 13초
+        a.waitFor(Protocol.CHECKPOINT, m -> m.intArg(1) == 2);
+        long t = Room.now();
+        room.tick(t);
+        long spawn = t + GameRules.dollIdleMs(IDLE_MS, 2) + 10;
+        room.tick(spawn);
+        a.sync();
+        // 둘 다 옆으로 멀리 도망 → 두 마리 모두 물러남
+        moveTo(b, a, 30.0, 3.0);
+        moveTo(a, b, 30.0, 10.0);
+        long escaped = spawn + 100;
+        room.tick(escaped);
+        java.util.List<Message> gone = a.sync();
+        assertEquals(2, gone.stream().filter(m -> m.is(Protocol.DOLL_GONE)).count(), "두 마리 모두 물러남: " + gone);
+        long cooldown2 = GameRules.dollCooldownMs(2);
+        assertTrue(cooldown2 < COOLDOWN_MS, "구간 2 쉬는 시간이 구간 0 보다 짧다");
+        room.tick(escaped + cooldown2 - 100);
+        assertFalse(dollArrived(), "쉬는 시간 중");
+        room.tick(escaped + cooldown2);
+        assertTrue(dollArrived(), "구간 2 쉬는 시간이 지나면 바로 다시");
     }
 }

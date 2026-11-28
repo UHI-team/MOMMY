@@ -290,7 +290,7 @@ public class PreviewActions implements UserActions, ClimbListener {
         if (dollId < 0) startDollChase(true);
         if (dollTimer != null) dollTimer.stop();
         int section = Math.min(3, game.getReachedCheckpoint());
-        mashRequired = GameConfig.MASH_BASE + GameConfig.MASH_PER_SECTION * section;
+        mashRequired = GameConfig.MASH_REQUIRED_BY_SECTION[section];
         mashCount = 0;
         mashActive = true;
         ui.showMash(dollChasesMe ? myNick : OTHER_NICK, dollChasesMe, mashRequired, GameConfig.MASH_DURATION_MS);

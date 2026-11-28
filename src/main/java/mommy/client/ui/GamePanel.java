@@ -328,10 +328,17 @@ public class GamePanel extends JPanel {
         Color color = targetIsMe ? UiStyle.roleColor(myRole) : UiStyle.roleColor(oppRole());
         if (chase.update(dollId, kind, x, y, targetIsMe, name, color, now)) {
             // 새로 나타남: 소름 끼치는 소리(doll_spawn.wav, 없으면 긁는 소리) + 알림 (어둠 속 박사 안경은 DollChase 가 그림)
-            sound.playGame("doll_spawn", 0.9);
-            // 인형이 아들 목소리로 "마미~" (sound/mommy.wav = 영상팀 3판의 mommy_cold, 없으면 합성 모티프)
-            sound.play(Sfx.MOMMY);
-            addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 위로 도망쳐!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
+            // 대개편: 올라갈수록 한꺼번에 여러 마리 → 소리·"마미~"는 첫 마리 때만, 알림은 마리 수를 붙여 이어서
+            int wave = chase.bornWithin(now, 800);
+            if (wave <= 1) {
+                sound.playGame("doll_spawn", 0.9);
+                // 인형이 아들 목소리로 "마미~" (sound/mommy.wav = 영상팀 3판의 mommy_cold, 없으면 합성 모티프)
+                sound.play(Sfx.MOMMY);
+                addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 위로 도망쳐!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
+            } else {
+                addNotice((targetIsMe ? "또 한 마리가 나를 쫓는다!" : "또 한 마리가 " + name + "을(를) 쫓는다!")
+                        + " (" + wave + "마리)", targetIsMe);
+            }
         }
         syncHeartbeat();
         repaint();
@@ -351,7 +358,11 @@ public class GamePanel extends JPanel {
     public void showMash(String targetNickname, boolean targetIsMe, int required, int durationMs) {
         if (!active) return;
         long now = clock.getAsLong();
-        DollChase.Doll d = chase.primary();
+        // 여러 마리 중 붙잡은 인형 = 잡힌 사람에게 가장 가까운 인형 (그 인형의 얼굴로 점프스케어)
+        PlayerState caught = targetIsMe ? (game != null ? game.getLocalState() : null)
+                : (opponent != null ? opponent.sample() : null);
+        DollChase.Doll d = chase.catcherOf(targetIsMe, caught != null ? caught.x() : Double.NaN,
+                caught != null ? caught.y() : Double.NaN);
         CreepyDollArt.Kind kind = d != null ? d.kind : kindForSection();
         // 잠깐 어두워졌다가 인형 얼굴이 덮치는 점프스케어 → CATCH_SCARE_MS 뒤 연타 화면 (서버도 그때부터 센다)
         scare.start(kind, now);
