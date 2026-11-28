@@ -1,0 +1,33 @@
+# 일반 사용자용 게임 패키지(Java 포함)를 맥·윈도우에서 만든다. 손으로 실행한다 (Actions → 게임 패키지 만들기 → Run workflow).
+# 결과 zip 은 실행 화면 아래 Artifacts 에 하루 동안 남는다. 받아서 공개 다운로드 레포(UHI-team/MOMMY-play)의 릴리스에 올린다.
+# 순서는 docs/release.md 참고.
+name: 게임 패키지 만들기
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 앱 버전 (예 1.0.1)
+        required: true
+        default: 1.0.0
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15-intel, windows-latest]   # 맥 Apple Silicon, 맥 Intel, 윈도우
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: 패키지 만들기
+        shell: bash
+        run: scripts/package.sh "${{ inputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MOMMY-${{ matrix.os }}
+          path: build/package/*.zip
+          retention-days: 1
+          compression-level: 0

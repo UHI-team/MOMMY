@@ -53,6 +53,7 @@ scripts/local-demo.sh auto      # 자동 진행: 접속 → 방 → 역할 → �
 3. 접속이 안 되면 서버 PC 방화벽에서 Java(포트 30000) 수신을 허용한다. 윈도우는 처음 실행할 때 뜨는 방화벽 창에서 "허용"을 누른다.
 
 서버를 AWS(무료 요금제)에 띄우는 순서와 올리기 스크립트(`scripts/deploy-aws.sh`)는 [`docs/server-hosting.md`](docs/server-hosting.md)에 있다.
+일반 사용자용 설치 파일(Java 포함)을 만들어 공개 다운로드 레포(UHI-team/MOMMY-play)에 올리는 순서는 [`docs/release.md`](docs/release.md)에 있다.
 
 ## 3. Eclipse에서 실행
 
