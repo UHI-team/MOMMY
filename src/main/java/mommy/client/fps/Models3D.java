@@ -306,7 +306,7 @@ final class Models3D {
             Image tex = SwingFXUtils.toFXImage(art, null);
             PhongMaterial wood = new PhongMaterial(Color.WHITE);
             wood.setDiffuseMap(tex);
-            wood.setSelfIlluminationMap(SwingFXUtils.toFXImage(darken(art, 0.22), null)); // 손전등 밖에서도 문짝 모양은 보이게
+            wood.setSelfIlluminationMap(SwingFXUtils.toFXImage(darken(art, 0.5), null)); // 손전등 밖에서도 문짝 모양은 보이게
             PhongMaterial metal = mat(Color.web("#8a9096"), 0.05);
             double w = (z1 - z0) / 2, th = 0.07;
             // 북쪽 문짝: 경첩 z0, 남쪽 문짝: 경첩 z1. 문짝 판은 경첩에서 가운데 쪽으로

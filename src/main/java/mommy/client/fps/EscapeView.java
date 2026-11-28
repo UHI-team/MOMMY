@@ -151,6 +151,10 @@ final class EscapeView {
         this.sound = s;
         this.testMode = test;
         g.setNoticeSink(this::addNotice);
+        if (built) { // 두 번째 판부터는 이미 만든 장면을 그대로 쓴다 (다시 굽지 않음)
+            Platform.runLater(this::beginRunning);
+            return;
+        }
         CompletableFuture<WorldMeshBuilder.Result[]> meshes = WorldAssets.prepare();
         meshes.whenComplete((r, err) -> Platform.runLater(() -> {
             if (err != null) {
@@ -158,17 +162,23 @@ final class EscapeView {
                 return;
             }
             if (!built) build(r);
-            lastKeyHolder = 0;
-            lastExitOpen = false;
-            lastCaught = -1;
-            frenzyMusic = false;
-            door.setOpen(false);
-            chaserGroup.getChildren().clear();
-            chaserModels.clear();
-            running = true;
-            timer.start();
-            if (sound != null) sound.music(SoundManager.Sfx.DRONE, "escape_dread");
+            beginRunning();
         }));
+    }
+
+    /** FX 스레드: 새 판 상태로 그리기 시작 */
+    private void beginRunning() {
+        lastKeyHolder = 0;
+        lastExitOpen = false;
+        lastCaught = -1;
+        frenzyMusic = false;
+        door.setOpen(false);
+        chaserGroup.getChildren().clear();
+        chaserModels.clear();
+        running = true;
+        lastFrame = 0;
+        timer.start();
+        if (sound != null) sound.music(SoundManager.Sfx.DRONE, "escape_dread");
     }
 
     void stop() {
@@ -252,6 +262,10 @@ final class EscapeView {
         world = new Group();
         MeshView f1 = WorldAssets.toMeshView(meshes[0]);
         MeshView b1 = WorldAssets.toMeshView(meshes[1]);
+        for (WorldMeshBuilder.Result r : meshes) { // 그림은 JavaFX 이미지로 옮겼으니 원래 배열(약 50MB)은 놓아준다
+            r.diffuse = null;
+            r.glow = null;
+        }
         world.getChildren().addAll(f1, b1);
 
         door = new Models3D.DoorNode(EscapeMap.DOOR_CX, EscapeMap.DOOR_CZ0, EscapeMap.DOOR_CZ1 + 1, EscapeMap.DOOR_H);

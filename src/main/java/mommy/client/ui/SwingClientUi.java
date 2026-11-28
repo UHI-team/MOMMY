@@ -83,7 +83,12 @@ public class SwingClientUi implements ClientUi {
         roomPanel = new RoomPanel(actions);
         cutscenePanel = new CutscenePanel(actions, sound, true);
         gamePanel = new GamePanel(actions, sound);
-        escapePanel = new mommy.client.fps.EscapePanel(actions, sound);
+        try {
+            escapePanel = new mommy.client.fps.EscapePanel(actions, sound);
+        } catch (Throwable e) { // JavaFX 를 못 쓰는 PC: 창은 띄우고 탈출 화면만 못 씀
+            System.err.println("[UI] 3D 탈출 화면을 만들 수 없습니다: " + e);
+            escapePanel = null;
+        }
 
         root = new JPanel(cards);
         root.add(connectPanel, CONNECT);
@@ -91,7 +96,7 @@ public class SwingClientUi implements ClientUi {
         root.add(roomPanel, ROOM);
         root.add(cutscenePanel, CUTSCENE);
         root.add(gamePanel, CLIMB);
-        root.add(escapePanel, ESCAPE);
+        if (escapePanel != null) root.add(escapePanel, ESCAPE);
 
         frame = new JFrame("MOMMY");
         frame.setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
@@ -121,7 +126,7 @@ public class SwingClientUi implements ClientUi {
     /** 등반 화면이 보일 때 창 안의 모든 키 입력을 GamePanel 에 먼저 보여 준다 */
     private void installKeyDispatcher() {
         KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(e -> {
-            if (ESCAPE.equals(current) && frame != null && frame.isActive()
+            if (ESCAPE.equals(current) && escapePanel != null && frame != null && frame.isActive()
                     && (e.getID() == KeyEvent.KEY_PRESSED || e.getID() == KeyEvent.KEY_RELEASED)) {
                 return escapePanel.handleKey(e); // 3D 탈출 화면
             }
@@ -211,6 +216,10 @@ public class SwingClientUi implements ClientUi {
     @Override
     public void showEscape(mommy.client.fps.EscapeGame game, String myNickname, Role myRole) {
         this.myNickname = myNickname != null ? myNickname : "";
+        if (escapePanel == null) {
+            toast.show("이 PC 에서는 3D 탈출 화면(JavaFX)을 띄울 수 없습니다", true);
+            return;
+        }
         showCard(ESCAPE, "탈출");
         escapePanel.start(game, false);
     }
@@ -223,14 +232,14 @@ public class SwingClientUi implements ClientUi {
 
     @Override
     public void showNotice(String text) {
-        if (ESCAPE.equals(current)) escapePanel.addNotice(text);
+        if (ESCAPE.equals(current) && escapePanel != null) escapePanel.addNotice(text);
         else if (CLIMB.equals(current)) gamePanel.addNotice(text, false);
         else toast.show(text, false);
     }
 
     @Override
     public void showError(String message) {
-        if (ESCAPE.equals(current)) escapePanel.addNotice(message);
+        if (ESCAPE.equals(current) && escapePanel != null) escapePanel.addNotice(message);
         else if (CLIMB.equals(current)) gamePanel.addNotice(message, true);
         else toast.show(message, true);
     }
@@ -252,7 +261,7 @@ public class SwingClientUi implements ClientUi {
 
     @Override
     public void showChat(String nickname, String text) {
-        if (ESCAPE.equals(current)) escapePanel.addChat(nickname, text, nickname != null && nickname.equals(myNickname)); // 상대 말은 머리 위 말풍선
+        if (ESCAPE.equals(current) && escapePanel != null) escapePanel.addChat(nickname, text, nickname != null && nickname.equals(myNickname)); // 상대 말은 머리 위 말풍선
         else if (CLIMB.equals(current)) gamePanel.addChat(nickname, text);
         else if (ROOM.equals(current)) roomPanel.addChat(nickname, text); // 대기실: 카드 아래 채팅 칸에 쌓는다
         else toast.show(nickname + ": " + text, false);

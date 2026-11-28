@@ -29,6 +29,8 @@ final class WorldAssets {
 
     /** 굽기 시작 (여러 번 불러도 한 번만) */
     static synchronized CompletableFuture<WorldMeshBuilder.Result[]> prepare() {
+        // 이미 화면을 만들며 그림 배열을 놓아준 결과면 새로 굽는다 (화면을 하나 더 만드는 개발 도구용)
+        if (baking != null && baking.isDone() && !baking.isCompletedExceptionally() && baking.join()[0].diffuse == null) baking = null;
         if (baking == null) {
             baking = CompletableFuture.supplyAsync(() -> {
                 long t0 = System.nanoTime();
