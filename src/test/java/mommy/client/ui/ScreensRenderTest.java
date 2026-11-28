@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import mommy.client.ui.UiTestSupport.RecordingActions;
 import mommy.client.ui.preview.PreviewData;
+import mommy.common.GameConfig;
 import mommy.common.Role;
 import mommy.common.RoomState;
 
@@ -51,7 +52,17 @@ class ScreensRenderTest {
             RecordingActions actions = new RecordingActions();
             ConnectPanel p = new ConnectPanel(actions, "192.168.0.49", 30000, "허윤");
             p.reset("접속 실패: 192.168.0.49:30000 (Connection refused)");
+            assertTrue(p.serverFieldsVisible()); // 개발용으로 다른 서버를 주면 IP·포트 칸이 보인다
             save(UiTestSupport.paint(p, W, H), "screen_connect");
+
+            // 플레이어 화면: 팀 서버라 닉네임과 [접속]만, 누르면 팀 서버로
+            ConnectPanel pub = new ConnectPanel(actions, GameConfig.PUBLIC_HOST, GameConfig.DEFAULT_PORT, "허윤");
+            assertFalse(pub.serverFieldsVisible());
+            save(UiTestSupport.paint(pub, W, H), "screen_connect_public");
+            pub.nickField().postActionEvent(); // Enter = 접속
+            assertEquals("connect " + GameConfig.PUBLIC_HOST + " " + GameConfig.DEFAULT_PORT + " 허윤",
+                    actions.calls.get(actions.calls.size() - 1));
+            assertEquals("서버에 접속하는 중…", pub.messageText());
         });
     }
 

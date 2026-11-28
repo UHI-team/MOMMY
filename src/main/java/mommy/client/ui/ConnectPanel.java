@@ -18,7 +18,9 @@ import mommy.common.GameConfig;
 /**
  * 접속 화면 = 게임 표지 (Grok 초안 title_mock 배치).
  * 배경: 무대 위 단추 눈 인형(bg/title.jpg). 왼쪽 어두운 자리에 MOMMY 로고와 접속 판
- * (닉네임·서버 IP·포트 입력칸, 장밋빛 [접속] 버튼, 메시지 줄)을 얹는다.
+ * (닉네임 입력칸, 장밋빛 [접속] 버튼, 메시지 줄)을 얹는다.
+ * 서버는 팀 서버(GameConfig.PUBLIC_HOST) 하나라서 플레이어에게는 서버 IP·포트 칸을 보여 주지 않는다.
+ * 개발할 때 --host / --port 로 다른 서버를 주면(예: local-demo 의 127.0.0.1) 그때만 서버 IP·포트 칸이 보인다.
  * 입력값을 먼저 확인하고(닉네임 1~12자, 포트 숫자) 문제가 없으면 UserActions.connect 를 부른다.
  * 접속 결과는 컨트롤러가 showLobby(성공) 또는 showConnectScreen(실패 메시지)로 알려 준다.
  *
@@ -28,12 +30,15 @@ public class ConnectPanel extends JPanel {
 
     private static final String TAGLINE = "2인 협동 공포 등반  ·  엄마와 아빠가 아들을 찾아 나선다";
     private static final String IP_HINT = "다른 PC의 서버에 접속하려면 그 PC의 IP(예: 192.168.0.49)를 넣으세요.";
+    private static final String PUBLIC_HINT = "닉네임만 정하고 [접속]을 누르면 팀 서버로 들어가요.";
 
     private final UserActions actions;
     private final JTextField nickField;
     private final JTextField hostField;
     private final JTextField portField;
     private final DarkButton connectButton = new DarkButton("접속", 22);
+    /** 서버 IP·포트 칸을 보여 줄지 (팀 서버가 아닌 곳을 줬을 때만, 개발용) */
+    private final boolean showServer;
     private final JLabel messageLabel = UiStyle.label(" ", 14);
     private final ScreenArt.Cover background = new ScreenArt.Cover("title", 0.72, 0.55f);
 
@@ -46,9 +51,14 @@ public class ConnectPanel extends JPanel {
         setOpaque(true);
         setBackground(UiStyle.BG);
 
+        String h = host != null && !host.isBlank() ? host.trim() : GameConfig.PUBLIC_HOST;
+        int p = port > 0 ? port : GameConfig.DEFAULT_PORT;
+        showServer = !(GameConfig.PUBLIC_HOST.equals(h) && p == GameConfig.DEFAULT_PORT);
         nickField = new ScreenArt.LabeledField(nickname != null ? nickname : "", ScreenArt.Glyph.PERSON, "닉네임", 72, false);
-        hostField = new ScreenArt.LabeledField(host != null ? host : GameConfig.DEFAULT_HOST, ScreenArt.Glyph.SERVER, "서버 IP", 72, false);
-        portField = new ScreenArt.LabeledField(String.valueOf(port > 0 ? port : GameConfig.DEFAULT_PORT), ScreenArt.Glyph.PLUG, "포트", 72, false);
+        hostField = new ScreenArt.LabeledField(h, ScreenArt.Glyph.SERVER, "서버 IP", 72, false);
+        portField = new ScreenArt.LabeledField(String.valueOf(p), ScreenArt.Glyph.PLUG, "포트", 72, false);
+        hostField.setVisible(showServer);
+        portField.setVisible(showServer);
         connectButton.setBaseFill(ScreenArt.ROSE);
         connectButton.setAccent(UiStyle.ACCENT_LIGHT);
         connectButton.setForeground(ScreenArt.BONE);
@@ -74,7 +84,8 @@ public class ConnectPanel extends JPanel {
         cardW = Math.max(360, Math.min(440, (int) (w * 0.31)));
         cardX = Math.max(24, (int) (w * 0.095));
         int fieldH = 42, gap = 10, pad = 22, buttonH = 52;
-        cardH = pad + fieldH * 3 + gap * 2 + 16 + buttonH + 8 + 24 + pad - 6;
+        int rows = showServer ? 3 : 1; // 플레이어 화면은 닉네임 한 칸
+        cardH = pad + fieldH * rows + gap * (rows - 1) + 16 + buttonH + 8 + 24 + pad - 6;
         cardY = Math.max(150, Math.min((int) (h * 0.40), h - cardH - 52));
         double aspect = ScreenArt.logoAspect();
         logoW = (int) Math.min(w * 0.45, (cardY - h * 0.05 - 34) / aspect);
@@ -83,10 +94,12 @@ public class ConnectPanel extends JPanel {
 
         int fx = cardX + pad, fw = cardW - pad * 2, y = cardY + pad;
         nickField.setBounds(fx, y, fw, fieldH);
-        y += fieldH + gap;
-        hostField.setBounds(fx, y, fw, fieldH);
-        y += fieldH + gap;
-        portField.setBounds(fx, y, fw, fieldH);
+        if (showServer) {
+            y += fieldH + gap;
+            hostField.setBounds(fx, y, fw, fieldH);
+            y += fieldH + gap;
+            portField.setBounds(fx, y, fw, fieldH);
+        }
         y += fieldH + 16;
         connectButton.setBounds(fx, y, fw, buttonH);
         y += buttonH + 8;
@@ -121,7 +134,7 @@ public class ConnectPanel extends JPanel {
         }
         connectButton.setEnabled(false);
         connectButton.setText("접속 중");
-        showMessage(host + ":" + port + " 에 접속하는 중…", false);
+        showMessage(showServer ? host + ":" + port + " 에 접속하는 중…" : "서버에 접속하는 중…", false);
         actions.connect(host, port, nick);
     }
 
@@ -139,6 +152,16 @@ public class ConnectPanel extends JPanel {
 
     String messageText() {
         return messageLabel.getText();
+    }
+
+    /** 테스트용: 서버 IP·포트 칸이 보이는지 */
+    boolean serverFieldsVisible() {
+        return hostField.isVisible() && portField.isVisible();
+    }
+
+    /** 테스트용: 닉네임 칸 */
+    JTextField nickField() {
+        return nickField;
     }
 
     /** 배경 그림 + 로고 + 접속 판 (부품은 그 위에 그려진다) */
@@ -165,7 +188,7 @@ public class ConnectPanel extends JPanel {
         Font hintFont = UiFonts.plain(13);
         g.setFont(hintFont);
         fm = g.getFontMetrics();
-        String hint = ScreenArt.ellipsize(IP_HINT, fm, Math.max(cardW, (int) (w * 0.5)));
+        String hint = ScreenArt.ellipsize(showServer ? IP_HINT : PUBLIC_HINT, fm, Math.max(cardW, (int) (w * 0.5)));
         ScreenArt.text(g, hint, cardX + 4, cardY + cardH + 22, hintFont, new Color(0x8f8473));
         g.dispose();
     }

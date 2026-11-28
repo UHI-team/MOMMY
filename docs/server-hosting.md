@@ -86,7 +86,7 @@ scripts/deploy-aws.sh <고정 IP> ~/Downloads/mommy-key.pem
 
 ## 6. 접속
 
-게임 접속 화면 **서버 IP**에 고정 IP, **포트** 30000.
+클라이언트를 옵션 없이 켜면 팀 서버(`GameConfig.PUBLIC_HOST`)로 바로 접속한다. 접속 화면에는 닉네임과 [접속]만 있다. 서버 주소가 바뀌면 `GameConfig.PUBLIC_HOST` 를 고친다.
 
 ## 7. 관리
 
@@ -115,11 +115,11 @@ EC2 → 인스턴스 → `mommy-server` → **인스턴스 상태 → 종료(삭
 
 ### A. 같은 와이파이
 1. 서버를 켤 PC에서 `mommy-server --port 30000` 을 실행한다. 로그 첫 줄의 "다른 PC 에서는 이 주소로 접속: …" 주소를 쓴다.
-2. 다른 PC의 접속 화면 서버 IP에 그 주소(192.168.x.x), 포트 30000.
+2. 다른 PC에서 클라이언트를 `--host 192.168.x.x` 로 켠다 (접속 화면에 서버 IP·포트 칸이 나온다).
 3. 안 붙으면 서버 PC 방화벽에서 Java를 허용한다. 학교 와이파이는 기기끼리 막혀 있을 수 있으니, 그럴 땐 휴대폰 핫스팟에 둘 다 붙인다.
 
 ### B. Tailscale
-두 PC 모두 <https://tailscale.com/download> 에서 설치하고 로그인한다(무료). 서버 PC의 100.x.y.z 주소로 접속한다. 들어오는 사람마다 Tailscale을 깔아야 해서 여러 사람이 할 때는 맞지 않는다.
+두 PC 모두 <https://tailscale.com/download> 에서 설치하고 로그인한다(무료). 다른 PC에서 클라이언트를 `--host 100.x.y.z`(서버 PC의 Tailscale 주소)로 켠다. 들어오는 사람마다 Tailscale을 깔아야 해서 여러 사람이 할 때는 맞지 않는다.
 
 ### 윈도우 PC에서 실행할 때
 JDK 21을 깔고 이 저장소를 받아 `gradlew.bat installDist` 로 **윈도우에서 직접 빌드**한다. 맥에서 만든 `build/install` 을 복사하면 컷신 영상이 안 나온다.
