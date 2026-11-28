@@ -476,4 +476,91 @@ public final class Protocol {
         }
         return new RoomState(roomId, name, players, password);
     }
+
+    // =================================================================
+    // ===== 3D 탈출 (ESCAPE) =====
+    // 문이 쾅 닫힌 뒤(SCENE_PLAY|DOOR 다음) 1인칭 3D 건물에서 열쇠를 찾아 출구 문을 열고 나가는 단계.
+    // 좌표는 m (x 동쪽, y 위, z 남쪽), 각도는 도. 맵·판정 값은 mommy.common.escape (EscapeMap, EscapeRules).
+    // 이 구역의 상수·만들기·해석은 3D 팀이 관리한다 (위쪽 구역과 섞지 않는다).
+    // =================================================================
+
+    /** S→C ESCAPE_START|열쇠자리번호|시작x|시작z  (탈출 시작. 엄마는 시작 자리 왼쪽, 아빠는 오른쪽에 선다) */
+    public static final String ESCAPE_START = "ESCAPE_START";
+    /** C→S FSTATE|x|y|z|yaw|pitch (초당 30번)  /  S→C FSTATE|playerId|x|y|z|yaw|pitch (상대에게만) */
+    public static final String FSTATE = "FSTATE";
+    /** C→S KEY_PICK  (E: 열쇠 줍기. 서버가 마지막 FSTATE 로 거리를 잰다) */
+    public static final String KEY_PICK = "KEY_PICK";
+    /** S→C KEY_STATE|들고있는playerId  (0 = 열쇠가 제자리에 있음) */
+    public static final String KEY_STATE = "KEY_STATE";
+    /** C→S DOOR_OPEN  (열쇠 든 사람이 출구 문 앞에서 E) */
+    public static final String DOOR_OPEN = "DOOR_OPEN";
+    /** S→C EXIT_STATE|열림(1/0) */
+    public static final String EXIT_STATE = "EXIT_STATE";
+    /** S→C FDOLL|id|종류|x|z|yaw  (2단계: 3D 맵을 돌아다니는 인형·해피 박사, 초당 10번. y 는 그 자리 바닥 높이) */
+    public static final String FDOLL = "FDOLL";
+    /** S→C ESCAPE_CAUGHT|잡힌playerId  (2단계: 점프스케어 뒤 둘 다 시작 자리로, 열쇠는 제자리로. 뒤이어 KEY_STATE|0) */
+    public static final String ESCAPE_CAUGHT = "ESCAPE_CAUGHT";
+
+    /** FDOLL 종류: 해피 박사 */
+    public static final String FDOLL_DOCTOR = "DOCTOR";
+
+    /** S→C ESCAPE_START|열쇠자리번호|시작x|시작z */
+    public static String escapeStart(int keySpot, double startX, double startZ) {
+        return build(ESCAPE_START, keySpot, startX, startZ);
+    }
+
+    /** C→S FSTATE|x|y|z|yaw|pitch (내 상태, playerId 없음) */
+    public static String fstate(mommy.common.escape.FpsState s) {
+        return build(FSTATE, s.x(), s.y(), s.z(), s.yaw(), s.pitch());
+    }
+
+    /** S→C FSTATE|playerId|x|y|z|yaw|pitch (상대에게 중계) */
+    public static String relayFstate(int playerId, mommy.common.escape.FpsState s) {
+        return build(FSTATE, playerId, s.x(), s.y(), s.z(), s.yaw(), s.pitch());
+    }
+
+    /** C→S KEY_PICK */
+    public static String keyPick() {
+        return KEY_PICK;
+    }
+
+    /** S→C KEY_STATE|들고있는playerId (0 = 제자리) */
+    public static String keyState(int holderPlayerId) {
+        return build(KEY_STATE, holderPlayerId);
+    }
+
+    /** C→S DOOR_OPEN */
+    public static String doorOpen() {
+        return DOOR_OPEN;
+    }
+
+    /** S→C EXIT_STATE|1/0 */
+    public static String exitState(boolean open) {
+        return build(EXIT_STATE, open);
+    }
+
+    /** S→C FDOLL|id|종류|x|z|yaw */
+    public static String fdoll(int id, String kind, double x, double z, double yaw) {
+        return build(FDOLL, id, kind, x, z, yaw);
+    }
+
+    /** S→C ESCAPE_CAUGHT|잡힌playerId */
+    public static String escapeCaught(int playerId) {
+        return build(ESCAPE_CAUGHT, playerId);
+    }
+
+    /** C→S FSTATE|x|y|z|yaw|pitch 해석 (서버가 씀) */
+    public static mommy.common.escape.FpsState parseClientFstate(Message m) {
+        return readFstate(m, 0);
+    }
+
+    /** S→C FSTATE|playerId|x|y|z|yaw|pitch 의 상태 부분 (클라이언트가 씀). playerId 는 m.intArg(0) */
+    public static mommy.common.escape.FpsState parseRelayedFstate(Message m) {
+        return readFstate(m, 1);
+    }
+
+    private static mommy.common.escape.FpsState readFstate(Message m, int from) {
+        return new mommy.common.escape.FpsState(m.doubleArg(from), m.doubleArg(from + 1), m.doubleArg(from + 2),
+                m.doubleArg(from + 3), m.doubleArg(from + 4));
+    }
 }
