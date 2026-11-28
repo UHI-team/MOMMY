@@ -16,6 +16,8 @@ import mommy.common.PlayerState;
 import mommy.common.Protocol;
 import mommy.common.Role;
 import mommy.common.SceneId;
+import mommy.common.escape.EscapeMap;
+import mommy.common.escape.FpsState;
 
 /**
  * 서버 테스트 공통 준비. 테스트마다 포트 0(빈 포트)으로 실제 서버를 띄우고 끝나면 끈다.
@@ -169,5 +171,24 @@ abstract class ServerTestBase {
             }
             Thread.sleep(10);
         }
+    }
+
+    /**
+     * 3D 탈출을 진짜 판정(EscapePhase)대로 끝까지 한다: keyHolder 가 열쇠 자리로 가서 줍고(KEY_PICK),
+     * 출구 문 앞에서 열고(DOOR_OPEN), 둘 다 출구 구역(뒷골목)으로 나간다. esc = 받은 ESCAPE_START.
+     * 뒤이어 서버가 CLEAR → SCENE_PLAY|ENDING 을 보낸다 (추격자 FDOLL 이 섞여 오니 waitFor 로 기다릴 것).
+     */
+    protected static void escapeTogether(TestClient keyHolder, TestClient other, Message esc)
+            throws IOException, InterruptedException {
+        EscapeMap.KeySpot key = EscapeMap.get().keySpot(esc.intArg(0));
+        keyHolder.send(Protocol.fstate(new FpsState(key.x(), key.y(), key.z(), 0, 0)));
+        keyHolder.send(Protocol.keyPick());
+        keyHolder.waitFor(Protocol.KEY_STATE, m -> m.intArg(0) == keyHolder.id);
+        keyHolder.send(Protocol.fstate(new FpsState(EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ(), 0, 0)));
+        keyHolder.send(Protocol.doorOpen());
+        keyHolder.waitFor(Protocol.EXIT_STATE, m -> m.boolArg(0));
+        double ex = EscapeMap.EXIT_ZONE.centerX(), ez = EscapeMap.EXIT_ZONE.centerZ();
+        keyHolder.send(Protocol.fstate(new FpsState(ex, 0, ez, 0, 0)));
+        other.send(Protocol.fstate(new FpsState(ex + 0.5, 0, ez, 0, 0)));
     }
 }

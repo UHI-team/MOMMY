@@ -227,8 +227,8 @@ class EndToEndTest {
         dadNow.set(new PlayerState(hx - 2.5, stand, 0, Math.PI, 1.0, 0, 0));
         Thread.sleep(300); // STATE 몇 번 (초당 30번) → 서버가 새 위치를 앎
         mom.net.sendHammerPick();
-        dad.net.sendHammerPick(); // 아빠는 멀어서 거절
         for (Bot b : List.of(mom, dad)) b.await("HAMMER:" + mom.myId);
+        dad.net.sendHammerPick(); // 엄마가 들고 있고 아빠는 멀어서 거절 (엄마가 든 뒤에 보내야 순서가 정해짐)
         dad.await("ERROR:HAMMER_INVALID");
         smashPot(mom, dad);
         mom.net.sendHammerDrop(hx + 0.6, GameConfig.SUMMIT_HAMMER_Y);

@@ -172,17 +172,14 @@ class GameFlowTest extends ServerTestBase {
             assertScene(door, SceneId.DOOR);
         }
 
-        // DOOR 를 둘 다 보면 3D 탈출 (임시 EscapePhase: ESCAPE_START|0|0|0, DOOR_OPEN 이면 바로 탈출)
+        // DOOR 를 둘 다 보면 3D 탈출: 열쇠 줍기 → 문 열기 → 둘 다 뒷골목으로
         bothDone(SceneId.DOOR, a, b);
+        Message esc = a.waitFor(Protocol.ESCAPE_START);
+        b.waitFor(Protocol.ESCAPE_START);
+        escapeTogether(a, b, esc);
         for (TestClient c : List.of(a, b)) {
-            c.waitFor(Protocol.SCENE_PROGRESS, m -> m.intArg(1) == 2);
-            assertEquals("ESCAPE_START|0|0|0", c.next().raw());
-        }
-        a.send("DOOR_OPEN");
-        for (TestClient c : List.of(a, b)) {
-            Message clear = c.next();
-            assertEquals(Protocol.CLEAR, clear.command(), "탈출하면 CLEAR (걸린 시간)");
-            assertTrue(clear.longArg(0) >= 0);
+            Message clear = c.waitFor(Protocol.CLEAR);
+            assertTrue(clear.longArg(0) >= 0, "탈출하면 CLEAR (걸린 시간)");
             assertScene(c.next(), SceneId.ENDING); // CLEAR 바로 다음
         }
 

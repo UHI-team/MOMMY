@@ -59,6 +59,9 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     private volatile SummitState summit = new SummitState(-1);
     /** 대개편: 마지막으로 POT_HIT 를 보낸 시각 (보통 게임 루프 스레드, 자동 조종은 EDT 에서도 부름) */
     private volatile long lastPotHitSentAt = Long.MIN_VALUE / 4;
+    /** 3D 탈출 (ESCAPE) 내 쪽 상태와 진행 중인지 */
+    private final mommy.client.fps.EscapeGame escape = new mommy.client.fps.EscapeGame();
+    private boolean escaping;
 
     /** UI 가 매 프레임 부르는 상대 정보 */
     private final OpponentView opponentView = new OpponentView() {
@@ -90,6 +93,18 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         game.setListener(this);
         // 망치가 닿거나 착지할 때 게임에서 오는 소리 신호를 화면 쪽 소리로 바로 넘긴다 (게임 루프 스레드)
         game.setSoundHook((name, strength) -> ui.playGameSound(name, strength));
+        // 3D 탈출: E 로 줍기·열기 요청 (JavaFX 스레드에서 불림, 송신은 스레드 안전)
+        escape.setListener(new mommy.client.fps.EscapeGame.Listener() {
+            @Override
+            public void keyPickRequested() {
+                net.sendKeyPick();
+            }
+
+            @Override
+            public void doorOpenRequested() {
+                net.sendDoorOpen();
+            }
+        });
     }
 
     /** 창을 띄운다 (EDT 에서 호출) */
@@ -331,6 +346,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         currentScene = scene;
         sceneDoneSent = false;
         endSummitLocally(); // DOOR 컷신이 오면 정상 단계는 끝
+        stopEscape(); // 탈출 끝 → ENDING 컷신
         if (climbing) {
             climbing = false;
             game.pause();
@@ -594,6 +610,59 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     // ==================================================================
+    // ===== 3D 탈출 (ESCAPE) =====  (3D 팀, EDT)
+    // ==================================================================
+
+    @Override
+    public void onEscapeStart(int keySpot, double startX, double startZ) {
+        currentScene = null;
+        if (climbing) {
+            climbing = false;
+            game.pause();
+            net.stopStateStream();
+        }
+        escaping = true;
+        net.clearEscapeOpponent();
+        escape.start(myId, myRole, myNickname, opponentView.role(), opponentView.nickname(),
+                () -> net.sampleEscapeOpponent(System.nanoTime()), keySpot, startX, startZ);
+        ui.showEscape(escape, myNickname, myRole);
+        net.startEscapeStream(escape::localState);
+    }
+
+    @Override
+    public void onKeyState(int holderPlayerId) {
+        escape.setKeyHolder(holderPlayerId); // 알림·소리·광란 연출은 화면이 상태를 보고 띄운다
+    }
+
+    @Override
+    public void onExitState(boolean open) {
+        escape.setExitOpen(open);
+    }
+
+    @Override
+    public void onFDoll(int id, String kind, double x, double z, double yaw) {
+        if (escaping) escape.updateChaser(id, kind, x, z, yaw);
+    }
+
+    @Override
+    public void onEscapeCaught(int playerId) {
+        if (escaping) escape.caught(playerId);
+    }
+
+    /** 탈출 화면·송신 정리 (컷신으로 넘어갈 때, 게임 끝) */
+    private void stopEscape() {
+        if (!escaping) return;
+        escaping = false;
+        escape.stop();
+        net.stopEscapeStream();
+        net.clearEscapeOpponent();
+    }
+
+    boolean isEscaping() {
+        return escaping;
+    }
+
+    // ==================================================================
     // ClimbListener (게임 루프 스레드)
     // ==================================================================
 
@@ -630,6 +699,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     /** 게임을 이 클라이언트에서 정리한다 (서버에는 아무것도 보내지 않음) */
     private void endGameLocally() {
         endSummitLocally();
+        stopEscape();
         deviceStates.clear();
         game.setHelpReach(1, false);
         game.setHangAnchor(null);

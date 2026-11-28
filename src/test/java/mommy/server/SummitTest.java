@@ -199,22 +199,18 @@ class SummitTest extends ServerTestBase {
         expectNothing(a, b);
 
         bothDone(SceneId.DOOR, a, b);
-        for (TestClient c : List.of(a, b)) {
-            c.waitFor(Protocol.SCENE_PROGRESS, m -> m.intArg(1) == 2);
-            assertEquals("ESCAPE_START|0|0|0", c.next().raw());
-        }
+        Message esc = a.waitFor(Protocol.ESCAPE_START);
+        b.waitFor(Protocol.ESCAPE_START);
 
-        // 임시 EscapePhase: FSTATE 는 보낸 사람을 뺀 상대에게 playerId 를 붙여 넘김, KEY_PICK 은 무시
-        a.send("FSTATE|1.000|1.600|2.000|0.500|0.000");
-        assertEquals("FSTATE|" + a.id + "|1.000|1.600|2.000|0.500|0.000", b.next().raw());
-        a.send("KEY_PICK");
-        expectNothing(a, b);
+        // FSTATE 는 보낸 사람을 뺀 상대에게 playerId 를 붙여 넘긴다 (진짜 EscapePhase)
+        a.send(Protocol.fstate(new mommy.common.escape.FpsState(mommy.common.escape.EscapeMap.START_X, 0,
+                mommy.common.escape.EscapeMap.START_Z, 0.5, 0)));
+        b.waitFor(Protocol.FSTATE, m -> m.intArg(0) == a.id);
 
-        // DOOR_OPEN → CLEAR(첫 등반부터 걸린 시간) → SCENE_PLAY|ENDING
-        b.send("DOOR_OPEN");
+        // 열쇠 → 문 → 둘 다 뒷골목 → CLEAR(첫 등반부터 걸린 시간) → SCENE_PLAY|ENDING
+        escapeTogether(b, a, esc);
         for (TestClient c : List.of(a, b)) {
-            Message clear = c.next();
-            assertEquals(Protocol.CLEAR, clear.command());
+            Message clear = c.waitFor(Protocol.CLEAR);
             assertTrue(clear.longArg(0) > 0);
             assertScene(c.next(), SceneId.ENDING);
         }

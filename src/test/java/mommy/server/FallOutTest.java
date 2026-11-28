@@ -149,9 +149,9 @@ class FallOutTest extends ServerTestBase {
         room().tick(Room.now() + GameConfig.SUMMIT_DOOR_DELAY_MS);
         waitScene(SceneId.DOOR, a, b);
         bothDone(SceneId.DOOR, a, b);
-        a.waitFor("ESCAPE_START");
+        Message esc = a.waitFor("ESCAPE_START");
         b.waitFor("ESCAPE_START");
-        a.send("DOOR_OPEN");
+        escapeTogether(a, b, esc);
         Message clear = a.waitFor(Protocol.CLEAR);
         assertTrue(clear.longArg(0) >= 200, "걸린 시간은 첫 CLIMB_START 부터: " + clear);
     }

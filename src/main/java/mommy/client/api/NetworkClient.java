@@ -120,4 +120,29 @@ public interface NetworkClient {
     /** POT_HIT (큰 망치로 내 항아리를 세게 내려침) */
     default void sendPotHit() {
     }
+
+    // ===== 3D 탈출 (ESCAPE) =====  (3D 팀. FSTATE 는 STATE 처럼 리스너로 안 보내고 보간 버퍼로)
+
+    /** 내 FSTATE 송신 시작: 초당 EscapeRules.FSTATE_HZ 번 source.get() (null 이면 그 회차 건너뜀) */
+    default void startEscapeStream(java.util.function.Supplier<mommy.common.escape.FpsState> source) {
+    }
+
+    default void stopEscapeStream() {
+    }
+
+    /** 상대 FSTATE 보간값 (nowNanos - 100ms 시점). 없으면 null */
+    default mommy.common.escape.FpsState sampleEscapeOpponent(long nowNanos) {
+        return null;
+    }
+
+    default void clearEscapeOpponent() {
+    }
+
+    /** KEY_PICK (E: 열쇠 줍기) */
+    default void sendKeyPick() {
+    }
+
+    /** DOOR_OPEN (열쇠 든 사람이 출구 문 앞에서 E) */
+    default void sendDoorOpen() {
+    }
 }
