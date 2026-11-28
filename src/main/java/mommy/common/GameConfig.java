@@ -136,8 +136,7 @@ public final class GameConfig {
     public static final int DOLL_UPDATE_HZ = 10;
 
     // ---------------- 12주차: 스페이스 연타로 밀어내기 ----------------
-    /** 필요한 연타 수 = 기본 + 구간마다 더함 (두 사람 합). 올라갈수록 어렵다 */
-    public static final int MASH_BASE = 24, MASH_PER_SECTION = 10;
+    // 필요한 연타 수는 아래 "난이도 (맵·난이도 팀)" 구역의 MASH_REQUIRED_BY_SECTION (대개편 전에는 24 + 10 × 구간)
     /** 연타 제한 시간 (ms). 붙잡힌 뒤 CATCH_SCARE_MS 가 지나야 시작한다 */
     public static final int MASH_DURATION_MS = 5000;
     /**
@@ -147,6 +146,32 @@ public final class GameConfig {
     public static final int CATCH_SCARE_MS = 1600;
     /** 한 사람이 1초에 셀 수 있는 최대 연타 (매크로 방지, 서버가 넘는 건 버림) */
     public static final int MASH_MAX_PER_SECOND = 14;
+
+    // ===== 난이도 (맵·난이도 팀) =====
+    // 대개편(사용자 의견: "인형이 너무 쉽다, 스페이스 횟수를 계속 늘리고 올라갈수록 더 많이 와야 한다").
+    // 배열 칸 번호 = 구간 (도착한 체크포인트 수 0~3). 서버 GameRules 가 읽는다(클라이언트 미리보기도 같은 표를 씀).
+
+    /**
+     * 구간별 연타 필요 횟수 (두 사람 합, MASH_DURATION_MS = 5초 안에).
+     * 사람 한 명이 스페이스를 초당 6~8번 치므로 둘이 5초에 60~80번이 거의 한계다. 마지막 구간 75번은 둘 다 쉬지 않고 쳐야 된다.
+     * 서버가 받는 한계(MASH_MAX_PER_SECOND 14 × 2명 × 5초 = 140번)보다는 한참 작다.
+     */
+    public static final int[] MASH_REQUIRED_BY_SECTION = {30, 45, 60, 75};
+    /**
+     * 구간별 한 번에 나오는 인형 수. 1 = 더 낮은 사람만, 2 = 두 사람을 하나씩(한 명만 남았으면 둘 다 그 사람),
+     * 3 = 낮은 사람에게 둘(아래에서 하나, 위에서 하나) + 높은 사람에게 하나.
+     */
+    public static final int[] DOLL_COUNT_BY_SECTION = {1, 2, 2, 3};
+    /** 구간별 정체 시간 배율: 정체 시간 = 서버 정체 시간(기본 THREAT_IDLE_SECONDS 45초) × 배율 → 45 · 36 · 29 · 23초 */
+    public static final double[] THREAT_IDLE_SCALE_BY_SECTION = {1.0, 0.8, 0.65, 0.5};
+    /** 구간별 쉬는 시간 (초): 인형이 모두 사라진 뒤 다음 인형이 나올 수 있을 때까지 (대개편 전에는 모두 THREAT_COOLDOWN_SECONDS 20초) */
+    public static final int[] THREAT_COOLDOWN_BY_SECTION = {20, 16, 13, 10};
+    /** 같은 사람을 쫓는 두 번째 인형은 위쪽 비스듬히(가로 ±이만큼, 위로 DOLL_SPAWN_ABOVE_M) 나타난다 (m). 위로 도망쳐도 마주친다 */
+    public static final double DOLL_SPAWN_SIDE_M = 5.0;
+    /** 같은 사람을 쫓는 두 번째 인형이 나타나는 높이 (쫓는 사람보다 위로, m) */
+    public static final double DOLL_SPAWN_ABOVE_M = 6.0;
+    /** 인형이 나타나는 가로 범위 (m, 맵 안쪽 벽 x 2 ~ 38 안). 서버는 맵을 모르므로 숫자로 둔다 */
+    public static final double DOLL_SPAWN_X_MIN = 3.0, DOLL_SPAWN_X_MAX = 37.0;
 
     // ---------------- 12주차: 떨어져서 게임오버 ----------------
     /** 어려운 구간(MapData.HardZone)에서 떨어져 그 구간 세이브 포인트 y 보다 이만큼 더 아래로 가면 게임오버 (m) */

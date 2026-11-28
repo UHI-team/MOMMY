@@ -173,6 +173,34 @@ final class DollChase {
         return best;
     }
 
+    /**
+     * 붙잡은 인형 고르기 (대개편: 한 번에 여러 마리): 쫓기는 사람(targetIsMe)을 쫓던 인형 중 (x, y) 에 가장 가까운 것.
+     * 서버는 붙잡은 인형을 잡힌 사람 자리에 붙이므로 가장 가까운 것이 붙잡은 인형이다. 위치를 모르면 그 사람을 쫓던 가장 최근 인형,
+     * 그것도 없으면 {@link #primary()}.
+     */
+    Doll catcherOf(boolean targetIsMe, double x, double y) {
+        Doll best = null;
+        double bestD = Double.MAX_VALUE;
+        for (Doll d : dolls.values()) {
+            if (!d.active() || d.targetIsMe != targetIsMe) continue;
+            double dist = Double.isNaN(x) ? -d.bornAt : Math.hypot(d.tx - x, d.ty - y);
+            if (dist < bestD) {
+                bestD = dist;
+                best = d;
+            }
+        }
+        return best != null ? best : primary();
+    }
+
+    /** 지금부터 ms 안에 나타난(쫓고 있는) 인형 수 — 한꺼번에 여러 마리가 나올 때 소리·알림을 한 번만 내려고 */
+    int bornWithin(long now, long ms) {
+        int n = 0;
+        for (Doll d : dolls.values()) {
+            if (d.active() && now - d.bornAt <= ms) n++;
+        }
+        return n;
+    }
+
     /** 테스트용: 그리는 위치 */
     Point2D.Double displayPos(int id) {
         Doll d = dolls.get(id);
@@ -281,6 +309,8 @@ final class DollChase {
         if (danger > 0) edge.paint(g, w, h, (float) (danger * (90 + 140 * beat) / 255.0));
 
         // 2) 인형마다: 빛나는 눈, 화면 안이면 표, 밖이면 가장자리 경고 (몸 실루엣은 lights() 의 희미한 빛으로 보임)
+        //    여러 마리가 같은 쪽 화면 밖에 있으면 경고 원이 겹치지 않게 앞에 그린 것을 피해서 놓는다(placed)
+        List<Rectangle2D> placed = new ArrayList<>(avoid != null ? avoid : List.of());
         for (Doll d : dolls.values()) {
             double size = d.kind.heightM * ppm * scaleOf(d, now);
             Point2D.Double p = cam.toScreen(d.x, d.y, w, h);
@@ -297,7 +327,8 @@ final class DollChase {
                 paintTag(g, d, p.x, p.y + size * 0.55 + 16);
             } else {
                 double dist = me != null ? Math.hypot(d.x - me.x(), d.y - me.y()) : Double.NaN;
-                paintEdgeWarning(g, d, p, w, h, dist, beat, avoid);
+                Rectangle2D box = paintEdgeWarning(g, d, p, w, h, dist, beat, placed);
+                placed.add(box);
             }
         }
 
@@ -357,17 +388,36 @@ final class DollChase {
         g.drawString(text, bx + 8, by + 2 + fm.getAscent());
     }
 
-    /** 화면 밖 인형: 가장자리에 붉은 경고 원(빛나는 두 눈 + 방향 화살표) + "인형 9m" + 누구를 쫓는지 */
-    private static void paintEdgeWarning(Graphics2D g0, Doll d, Point2D.Double p, int w, int h, double dist,
-                                         double beat, List<Rectangle2D> avoid) {
+    /**
+     * 화면 밖 인형: 가장자리에 붉은 경고 원(빛나는 두 눈 + 방향 화살표) + "인형 9m" + 누구를 쫓는지.
+     *
+     * @param avoid 피해야 할 상자들 (알림 토스트, 앞서 그린 다른 인형의 경고)
+     * @return 이 경고가 차지한 상자 (다음 인형의 경고가 피하도록)
+     */
+    private static Rectangle2D paintEdgeWarning(Graphics2D g0, Doll d, Point2D.Double p, int w, int h, double dist,
+                                                double beat, List<Rectangle2D> avoid) {
         double margin = 46;
         double top = HudPainter.TOP_BAR_H + margin, bottom = h - HudPainter.BOTTOM_BAR_H - margin;
         double ex = Math.max(margin, Math.min(w - margin - 34, p.x));
         double ey = Math.max(top, Math.min(bottom, p.y));
-        // 알림 토스트 등과 겹치면 그 아래로 내린다
+        // 알림 토스트·다른 인형 경고와 겹치면 비켜 놓는다: 위·아래 가장자리면 옆으로, 아니면 아래로 (몇 번까지)
         if (avoid != null) {
-            for (Rectangle2D r : avoid) {
-                if (r.intersects(ex - 70, ey - 30, 140, 90)) ey = Math.min(bottom, Math.max(ey, r.getMaxY() + 34));
+            boolean horizontalEdge = ey <= top + 1 || ey >= bottom - 1;
+            for (int tries = 0; tries < 4; tries++) {
+                Rectangle2D hit = null;
+                for (Rectangle2D r : avoid) {
+                    if (r.intersects(ex - 70, ey - 30, 140, 90)) {
+                        hit = r;
+                        break;
+                    }
+                }
+                if (hit == null) break;
+                if (horizontalEdge) {
+                    double right = hit.getMaxX() + 72, left = hit.getMinX() - 72;
+                    ex = right <= w - margin - 34 ? right : Math.max(margin, left);
+                } else {
+                    ey = Math.min(bottom, Math.max(ey, hit.getMaxY() + 34));
+                }
             }
         }
         double ang = Math.atan2(p.y - ey, p.x - ex);
@@ -431,6 +481,8 @@ final class DollChase {
         g.setColor(UiStyle.TEXT);
         g.drawString(l2, tx, ty + fm2.getHeight());
         g.dispose();
+        return new Rectangle2D.Double(Math.min(ex - r * 2.2, tx - 6), ey - r * 2.2,
+                Math.max(ex + r * 2.2, tx + tw + 6) - Math.min(ex - r * 2.2, tx - 6), r * 4.4);
     }
 
     // ------------------------------------------------------------------

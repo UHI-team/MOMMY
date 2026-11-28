@@ -200,11 +200,13 @@ class RouteStepClimbTest {
                     .save(String.format("step_%02d_hard", i));
         }
         assertTrue(Files.exists(Path.of("build", "climb", "step_rates.txt")));
-        // 길이 바뀌면(82걸음: 틈 건너기 0, 망치 걸기 53, 장치 걸음 5, 어려운 곳 걸음 22) 표·문서(docs/map.md 6절)를 다시 본다
+        // 길이 바뀌면 표·문서(docs/map.md 6절)를 다시 본다. 대개편: 82걸음 (틈 건너기 0, 망치 걸기 52, 기어가기 3,
+        // 장치 걸음 8, 어려운 곳 걸음 20)
         assertEquals(82, route.size());
         assertEquals(0, route.stream().filter(s -> s.move() == Move.GAP).count());
-        assertEquals(53, route.stream().filter(s -> s.move() == Move.HOOK).count());
-        assertEquals(5, route.stream().filter(RouteStep::needsDevice).count());
-        assertEquals(22, route.stream().filter(RouteStep::hard).count());
+        assertEquals(52, route.stream().filter(s -> s.move() == Move.HOOK).count());
+        assertEquals(3, route.stream().filter(s -> s.move() == Move.CRAWL).count());
+        assertEquals(8, route.stream().filter(RouteStep::needsDevice).count());
+        assertEquals(20, route.stream().filter(RouteStep::hard).count());
     }
 }

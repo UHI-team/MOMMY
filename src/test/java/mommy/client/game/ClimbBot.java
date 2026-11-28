@@ -306,6 +306,15 @@ final class ClimbBot {
         switch (step.move()) {
             case START -> settle(60);
             case WALK -> walkTo(tx, ty, floorY, false);
+            case CRAWL -> {
+                // 대개편: 낮은 통로(천장 1.5 m) 기어가기. 앞쪽 땅은 천장 밑에서 찾고, 위로는 천장 밑까지만 민다
+                lowCeiling = true;
+                try {
+                    walkTo(tx, ty, floorY, false);
+                } finally {
+                    lowCeiling = false;
+                }
+            }
             // 비탈 꼭대기 둥근 모서리는 아직 기울어 있어 서 있으면 미끄러진다 → 0.5 m 더 가서 평지에 선다
             case CLIMB -> walkTo(tx + step.dir() * 20, ty, floorY, true);
             case HOOK, GAP -> hookTo(step.hookX() * PX, step.hookY() * PX, tx, ty, floorY);
@@ -563,6 +572,8 @@ final class ClimbBot {
             // 앞으로 want, 위로는 앞쪽 땅 높이 + 여유
             double aheadGround = groundAhead(dir, want);
             double up = Math.max(16, aheadGround - (py() - 37.2) + (steep ? 26 : 20));
+            // 낮은 통로: 천장에 머리를 박지 않게 위로는 천장 밑까지만
+            if (lowCeiling) up = Math.min(up, Math.max(4, headroom() - 2));
             // 앞이 벽이면(그 높이에서 몸이 막히면) 벽 앞까지만
             double free = 0;
             while (free < want && !col.bodyTouches(r(px() + dir * (free + 2)), r(py() + up))) free += 2;
@@ -597,7 +608,7 @@ final class ClimbBot {
     private double[] chooseAnchorAt(double dir, double[] offsets) {
         for (double a : offsets) {
             double x = px() + dir * a;
-            double y = hammerRestY(x, py() + 30, 110);
+            double y = hammerRestY(x, scanFrom(x), 110);
             if (Double.isNaN(y)) continue;
             double d = Math.hypot(x - px(), y - py());
             if (d < 30 || d > 92) continue;
@@ -616,7 +627,7 @@ final class ClimbBot {
         double bestScore = Double.MAX_VALUE;
         for (double a = 24; a <= 72; a += 2) {
             double x = px() + dir * a;
-            double y = hammerRestY(x, py() + 30, 110);
+            double y = hammerRestY(x, scanFrom(x), 110);
             if (Double.isNaN(y)) continue;
             double d = Math.hypot(x - px(), y - py());
             if (d < 30 || d > 92 || !hammerClear(x, y + 14, 2)) continue;
@@ -632,12 +643,39 @@ final class ClimbBot {
         return best;
     }
 
+    /**
+     * 앞쪽 땅을 찾기 시작할 높이 (몸 기준점 + 0.75 m). 대개편(낮은 통로 기어가기 CRAWL 걸음): 천장 밑에서 시작한다.
+     * 그러지 않으면 hammerRestY 가 천장 위로 올라가 위층 바닥을 "앞쪽 땅"으로 잘못 고른다.
+     * 다른 걸음은 예전 그대로(앞의 상자·턱 속이면 그 윗면을 찾는다).
+     */
+    private double scanFrom(double x) {
+        double from = py() + 30;
+        return lowCeiling ? underCeiling(x, from) : from;
+    }
+
+    /** 대개편: 지금 낮은 통로를 기어가는 걸음인지 (CRAWL 동안만 true) */
+    private boolean lowCeiling;
+
+    /** fromY 가 지형 속이면 빈 곳이 나올 때까지 내린다 (몸 기준점 − 0.75 m 까지) */
+    private double underCeiling(double x, double fromY) {
+        double y = fromY;
+        while (!hammerFree(x, r(y)) && y > py() - 30) y -= 2;
+        return y;
+    }
+
+    /** 몸 위로 더 올라갈 수 있는 높이 (px, 최대 60). 낮은 통로에서는 천장까지 0.26 m 쯤 */
+    private double headroom() {
+        double head = 0;
+        while (head < 60 && !col.bodyTouches(r(px()), r(py() + head + 2))) head += 2;
+        return head;
+    }
+
     /** 몸 앞 dist px 의 몸 발밑 땅 높이 (못 찾으면 지금 발밑) */
     private double groundAhead(double dir, double dist) {
         double best = py() - 37.2;
         for (double d = 8; d <= dist; d += 8) {
             double x = px() + dir * d;
-            double y = hammerRestY(x, py() + 30, 110);
+            double y = hammerRestY(x, scanFrom(x), 110);
             if (!Double.isNaN(y)) best = Math.max(best, y - 4);
         }
         return best;

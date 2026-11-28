@@ -88,11 +88,13 @@ class MapRecoveryTest {
 
     @Test
     void noLowCeilingAboveAnyFloor() {
-        // 0.05 m 마다 세로로 훑어, 땅 윗면 위 빈 높이가 MIN_HEADROOM 보다 낮은 곳이 0.2 m 넘게 이어지면 실패
+        // 0.05 m 마다 세로로 훑어, 땅 윗면 위 빈 높이가 MIN_HEADROOM 보다 낮은 곳이 0.2 m 넘게 이어지면 실패.
+        // 대개편: 잡기 구간의 낮은 통로(천장 1.5 m, 봇이 기어감 — RouteStepClimbTest 의 CRAWL 걸음)는 일부러 낮게 만들었으니 뺀다
         List<String> all = new ArrayList<>();
         for (MapData.Device d : map.devices()) all.add(d.id());
         for (List<String> on : List.of(List.<String>of(), all)) {
-            List<String> bad = lowCeilings(BasementCliffMap.solids(map, on), map.height());
+            List<String> bad = new ArrayList<>(lowCeilings(BasementCliffMap.solids(map, on), map.height()));
+            bad.removeIf(MapRecoveryTest::intendedTunnel);
             assertTrue(bad.isEmpty(), (on.isEmpty() ? "장치 꺼짐" : "장치 켜짐") + ": 몸이 못 지나가거나 겨우 들어가는 낮은 천장 "
                     + bad + " (기준 " + MIN_HEADROOM + " m)");
         }
@@ -105,6 +107,17 @@ class MapRecoveryTest {
         sh.add(Outline.box(12.6, 5.2, 13.6, 5.6, 0.08).toPath());
         List<String> bad = lowCeilings(sh, map.height());
         assertTrue(bad.stream().anyMatch(b -> b.contains("바닥 4.0")), "옛 트러스 A 밑을 잡아야 한다: " + bad);
+    }
+
+    /** 대개편: 일부러 만든 낮은 통로(잡기 구간)인지: 바닥 높이가 잡기 구간 통로 바닥이고 빈 높이가 PULL_CLEARANCE */
+    private static boolean intendedTunnel(String run) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("바닥 ([0-9.]+) 위 빈 높이 ([0-9.]+) m").matcher(run);
+        if (!m.find()) return false;
+        double floor = Double.parseDouble(m.group(1)), free = Double.parseDouble(m.group(2));
+        for (BasementCliffMap.PullSpot p : BasementCliffMap.pullSpots()) {
+            if (Math.abs(floor - p.floorY()) < 0.15 && Math.abs(free - BasementCliffMap.PULL_CLEARANCE) < 0.06) return true;
+        }
+        return false;
     }
 
     /** 땅 윗면 위 빈 높이가 MIN_HEADROOM 보다 낮은 곳이 0.2 m 넘게 이어지는 구간들 */
@@ -127,6 +140,10 @@ class MapRecoveryTest {
                 prev = s;
             }
             boolean low = !Double.isNaN(found);
+            if (low && !Double.isNaN(runStart) && Math.abs(found - runY) > 0.3 && x - runStart > 0.2) {
+                // 다른 높이의 낮은 곳이 바로 이어지면 앞 구간을 먼저 적는다 (대개편 전에는 덮어써서 앞 구간을 놓쳤다)
+                bad.add(String.format(Locale.ROOT, "x %.2f~%.2f 바닥 %.1f 위 빈 높이 %.2f m", runStart, x, runY, runMin));
+            }
             if (low && (Double.isNaN(runStart) || Math.abs(found - runY) > 0.3)) {
                 runStart = x;
                 runY = found;

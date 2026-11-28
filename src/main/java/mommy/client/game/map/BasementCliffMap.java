@@ -85,6 +85,28 @@ public final class BasementCliffMap {
     /** 정상 평지의 왼쪽 끝 x (정상은 여기서 오른쪽 벽까지) */
     public static final double SUMMIT_X0 = LS_R;
 
+    // ---------------- 대개편: 잡기 구간 (처마 + 낮은 통로) ----------------
+    // 아래 사람은 천장이 낮은(1.5 m) 통로 끝(F)에 서 있고, 그 위 층 바닥이 F 보다 2.6 m 앞(E)까지 처마처럼 튀어나와 있다.
+    // 천장이 낮아 위로 튕겨 오를 수 없고, F 에서 E 까지 2.6 m 는 바닥이 없어(낭떠러지) 처마 끝 밖으로 나가 위층에 망치를 걸 수 없다.
+    // 위 사람은 E 끝에 서서 망치를 내밀면(E, 2.6 m) 처마 아래로 F 근처까지 닿는다 → 아래 사람이 잡고(F) 끌려 나와 올라간다.
+    /** 낮은 통로 천장 높이 (통로 바닥에서, m). 몸 1.24 m 가 겨우 지나간다 */
+    public static final double PULL_CLEARANCE = 1.5;
+    /**
+     * 처마(위층 바닥) 두께 (m). 위 사람(처마 끝 안쪽 0.3 m 에 섬)이 내민 망치(2.6 m)가 처마 밑으로 들어가
+     * 통로 끝에 선 아래 사람 손에 0.4 m 까지 닿는 두께 (0.8 m 면 잡는 반경 0.8 m 에 겨우 걸린다)
+     */
+    public static final double PULL_SLAB = 0.6;
+    /** 처마가 통로 끝보다 앞으로 나온 길이 (m). 2.2 m 아래면 혼자 튕겨 나가 걸 수 있다(FlingSearch 로 확인) */
+    public static final double PULL_OVERHANG = 2.6;
+    /** ① 처마 끝 E = 체크포인트 2 바닥 왼쪽 끝, 통로 끝 F, 통로 바닥 높이 */
+    public static final double PULL2_E = LS_R, PULL2_F = PULL2_E + PULL_OVERHANG,
+            PULL2_FLOOR = CP2_TOP - PULL_SLAB - PULL_CLEARANCE;
+    /** ① 들창 자리 (체크포인트 2 바닥의 구멍) */
+    static final double HATCH2_X0 = 14.2, HATCH2_X1 = 16.6;
+    /** ② 처마 끝 E = 바위 띠 T4 오른쪽 끝, 갱도 끝 F, 갱도 바닥 높이 (T4 두께 0.6 = 처마 두께) */
+    public static final double PULL4_E = 32.6, PULL4_F = PULL4_E - PULL_OVERHANG,
+            PULL4_FLOOR = 84.0 - PULL_SLAB - PULL_CLEARANCE;
+
     /**
      * 몸 기준점이 지면에서 떠 있는 높이 (몸 상자 아래쪽 0.9265 m 보다 살짝 크게).
      * 서 있는 자리 (x, y) = (x, 지면 + STAND).
@@ -100,9 +122,13 @@ public final class BasementCliffMap {
     public static final String BRIDGE3 = "bridge3";
     /** ④ 뒷골목 철문 (버튼) */
     public static final String GATE4 = "gate4";
+    /** ② 대개편: 낮은 통로 천장의 들창 (버튼이 통로 안쪽에만 있다 → 남은 사람은 잡기로) */
+    public static final String HATCH2 = "hatch2";
+    /** ④ 대개편: 무너진 갱도 끝 도개교 (발판이 갱도 안쪽에만 있다 → 남은 사람은 잡기로) */
+    public static final String BRIDGE4 = "bridge4";
 
     /** 구간 이름 (1~4) */
-    static final String[] SECTION_NAMES = {"", "무너진 무대 밑", "지하 창고", "환풍구·배관", "바위 절벽"};
+    static final String[] SECTION_NAMES = {"", "무너진 무대 밑", "지하 창고", "환풍구·배관", "얼음 동굴"};
 
     /** 버튼 영역: 받침 윗면 아래 0.05 m ~ 위 0.25 m (망치 머리 반지름 0.1 m 가 윗면에 얹히면 겹친다) */
     static final double BUTTON_BELOW = 0.05, BUTTON_ABOVE = 0.25;
@@ -254,9 +280,12 @@ public final class BasementCliffMap {
     //    → 윗선반 T2 (왼쪽으로 22 m) → LS 팔레트 사다리 → 체크포인트 2 바닥
     // ---------------------------------------------------------------------
     private static void storeroom(Builder b) {
-        // 체크포인트 2 바닥 (환풍구 층 바닥, x 9 ~ 38)
-        b.add(MapData.KIND_METAL, new Outline().p(LS_R, CP2_TOP, 0.2).sharp(IN_R, CP2_TOP)
-                .sharp(IN_R, CP2_TOP - SLAB).p(LS_R, CP2_TOP - SLAB, 0.1));
+        // 체크포인트 2 바닥 (환풍구 층 바닥, x 9 ~ 38). 대개편: 두께 0.6 (아래 낮은 통로의 천장), 들창 자리(x 14.2 ~ 16.6)를 비운 두 조각.
+        // 왼쪽 끝 x 9 는 낮은 통로 끝(F, x 11.6)보다 2.6 m 앞으로 튀어나온 처마 = 잡기 구간 ①
+        b.add(MapData.KIND_METAL, new Outline().p(LS_R, CP2_TOP, 0.2).sharp(HATCH2_X0, CP2_TOP)
+                .sharp(HATCH2_X0, CP2_TOP - PULL_SLAB).p(LS_R, CP2_TOP - PULL_SLAB, 0.1));
+        b.add(MapData.KIND_METAL, new Outline().sharp(HATCH2_X1, CP2_TOP).sharp(IN_R, CP2_TOP)
+                .sharp(IN_R, CP2_TOP - PULL_SLAB).sharp(HATCH2_X1, CP2_TOP - PULL_SLAB));
         // 나무 상자 C1 (높이 1.8)
         b.add(MapData.KIND_BOX, new Outline().sharp(17.0, CP1_TOP).p(17.0, 27.8, 0.12).p(19.0, 27.8, 0.12)
                 .sharp(19.0, CP1_TOP));
@@ -265,13 +294,19 @@ public final class BasementCliffMap {
         // [어려움] 매달린 팔레트 (폭 1.2, 두 줄로 지그재그)
         double[][] pallets = {{33.4, 33.0}, {35.4, 34.6}, {33.4, 36.2}, {35.4, 37.8}, {33.4, 39.4}};
         for (double[] p : pallets) b.add(MapData.KIND_WOOD, Outline.box(p[0], p[1] - 0.5, p[0] + 1.2, p[1], 0.08));
-        // 윗선반 T2 와 그 위에 놓인 나무 상자 (높이 0.6, 걸어서 넘기)
-        b.add(MapData.KIND_WOOD, Outline.box(9.4, 40.4, 32.6, 41.0, 0.1));
-        b.add(MapData.KIND_BOX, new Outline().sharp(20.6, 41.0).p(20.6, 41.6, 0.1).p(21.6, 41.6, 0.1).sharp(21.6, 41.0));
-        // LS 팔레트 사다리 (B2 → C2 → F2 → 체크포인트 2 바닥 끝)
-        b.add(MapData.KIND_WOOD, Outline.box(7.0, 42.1, 8.6, 42.6, 0.08));
-        b.add(MapData.KIND_WOOD, Outline.box(4.6, 43.8, 6.2, 44.3, 0.08));
-        b.add(MapData.KIND_WOOD, Outline.box(7.0, 45.6, 8.6, 46.1, 0.08));
+        // 대개편: 윗선반 T2 (x 23.4 ~ 32.6) + 창고 계단 K1·K2 + 창고 벽(낮은 통로 바닥, 윗면 45.7, x 11.6 ~ 21.6) 한 덩어리.
+        // 창고 벽 아래(x 11.6 ~ 21.6, 40.4 아래)는 막혀 있지 않지만 벽이 위를 막아서, 아래에서 처마 쪽으로 튕겨 나갈 길이 없다
+        b.add(MapData.KIND_WOOD, new Outline()
+                .p(PULL2_F, PULL2_FLOOR, 0.1).p(21.6, PULL2_FLOOR, 0.08)       // 낮은 통로 바닥 (왼쪽 끝 = F)
+                .sharp(21.6, 44.3).p(22.5, 44.3, 0.08)                            // 계단 K2
+                .sharp(22.5, 42.6).p(23.4, 42.6, 0.08)                            // 계단 K1 (윗선반에서 1.6, K2 1.7, 통로 1.6 m 씩)
+                .sharp(23.4, 41.0).p(32.6, 41.0, 0.1).p(32.6, 40.4, 0.1)          // 윗선반 T2 (오른쪽 끝 = 팔레트에서 거는 곳)
+                .p(PULL2_F, 40.4, 0.1));
+
+        // 들창 hatch2: 꺼짐 = 닫힘(바닥 조각), 켜짐 = 열림. 버튼은 낮은 통로 안쪽에만 (들창에서 3.6 m) → 한 사람이 누르고 한 사람이 올라간다.
+        // 위로 간 사람 쪽에는 버튼이 없다 → 남은 사람은 처마 끝(x 9)에서 위 사람이 망치를 내밀어(E) 잡아(F) 끌어올린다
+        b.device(HATCH2, MapData.DEVICE_GATE, Outline.box(HATCH2_X0, CP2_TOP - PULL_SLAB, HATCH2_X1, CP2_TOP, 0).toPath(), null);
+        b.button(HATCH2, 20.2, 20.9, PULL2_FLOOR);
 
         // 승강판2: 꺼짐 = 바닥에 내려앉은 판, 켜짐 = 상자 C1 옆 2.8 m 위 (그걸 밟아야 선반 M2 에 망치가 닿음)
         b.device(LIFT2, MapData.DEVICE_LIFT, Outline.box(19.8, CP1_TOP, 21.8, CP1_TOP + 0.4, 0.05).toPath(),
@@ -282,6 +317,7 @@ public final class BasementCliffMap {
 
         // 어려운 곳: M2 오른쪽 끝 ~ 팔레트 ~ T2 오른쪽 끝 (낭떠러지 RS 위)
         b.zone(1, 30.6, 31.6, IN_R, 42.4);
+        // 낮은 통로 끝(F)에서 떨어지면 창고 바닥(체크포인트 1)까지 떨어진다 — 세이브 포인트 그 자리라 게임오버는 아니다
 
         // ---- 장식: 피자 상자, 나무 상자, 오락기, 사슬, 전구, 경고판 ----
         b.boxStack(5.0, CP1_TOP, 8);
@@ -307,16 +343,22 @@ public final class BasementCliffMap {
         b.decor("lamp", 27.0, 38.6, 0.4, 0.6, 0);
         b.decor("poster", 3.4, 33.0, 1.0, 1.4, 0);
         b.decor("window", 4.4, 38.2, 1.4, 0.9, 0);
-        b.decorOn("pizza_box", 12.0, 41.0, 0.55, 0.12, 0.1);
-        b.decorOn("crate", 20.0, 41.0, 0.8, 0.8, -0.05);
-        b.decor("chain", 7.8, 44.3, 0.12, 3.6, 0);
-        b.decor("chain", 5.4, 45.5, 0.12, 2.4, 0);
+        b.decorOn("pizza_box", 27.0, 41.0, 0.55, 0.12, 0.1);
+        b.decorOn("crate", 30.0, 41.0, 0.8, 0.8, -0.05);
         b.decor("cobweb", 36.6, 45.8, 1.6, 1.6, 0);
+        // 낮은 통로: 천장 배관, 비상등, 들창 표지, 처마 끝 경고판·끊어진 사다리(장식)
+        b.decor("pipe", 16.5, 47.2, 9.0, 0.25, 0);
+        b.decor("lamp", 20.6, 47.15, 0.4, 0.3, 0);
+        b.decor("sign", 15.4, 46.75, 0.9, 0.5, 0);          // 들창 표지 "위로" (글자는 그래픽팀)
+        b.decor("hazard", 12.4, 46.4, 0.5, 0.5, 0);         // 통로 끝 낭떠러지
+        b.decor("ladder", 5.6, 44.0, 3.0, 0.6, 1.3);        // 떨어져 기울어진 사다리 (장식, 잡을 수 없음)
+        b.decor("cable", 10.2, 47.1, 2.4, 0.5, 0);
+        b.decor("chain", 7.2, 45.0, 0.12, 5.8, 0);          // 처마에서 늘어진 사슬 (위 사람이 망치를 내미는 자리)
     }
 
     // ---------------------------------------------------------------------
     // ③ 환풍구·배관 (체크포인트 2, y 48 → 체크포인트 3, y 70). 세이브 포인트 2
-    //    체크포인트 2 → 덕트 상자 V1~V3 → 철골 M3 (왼쪽 끝은 낭떠러지 LS 위)
+    //    체크포인트 2 → 덕트 상자 V1~V3 (뒤에 거대한 환풍기) → 철골 M3 (왼쪽 끝은 낭떠러지 LS 위)
     //    → [어려움] 좁은 받침 H1·벽 받침 H2·기름 묻은 철판 비탈 → 비탈 꼭대기 Wt → [다리3] → 철골 통로 T3
     //    → RS 사다리 → 체크포인트 3 바닥
     // ---------------------------------------------------------------------
@@ -326,7 +368,8 @@ public final class BasementCliffMap {
                 .sharp(IN_L, CP3_TOP).p(RS_L, CP3_TOP, 0.2)
                 .p(RS_L, 68.1, 0.05).p(32.6, 68.1, 0.1).p(32.6, 67.6, 0.1)
                 .sharp(30.2, 67.6).sharp(30.2, CP3_TOP - SLAB).sharp(IN_L, CP3_TOP - SLAB));
-        // 덕트 상자 V1 (바닥 위), V2·V3 (떠 있는 덕트 토막)
+        // 덕트 상자 V1 (바닥 위), V2·V3 (떠 있는 덕트 토막). 대개편: 뒤에 멈춘 거대한 환풍기 그림(fan)
+        // (날개 모양 받침도 해 봤지만 기운 아랫면에 망치가 걸려 서툰 손 봇이 더 떨어져서 받침은 그대로 두었다)
         b.add(MapData.KIND_METAL, new Outline().sharp(21.0, CP2_TOP).p(21.0, 49.8, 0.12).p(22.8, 49.8, 0.12)
                 .sharp(22.8, CP2_TOP));
         b.add(MapData.KIND_METAL, Outline.box(23.6, 51.1, 25.2, 51.6, 0.08));
@@ -366,6 +409,7 @@ public final class BasementCliffMap {
         b.decor("pipe", 26.0, 52.0, 0.45, 6.0, 0);
         b.decor("pipe", 36.8, 56.0, 0.5, 14.0, 0);
         b.decor("vent", 14.0, 51.0, 1.8, 1.2, 0);
+        b.decor("fan", 23.3, 52.2, 3.6, 3.6, 0);           // 대개편: 덕트 토막 뒤 거대한 환풍기
         b.decor("fan", 27.0, 65.0, 1.6, 1.6, 0);
         b.decor("fan", 17.0, 65.5, 1.6, 1.6, 0);
         b.decor("hazard", 8.0, 56.0, 0.6, 0.6, 0);          // 낭떠러지 앞 경고판
@@ -384,36 +428,52 @@ public final class BasementCliffMap {
     }
 
     // ---------------------------------------------------------------------
-    // ④ 바위 절벽 → 지상 (체크포인트 3, y 70 → 정상, y 92). 세이브 포인트 3
-    //    체크포인트 3 → 바위 K1~K3 → 바위 턱 M4 → [어려움] 낭떠러지(RS) 위 좁은 바위 기둥 A·B·A → 바위 띠 T4
-    //    → [문4] → LS 바위 사다리 → 정상(해 뜨는 뒷골목)
+    // ④ 얼음 동굴 → 지상 (체크포인트 3, y 70 → 정상, y 92). 세이브 포인트 3. 대개편: 처음 보는 것들
+    //    체크포인트 3 (갱도 아래 낮은 길) → 얼음 비탈(31도) → 얼음 턱 L1 → 기울어진 기둥 숲 C1~C4 (두 줄 번갈아) → 갱도 바위 턱
+    //    → 무너진 갱도(낮은 통로, 천장 1.5 m) → [도개교4: 발판은 갱도 안쪽에만] → 바위 띠 T4 끝
+    //    → 남은 사람은 [잡기 구간 ②] T4 끝 처마에서 끌어올림 → [문4] → LS 바위 사다리 → 정상(해 뜨는 뒷골목)
+    //    동굴 왼쪽 벽 W4 가 T4 까지 막아서, 동굴 안에서는 T4 위로 올라갈 길이 갱도 끝 처마뿐이다.
     // ---------------------------------------------------------------------
     private static void rockCliff(Builder b) {
-        // 정상 + 문4 위 벽 + 마지막 받침 G (한 덩어리). 정상 윗면 x 9 ~ 38
+        // 정상 + 문4 위 벽 + 마지막 받침 G (한 덩어리). 정상 윗면 x 9 ~ 38 — 정상 부분은 흐름 팀 자리라 그대로 둔다
         b.add(MapData.KIND_ROCK, new Outline()
                 .p(LS_R, SUMMIT_TOP, 0.2).sharp(IN_R, SUMMIT_TOP).sharp(IN_R, SUMMIT_TOP - SLAB)
                 .sharp(10.4, SUMMIT_TOP - SLAB).sharp(10.4, 86.6).sharp(9.6, 86.6)  // 문4 위 벽
                 .sharp(9.6, 89.8).p(7.4, 89.8, 0.1).p(7.4, 90.3, 0.1).p(LS_R, 90.3, 0.05)); // G 받침 (윗면 90.3)
-        // 바위 K1 (바닥 위), K2·K3 (벽에서 떨어진 바위 턱)
-        b.add(MapData.KIND_ROCK, new Outline().sharp(19.6, CP3_TOP).p(19.6, 71.8, 0.2).p(21.6, 71.8, 0.2)
-                .sharp(21.6, CP3_TOP));
-        b.add(MapData.KIND_ROCK, Outline.box(22.4, 73.1, 24.0, 73.6, 0.1));
-        b.add(MapData.KIND_ROCK, Outline.box(20.2, 74.9, 21.8, 75.4, 0.1));
-        // 바위 턱 M4 (오른쪽 끝 x 31~32.6 은 낭떠러지 위)
-        b.add(MapData.KIND_ROCK, Outline.box(22.4, 76.6, 32.6, 77.2, 0.12));
-        // [어려움] 좁은 바위 기둥 (폭 1.0), 윗면이 살짝 둥글다
-        b.add(MapData.KIND_ROCK, spire(33.4, 34.4, 78.9));
-        b.add(MapData.KIND_ROCK, spire(35.2, 36.2, 80.6));
-        b.add(MapData.KIND_ROCK, spire(33.4, 34.4, 82.3));
-        // 바위 띠 T4 (x 8 ~ 32.6). 왼쪽 끝 x 8 ~ 9.6 은 문4 너머 받침 Z0. 가운데 둥근 바위 (혹 0.5 m)
-        b.add(MapData.KIND_ROCK, Outline.box(8.0, 83.4, 32.6, 84.0, 0.12));
+        // 바위 띠 T4 (x 8 ~ 32.6, 두께 0.6 = 갱도 천장·처마). 왼쪽 끝 x 8 ~ 9.6 은 문4 너머 받침 Z0. 가운데 둥근 바위 (혹 0.5 m)
+        b.add(MapData.KIND_ROCK, Outline.box(8.0, 83.4, PULL4_E, 84.0, 0.12));
         b.add(MapData.KIND_ROCK, Outline.cap(22.0, 83.65, 0.85, 83.7, 14));
+        // 동굴 왼쪽 벽 W4 (T4 밑까지 막음). 바닥 쪽 2.4 m 는 뚫려 있어 왼쪽 굴(LS)로 걸어 나갈 수 있다(떨어진 사람이 돌아오는 길)
+        b.add(MapData.KIND_ROCK, Outline.box(8.0, 72.4, 8.6, 83.4, 0));
         // LS 바위 사다리 (Za → 벽 받침 Zw → Zb → G)
         b.add(MapData.KIND_ROCK, Outline.box(5.4, 85.2, 7.2, 85.7, 0.1));
         b.add(MapData.KIND_ROCK, wallLedge(4.6, 86.9, 87.4, true));
         b.add(MapData.KIND_ROCK, Outline.box(5.4, 88.6, 6.8, 89.1, 0.1));
-        // 절벽 벽면 둥근 바위 덩이 (길과 떨어진 곳, 벽과 직각으로 만남)
-        b.add(MapData.KIND_ROCK, new Outline().arc(IN_L, 79.0, 1.2, 2.0, -90, 90, 10));
+
+        // 무너진 갱도 바닥 (윗면 81.9, x 19 ~ 30 = F) + 그 아래 바위 덩어리 (밑면 73.1) + 왼쪽 벽의 턱 (윗면 80.8, x 17.85 ~ 19).
+        // 밑은 체크포인트 3 의 낮은 길(높이 3.1 m)
+        b.add(MapData.KIND_ROCK, new Outline()
+                .p(19.0, PULL4_FLOOR, 0.08).p(PULL4_F, PULL4_FLOOR, 0.1)
+                .p(PULL4_F, 73.1, 0.12).p(19.0, 73.1, 0.12)
+                .sharp(19.0, 80.2).p(17.85, 80.2, 0.08).p(17.85, 80.8, 0.08).sharp(19.0, 80.8));
+        // [새] 얼음 비탈 (31도, 길이 4.2 m, 발 디딜 얼음 혹 둘) + 얼음 턱 L1 (윗면 72.2, x 12.8 ~ 14.8) + 왼쪽 계단
+        b.add(MapData.KIND_ICE, new Outline()
+                .sharp(18.4, CP3_TOP)
+                .bump(18.4, CP3_TOP, 16.6, 71.1, 17.6, 0.13, 0.12, 4)
+                .bump(16.6, 71.1, 14.8, 72.2, 15.6, 0.13, 0.12, 4)
+                .p(14.8, 72.2, 0.12).p(12.8, 72.2, 0.08)
+                // 왼쪽은 0.7 m 계단 둘 (턱 왼쪽 바닥으로 떨어져도 걸어서 다시 올라온다)
+                .sharp(12.8, 71.5).p(12.1, 71.5, 0.08).sharp(12.1, 70.8).p(11.4, 70.8, 0.08).sharp(11.4, CP3_TOP));
+        // [새] 기울어진 기둥 숲: 부러진 바위 기둥 머리 4개 (두께 0.3~0.35, 오른쪽으로 0.15 m 기울어짐. 기둥 몸통은 뒤 장식 "pillar").
+        // 두 줄(x 14.95 ~ 16.1, 16.65 ~ 17.95)을 1.3~1.7 m 씩 번갈아 오른다. 같은 줄 위아래는 3.4 m 띄워, 머리에 서서 옆 기둥으로 오를 때
+        // 위 기둥에 몸이 걸리지 않는다. 마지막은 갱도 바위 왼쪽 벽의 턱(porch)으로
+        double[][] cols = {{14.95, 74.4}, {16.8, 75.7}, {14.95, 77.4}, {16.65, 79.1}};
+        for (double[] c : cols) b.add(MapData.KIND_ROCK, pillarCap(c[0], c[1], c[1] < 75 ? 0.3 : 0.35));
+
+        // 도개교4: 꺼짐 = 없음 (갱도 끝 F 밖은 낭떠러지), 켜짐 = F 에서 오른쪽으로 4.6 m 내려온 다리 (처마 끝 E 밖 2 m 까지)
+        b.device(BRIDGE4, MapData.DEVICE_BRIDGE, null, Outline.box(PULL4_F, PULL4_FLOOR - 0.4, PULL4_F + 4.6, PULL4_FLOOR, 0).toPath());
+        // 발판은 갱도 안쪽에만 (다리에서 3.8 m): 한 사람이 올라서 있고 한 사람이 건너간다. 건너간 쪽에는 발판이 없다
+        b.plate(BRIDGE4, 24.4, 26.2, PULL4_FLOOR);
 
         // 문4: 뒷골목 철문. 꺼짐 = 바위 띠 위 문간을 막은 철문, 켜짐 = 열림
         b.device(GATE4, MapData.DEVICE_GATE, Outline.box(9.6, 84.0, 10.4, 86.6, 0).toPath(), null);
@@ -421,24 +481,37 @@ public final class BasementCliffMap {
         b.button(GATE4, 14.4, 15.1, 84.0);
         b.button(GATE4, 8.2, 8.8, 84.0);
 
-        // 어려운 곳: M4 오른쪽 끝 ~ 바위 기둥 ~ T4 오른쪽 끝 (낭떠러지 RS 위)
-        b.zone(3, 30.6, 77.6, IN_R, 85.4);
+        // 어려운 곳: 갱도 끝 2.2 m ~ 도개교 ~ T4 오른쪽 끝 (낭떠러지 RS 위). 떨어지면 환풍구 사다리까지 → 체크포인트 3 아래 → 게임오버
+        b.zone(3, PULL4_F - 2.2, PULL4_FLOOR - 0.2, IN_R, 85.4);
 
-        // ---- 장식: 빛나는 버섯, 늘어진 뿌리, 경고판, 지상(풀, 가로등, 가게 간판, 울타리) ----
+        // ---- 장식: 고드름·얼음 금, 빛나는 버섯, 늘어진 뿌리, 갱도 버팀목, 경고판, 지상(풀, 가로등, 가게 간판, 울타리) ----
         b.decorOn("mushroom", 25.6, CP3_TOP, 0.35, 0.3, 0);
         b.decorOn("mushroom", 6.0, CP3_TOP, 0.4, 0.35, 0);
-        b.decorOn("mushroom", 20.6, 71.8, 0.3, 0.25, 0);
-        b.decorOn("mushroom", 27.0, 77.2, 0.35, 0.3, 0);
-        b.decorOn("mushroom", 18.0, 84.0, 0.35, 0.3, 0);
-        b.decorOn("mushroom", 6.3, 85.7, 0.3, 0.25, 0);
-        b.decor("plant", 13.0, 81.6, 0.7, 2.6, 0);
-        b.decor("plant", 26.0, 75.0, 0.6, 2.2, 0);
-        b.decor("plant", 20.0, 82.2, 0.8, 2.2, 0);
-        b.decor("plant", 4.0, 84.6, 0.6, 2.4, 0);
-        b.decor("hazard", 30.0, 78.2, 0.6, 0.6, 0);
+        b.decorOn("mushroom", 13.3, 72.6, 0.3, 0.25, 0);
+        b.decor("crack", 16.3, 71.2, 2.0, 0.4, Math.atan2(2.6, 4.4));   // 얼음 비탈 금
+        for (double[] c : cols) {                                        // 기울어진 기둥 몸통 (머리 밑에서 바닥까지, 장식)
+            double h = c[1] - 0.35 - CP3_TOP;
+            b.decor("pillar", c[0] + PILLAR_CAP_W / 2 - h * 0.06, CP3_TOP + h / 2, 0.7, h, -0.12);
+        }
+        b.decor("icicle", 12.0, 83.1, 2.2, 0.6, 0);                     // 바위 띠 밑 고드름
+        b.decor("icicle", 16.0, 83.15, 1.6, 0.5, 0);
+        b.decor("icicle", 13.8, 71.95, 1.4, 0.4, 0);                     // 얼음 턱 밑
+        b.decor("icicle", 35.4, 83.1, 1.8, 0.6, 0);                     // T4 끝 너머 (낭떠러지 위)
+        b.decor("chain", 16.4, 82.2, 0.12, 2.4, 0);
+        b.decor("plant", 10.2, 80.6, 0.6, 2.2, 0);                       // 늘어진 뿌리
+        b.decor("plant", 17.0, 77.6, 0.7, 2.6, 0);
+        b.decor("cable", 24.0, 83.15, 9.0, 0.4, 0);                     // 갱도 천장 전선
+        b.decor("lamp", 21.5, 83.1, 0.4, 0.3, 0);
+        b.decor("lamp", 27.8, 83.1, 0.4, 0.3, 0);
+        b.decor("sign", 25.3, 82.75, 0.9, 0.5, 0);                      // 발판 표지 "밟아"
+        b.decor("hazard", 29.4, 82.4, 0.5, 0.5, 0);                     // 갱도 끝 낭떠러지
+        b.decor("chain", 33.0, 86.5, 0.12, 9.0, 0);                     // 도개교를 끌어올리는 사슬
         b.decor("crack", 34.0, 80.6, 1.0, 1.4, 0.3);
         b.decor("cable", 34.6, 88.0, 5.0, 0.6, 0);
         b.decor("sign", 12.6, 85.2, 1.2, 0.8, 0);           // 철문 표지
+        b.decor("plant", 4.0, 84.6, 0.6, 2.4, 0);
+        b.decorOn("mushroom", 18.0, 84.0, 0.35, 0.3, 0);
+        b.decorOn("mushroom", 6.3, 85.7, 0.3, 0.25, 0);
         b.decorOn("plant", 20.0, SUMMIT_TOP, 1.2, 0.7, 0);
         b.decorOn("sign", 24.0, SUMMIT_TOP, 1.4, 2.2, 0);   // 가게 간판 (글자 없음)
         b.decorOn("plant", 28.6, SUMMIT_TOP, 1.0, 0.6, 0);
@@ -446,6 +519,15 @@ public final class BasementCliffMap {
         b.decorOn("lamp", 36.4, SUMMIT_TOP, 0.4, 4.4, 0);
         b.decorOn("pizza_box", 13.0, SUMMIT_TOP, 0.55, 0.1, 0.1);
     }
+
+    /** 부러진 기둥 머리: 윗면 (x0 ~ x0 + 1.15, top) 평평, 두께 t, 아래가 왼쪽으로 0.15 m (기둥이 오른쪽으로 기운 모양) */
+    private static Outline pillarCap(double x0, double top, double t) {
+        return new Outline().p(x0, top, 0.06).p(x0 + PILLAR_CAP_W, top, 0.06)
+                .p(x0 + PILLAR_CAP_W - 0.15, top - t, 0.06).p(x0 - 0.15, top - t, 0.06);
+    }
+
+    /** 기둥 머리 폭 (m) */
+    private static final double PILLAR_CAP_W = 1.15;
 
     /** 벽에 붙은 받침 (left = 왼쪽 벽 x 2 에서 x 까지, 아니면 x 에서 오른쪽 벽 x 38 까지). 벽 쪽 모서리는 뾰족 */
     private static Outline wallLedge(double x, double bottom, double top, boolean left) {
@@ -474,6 +556,8 @@ public final class BasementCliffMap {
         WALK,
         /** 30~40도 가파른 비탈을 망치로 짚어 밀어 오르기 (망치 걸 곳 없음) */
         CLIMB,
+        /** 대개편: 천장이 낮은(1.5 m) 통로를 망치로 바닥을 밀며 기어가기 (망치 걸 곳 없음, 튕겨 오를 수 없음) */
+        CRAWL,
         /** 높은 턱(0.9~2.2 m) 윗면 모서리에 망치를 걸어 몸을 끌어올리기 */
         HOOK,
         /** 틈 건너편 모서리에 망치를 걸어 건너가기 */
@@ -560,13 +644,12 @@ public final class BasementCliffMap {
         r.hook("매달린 팔레트 4", 35.7, 37.8, 35.65, 37.8);
         r.hook("매달린 팔레트 5", 33.7, 39.4, 34.35, 39.4);
         r.hook("윗선반 T2", 32.0, 41.0, 32.35, 41.0);
-        r.walk("윗선반 따라 나무 상자 앞까지", 22.2, 41.0);
-        r.walk("나무 상자 넘기", 19.6, 41.0);
-        r.walk("윗선반 왼쪽 끝까지", 9.7, 41.0);
-        r.hook("팔레트 사다리 B2", 7.3, 42.6, 8.35, 42.6);
-        r.hook("팔레트 사다리 C2", 6.0, 44.3, 5.95, 44.3);
-        r.hook("팔레트 사다리 F2", 8.4, 46.1, 7.25, 46.1);
-        r.hook("체크포인트 2 바닥 오르기", 9.8, CP2_TOP, 9.3, CP2_TOP);
+        r.walk("윗선반 따라 창고 계단 앞까지", 24.2, 41.0);
+        r.hook("창고 계단 K1", 22.95, 42.6, 23.15, 42.6);
+        r.hook("창고 계단 K2", 22.05, 44.3, 22.25, 44.3);
+        r.hook("낮은 통로 입구", 21.0, PULL2_FLOOR, 21.35, PULL2_FLOOR);
+        r.crawl("낮은 통로 기어가기 (들창 아래까지)", 14.7, PULL2_FLOOR);
+        r.device(HATCH2).hook("열린 들창으로 올라가기", 13.4, CP2_TOP, 14.05, CP2_TOP);
         r.checkpoint("체크포인트 2: 지하 창고", 2, 12.0, CP2_TOP);
 
         // ---- ③ 환풍구·배관 ----
@@ -593,18 +676,19 @@ public final class BasementCliffMap {
         r.hook("체크포인트 3 바닥 오르기", 30.2, CP3_TOP, 30.7, CP3_TOP);
         r.checkpoint("체크포인트 3: 환풍구", 3, 28.0, CP3_TOP);
 
-        // ---- ④ 바위 절벽 → 지상 ----
+        // ---- ④ 얼음 동굴 → 지상 ----
         r.section(4);
-        r.walk("바위 K1 옆까지", 22.0, CP3_TOP);
-        r.hook("바위 K1", 21.4, 71.8, 21.35, 71.8);
-        r.hook("바위 턱 K2", 22.7, 73.6, 22.65, 73.6);
-        r.hook("바위 턱 K3", 21.6, 75.4, 21.55, 75.4);
-        r.hook("바위 턱 M4", 23.0, 77.2, 22.65, 77.2);
-        r.walk("바위 턱 끝 낭떠러지 앞까지", 32.35, 77.2);
-        r.hook("바위 기둥 1", 34.2, 78.9, 33.65, 78.9);
-        r.hook("바위 기둥 2", 35.5, 80.6, 35.45, 80.6);
-        r.hook("바위 기둥 3", 33.7, 82.3, 34.15, 82.3);
-        r.hook("바위 띠 T4", 32.0, 84.0, 32.35, 84.0);
+        r.walk("갱도 아래 낮은 길 따라 왼쪽으로", 18.7, CP3_TOP);
+        r.climb("얼음 비탈 오르기 (31도)", 14.5, 72.2);
+        r.hook("기울어진 기둥 1", 15.75, 74.4, 15.2, 74.4);
+        r.hook("기울어진 기둥 2", 17.1, 75.7, 17.0, 75.7);
+        r.hook("기울어진 기둥 3", 15.6, 77.4, 15.8, 77.4);
+        r.hook("기울어진 기둥 4", 17.1, 79.1, 16.9, 79.1);
+        r.hook("갱도 바위 턱", 18.5, 80.8, 18.1, 80.8);
+        r.hook("무너진 갱도 입구", 19.6, PULL4_FLOOR, 19.3, PULL4_FLOOR);
+        r.crawl("갱도 기어가기 (갱도 끝 앞까지)", 29.2, PULL4_FLOOR);
+        r.device(BRIDGE4).crawl("내려온 도개교로 나가기", 33.4, PULL4_FLOOR);
+        r.device(BRIDGE4).hook("바위 띠 T4 끝 오르기", 32.0, 84.0, 32.45, 84.0);
         r.walk("바위 띠 따라 둥근 바위 앞까지", 23.4, 84.0);
         r.walk("둥근 바위 넘기", 20.4, 84.0);
         r.walk("바위 띠 따라 버튼 옆까지", 15.8, 84.0);
@@ -617,6 +701,63 @@ public final class BasementCliffMap {
         r.hook("정상 오르기", 10.2, SUMMIT_TOP, 9.3, SUMMIT_TOP);
         r.checkpoint("정상", GameConfig.SUMMIT_INDEX, 16.0, SUMMIT_TOP);
         return List.copyOf(r.steps);
+    }
+
+    // =====================================================================
+    // 대개편: 반드시 잡기로만 넘는 곳
+    // =====================================================================
+
+    /**
+     * 잡기 구간 하나 (처마 + 낮은 통로). 먼저 간 사람(위)이 처마 끝 E 에 서서 망치를 내밀고(E 키, 2.6 m),
+     * 통로 끝 F 에 선 아래 사람이 잡으면(F 키) 위 사람이 끌어 처마 밖으로 빼낸 뒤 위층에 내려놓는다.
+     *
+     * @param section   구간 1~4
+     * @param name      이름 (한국어)
+     * @param deviceId  먼저 가는 사람을 보내는 장치. 누르는 곳은 아래(통로) 쪽에만 있다
+     * @param edgeX     처마 끝 E (위층 바닥의 끝 x)
+     * @param topY      위층 윗면 높이
+     * @param floorEndX 통로 끝 F (아래 사람이 서는 바닥의 끝 x)
+     * @param floorY    통로 바닥 윗면 높이 (천장은 PULL_CLEARANCE 위)
+     * @param dir       F 에서 E 로 가는 방향 (-1 왼쪽, +1 오른쪽) = 처마가 튀어나온 쪽
+     */
+    public record PullSpot(int section, String name, String deviceId, double edgeX, double topY, double floorEndX,
+                           double floorY, int dir) {
+        /** 아래 사람이 서는 자리 x (통로 끝에서 안쪽 0.05 m, 몸 기준점) */
+        public double lowerX() {
+            return floorEndX - dir * 0.05;
+        }
+
+        /** 아래 사람 몸 기준점 y */
+        public double lowerY() {
+            return floorY + STAND;
+        }
+
+        /** 위 사람이 서는 자리 x (처마 끝에서 안쪽 0.3 m. 더 끝에 서면 둥근 모서리에서 미끄러진다) */
+        public double helperX() {
+            return edgeX - dir * 0.3;
+        }
+
+        /** 위 사람 몸 기준점 y */
+        public double helperY() {
+            return topY + STAND;
+        }
+
+        /** 끌어올린 뒤 내려놓을 자리 x (처마 끝에서 안쪽 1.2 m) */
+        public double landX() {
+            return edgeX - dir * 1.2;
+        }
+
+        /** 통로 천장(처마 밑면) 높이 */
+        public double ceilingY() {
+            return floorY + PULL_CLEARANCE;
+        }
+    }
+
+    /** 반드시 잡기로만 넘는 곳들 (아래 → 위). docs/map.md 의 "잡기 구간" 과 같다 */
+    public static List<PullSpot> pullSpots() {
+        return List.of(
+                new PullSpot(2, "창고 처마 (들창 통로 끝)", HATCH2, PULL2_E, CP2_TOP, PULL2_F, PULL2_FLOOR, -1),
+                new PullSpot(4, "바위 띠 처마 (도개교 갱도 끝)", BRIDGE4, PULL4_E, 84.0, PULL4_F, PULL4_FLOOR, +1));
     }
 
     // =====================================================================
@@ -653,11 +794,25 @@ public final class BasementCliffMap {
                         "앞사람: 선반 M2 의 버튼(x 26.5)을 망치로 누르고 있는다",
                         "뒷사람: 같은 길로 선반 M2 까지 오른다",
                         "둘 다: 낭떠러지 위 매달린 팔레트(어려운 곳)로")),
+                new CoopPlan(2, HATCH2, MapData.DEVICE_GATE, "낮은 통로 들창 (잡기 구간 ①)", stepsOf(route, HATCH2), List.of(
+                        "둘 다: 창고 계단을 올라 낮은 통로(천장 1.5 m)로 기어 들어간다",
+                        "뒷사람: 통로 안쪽 버튼(x 20.5)을 망치로 누르고 있는다 → 천장 들창(x 14.2 ~ 16.6)이 열린다",
+                        "앞사람: 들창 밑으로 기어가 체크포인트 2 바닥으로 올라간다. 위에는 버튼이 없어 들창을 다시 열어 줄 수 없다",
+                        "뒷사람: 통로 끝(F, x 11.6)까지 기어간다. 위층 바닥이 2.6 m 앞으로 튀어나온 처마라 혼자서는 못 오른다",
+                        "앞사람: 처마 끝 안쪽(x 9.3)에 서서 E 로 망치를 내밀어 처마 밑으로 넣는다 → 뒷사람이 손이 닿으면 F 로 잡는다",
+                        "앞사람: 마우스로 망치를 처마 밖으로 빼고, 위로 들고, 바닥 안쪽으로 옮긴다 → 뒷사람 F(또는 앞사람 E)로 놓기")),
                 new CoopPlan(3, BRIDGE3, MapData.DEVICE_BRIDGE, "접이식 다리", stepsOf(route, BRIDGE3), List.of(
                         "뒷사람: 철골 M3 가운데(x 15.5)의 발판에 올라서 있는다 → 비탈 꼭대기와 통로 T3 사이에 다리가 펼쳐진다",
                         "앞사람: 낭떠러지 위 받침·기름 비탈(어려운 곳)을 올라 다리를 건넌다 (건너는 중에 발판에서 내리면 낭떠러지로)",
                         "앞사람: 통로 T3 의 발판(x 15.7)에 올라서 있는다",
                         "뒷사람: 같은 어려운 길을 올라 다리를 건넌다")),
+                new CoopPlan(4, BRIDGE4, MapData.DEVICE_BRIDGE, "갱도 도개교 (잡기 구간 ②)", stepsOf(route, BRIDGE4), List.of(
+                        "둘 다: 얼음 비탈·기울어진 기둥을 올라 무너진 갱도(천장 1.5 m)로 기어 들어간다",
+                        "뒷사람: 갱도 안쪽 발판(x 25.3)에 올라서 있는다 → 갱도 끝(F, x 30)에서 도개교가 내려온다",
+                        "앞사람: 갱도 끝을 지나 다리 끝(x 33.4)까지 나가 바위 띠 T4 끝에 망치를 걸어 올라간다. 위에는 발판이 없다",
+                        "뒷사람: 발판에서 내려(다리가 걷힘) 갱도 끝까지 기어간다. T4 가 2.6 m 앞으로 나온 처마라 혼자서는 못 오른다",
+                        "앞사람: T4 끝 안쪽(x 32.3)에 서서 E 로 망치를 처마 밑으로 → 뒷사람 F 로 잡기 → 끌어 빼내 T4 위로",
+                        "둘 다: 바위 띠를 따라 철문으로")),
                 new CoopPlan(4, GATE4, MapData.DEVICE_GATE, "뒷골목 철문", stepsOf(route, GATE4), List.of(
                         "앞사람: 바위 띠 T4 의 철문 앞까지 간다",
                         "뒷사람: 바위 띠 T4 의 버튼(x 14.8)을 망치로 누르고 있는다 → 철문이 열린다",
@@ -835,6 +990,10 @@ public final class BasementCliffMap {
 
         void climb(String name, double x, double g) {
             add(name, Move.CLIMB, x, g, Double.NaN, Double.NaN, 0);
+        }
+
+        void crawl(String name, double x, double g) {
+            add(name, Move.CRAWL, x, g, Double.NaN, Double.NaN, 0);
         }
 
         void hook(String name, double x, double g, double hx, double hg) {

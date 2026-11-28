@@ -1,5 +1,6 @@
 package mommy.server;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -74,8 +75,64 @@ class GameRulesTest {
         assertEquals("ROLYPOLY", GameRules.dollKind(3));
         assertEquals(1.0, GameRules.dollSpeed(0), 1e-9);
         assertEquals(2.5, GameRules.dollSpeed(3), 1e-9);
-        assertEquals(24, GameRules.mashRequired(0));
-        assertEquals(54, GameRules.mashRequired(3));
+        assertEquals(30, GameRules.mashRequired(0));
+        assertEquals(45, GameRules.mashRequired(1));
+        assertEquals(60, GameRules.mashRequired(2));
+        assertEquals(75, GameRules.mashRequired(3));
+        assertEquals(75, GameRules.mashRequired(9), "표보다 크면 마지막 칸");
+    }
+
+    /** 대개편: 올라갈수록 연타가 확 늘지만 두 사람이 5초에 칠 수 있는 범위 안 */
+    @Test
+    void mashGrowsEverySectionButStaysHumanlyPossible() {
+        int seconds = GameConfig.MASH_DURATION_MS / 1000;
+        for (int sec = 1; sec <= 3; sec++) {
+            assertTrue(GameRules.mashRequired(sec) >= GameRules.mashRequired(sec - 1) + 10, "구간마다 10번 넘게 늘어남");
+        }
+        // 서버가 받아 주는 한계(사람마다 초당 14번)의 절반 남짓: 사람 손(초당 6~8번)으로 둘이 채울 수 있다
+        int serverMax = 2 * GameConfig.MASH_MAX_PER_SECOND * seconds;
+        assertTrue(GameRules.mashRequired(3) <= serverMax * 0.6, "마지막 구간도 서버 한계의 60% 안");
+        assertTrue(GameRules.mashRequired(3) <= 2 * 8 * seconds, "둘이 초당 8번씩이면 마지막 구간도 된다");
+        // 혼자서는 마지막 구간을 못 채운다 (한 사람 한계 14 × 5 = 70 < 75) = 둘이 같이 쳐야 한다
+        assertTrue(GameRules.mashRequired(3) > GameConfig.MASH_MAX_PER_SECOND * seconds);
+    }
+
+    @Test
+    void dollsComeSoonerAndInLargerGroupsHigherUp() {
+        assertEquals(1, GameRules.dollCount(0));
+        assertEquals(2, GameRules.dollCount(1));
+        assertEquals(2, GameRules.dollCount(2));
+        assertEquals(3, GameRules.dollCount(3));
+        long base = 45_000;
+        assertEquals(45_000, GameRules.dollIdleMs(base, 0));
+        assertEquals(36_000, GameRules.dollIdleMs(base, 1));
+        assertEquals(29_250, GameRules.dollIdleMs(base, 2));
+        assertEquals(22_500, GameRules.dollIdleMs(base, 3));
+        assertEquals(2_000, GameRules.dollIdleMs(4_000, 3), "시연용 짧은 문턱도 같은 비율");
+        for (int sec = 1; sec <= 3; sec++) {
+            assertTrue(GameRules.dollIdleMs(base, sec) < GameRules.dollIdleMs(base, sec - 1), "문턱이 줄어듦");
+            assertTrue(GameRules.dollCooldownMs(sec) < GameRules.dollCooldownMs(sec - 1), "쉬는 시간이 줄어듦");
+        }
+        assertEquals(GameConfig.THREAT_COOLDOWN_SECONDS * 1000L, GameRules.dollCooldownMs(0), "구간 0 은 예전과 같음");
+    }
+
+    @Test
+    void dollTargetsSplitBetweenPlayers() {
+        assertArrayEquals(new int[] {0}, GameRules.dollTargets(1, 2));
+        assertArrayEquals(new int[] {0, 1}, GameRules.dollTargets(2, 2), "두 마리면 한 명씩 따로");
+        assertArrayEquals(new int[] {0, 0}, GameRules.dollTargets(2, 1), "한 명만 남으면 둘 다 그 사람");
+        assertArrayEquals(new int[] {0, 0, 1}, GameRules.dollTargets(3, 2), "세 마리면 낮은 사람에게 둘");
+        assertArrayEquals(new int[] {0, 0, 0}, GameRules.dollTargets(3, 1));
+    }
+
+    @Test
+    void secondDollOnSamePlayerComesFromAboveTowardMapCenter() {
+        assertArrayEquals(new double[] {10, 2}, GameRules.dollSpawnAt(10, 10, 0), 1e-9);
+        assertArrayEquals(new double[] {15, 16}, GameRules.dollSpawnAt(10, 10, 1), 1e-9, "왼쪽 사람 → 오른쪽 위");
+        assertArrayEquals(new double[] {25, 16}, GameRules.dollSpawnAt(30, 10, 1), 1e-9, "오른쪽 사람 → 왼쪽 위");
+        assertArrayEquals(new double[] {5, 16}, GameRules.dollSpawnAt(10, 10, 2), 1e-9, "셋째는 반대쪽 위");
+        assertArrayEquals(new double[] {GameConfig.DOLL_SPAWN_X_MAX, 16}, GameRules.dollSpawnAt(36, 10, 2), 1e-9,
+                "맵 밖으로는 안 나감");
     }
 
     @Test
@@ -94,6 +151,9 @@ class GameRulesTest {
         assertTrue(GameRules.dollDue(45_000, 0, -1, idle), "45초, 처음");
         assertFalse(GameRules.dollDue(50_000, 0, 45_000, idle), "지난 인형이 사라진 뒤 쿨다운 중");
         assertTrue(GameRules.dollDue(45_000 + cooldown, 0, 45_000, idle), "쿨다운 끝");
+        // 구간별 쉬는 시간을 따로 줄 수 있다
+        assertFalse(GameRules.dollDue(54_999, 0, 45_000, idle, 10_000));
+        assertTrue(GameRules.dollDue(55_000, 0, 45_000, idle, 10_000));
     }
 
     /** 12주차: 인형은 나올 때마다 넷 중 무작위, 같은 인형이 연달아 나오지 않고, 넷 모두 나온다 */

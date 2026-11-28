@@ -83,18 +83,97 @@ public final class GameRules {
     // ------------------------------------------------------------------
 
     /**
-     * 인형을 내보낼 때인지.
-     *   - 마지막으로 누군가 1m 이상 올라간 때(idleSinceMs)부터 idleMs 이상 지났고
-     *   - 지난 인형이 사라진 뒤 THREAT_COOLDOWN_SECONDS(20초)도 지났으면 true.
+     * 인형을 내보낼 때인지 (쉬는 시간은 구간 0 의 THREAT_COOLDOWN_SECONDS 20초).
      *
      * @param lastDollGoneMs 지난 인형이 사라진 시각(밀어냄·도망침·다시 시작). 한 번도 없었으면 음수
      */
     public static boolean dollDue(long nowMs, long idleSinceMs, long lastDollGoneMs, long idleMs) {
+        return dollDue(nowMs, idleSinceMs, lastDollGoneMs, idleMs, GameConfig.THREAT_COOLDOWN_SECONDS * 1000L);
+    }
+
+    /**
+     * 인형을 내보낼 때인지.
+     *   - 마지막으로 누군가 1m 이상 올라간 때(idleSinceMs)부터 idleMs 이상 지났고
+     *   - 지난 인형(무리)이 모두 사라진 뒤 cooldownMs 도 지났으면 true.
+     * 구간별 값은 {@link #dollIdleMs}, {@link #dollCooldownMs} 로 구한다(대개편: 올라갈수록 짧다).
+     *
+     * @param lastDollGoneMs 지난 인형이 사라진 시각. 한 번도 없었으면 음수
+     */
+    public static boolean dollDue(long nowMs, long idleSinceMs, long lastDollGoneMs, long idleMs, long cooldownMs) {
         if (nowMs - idleSinceMs < idleMs) {
             return false;
         }
-        long cooldownMs = GameConfig.THREAT_COOLDOWN_SECONDS * 1000L;
         return lastDollGoneMs < 0 || nowMs - lastDollGoneMs >= cooldownMs;
+    }
+
+    /** 표에서 구간 칸을 고른다 (0 보다 작으면 0, 표보다 크면 마지막 칸) */
+    private static int clampIndex(int section, int length) {
+        return Math.max(0, Math.min(section, length - 1));
+    }
+
+    /**
+     * 구간별 정체 시간 (ms) = 서버 정체 시간 × THREAT_IDLE_SCALE_BY_SECTION (1.0 · 0.8 · 0.65 · 0.5).
+     * 서버 정체 시간이 기본 45초면 45 · 36 · 29 · 23초. 시연·테스트로 짧게 켠 서버도 같은 비율로 줄어든다.
+     */
+    public static long dollIdleMs(long baseIdleMs, int section) {
+        double[] scale = GameConfig.THREAT_IDLE_SCALE_BY_SECTION;
+        return Math.round(baseIdleMs * scale[clampIndex(section, scale.length)]);
+    }
+
+    /** 구간별 쉬는 시간 (ms): 20 · 16 · 13 · 10초 */
+    public static long dollCooldownMs(int section) {
+        int[] s = GameConfig.THREAT_COOLDOWN_BY_SECTION;
+        return s[clampIndex(section, s.length)] * 1000L;
+    }
+
+    /** 구간별 한 번에 나오는 인형 수: 1 · 2 · 2 · 3 */
+    public static int dollCount(int section) {
+        int[] c = GameConfig.DOLL_COUNT_BY_SECTION;
+        return c[clampIndex(section, c.length)];
+    }
+
+    /**
+     * 인형 무리의 목표 나누기. 쫓을 수 있는 사람(정상 전, 위치를 앎)을 낮은 순서로 0, 1 이라 할 때
+     * 인형마다 누구를 쫓을지 번호를 준다.
+     *   - 1마리: [0]
+     *   - 2마리: 둘이면 [0, 1] (한 명씩 따로), 한 명뿐이면 [0, 0]
+     *   - 3마리: 둘이면 [0, 0, 1] (낮은 사람에게 둘), 한 명뿐이면 [0, 0, 0]
+     *
+     * @param chasable 쫓을 수 있는 사람 수 (1 또는 2)
+     */
+    public static int[] dollTargets(int count, int chasable) {
+        int[] out = new int[Math.max(0, count)];
+        if (chasable < 2) {
+            return out; // 모두 0번(한 명뿐)
+        }
+        if (count == 2) {
+            out[1] = 1;
+        } else if (count >= 3) {
+            for (int i = 2; i < count; i++) {
+                out[i] = 1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 인형이 나타나는 자리 (m). 같은 사람을 쫓는 인형 중 몇 번째인지(nth)로 정한다.
+     *   - 0번째: 쫓는 사람 바로 아래 DOLL_SPAWN_BELOW_M(8m) (대개편 전과 같음)
+     *   - 1번째: 위쪽 비스듬히 (가로 ±DOLL_SPAWN_SIDE_M, 위로 DOLL_SPAWN_ABOVE_M). 왼쪽·오른쪽은 맵 가운데(x 20) 쪽으로
+     *   - 2번째 이상: 1번째의 반대쪽 위
+     * 가로는 DOLL_SPAWN_X_MIN ~ MAX 안으로 자른다.
+     *
+     * @return {x, y}
+     */
+    public static double[] dollSpawnAt(double targetX, double targetY, int nth) {
+        if (nth <= 0) {
+            return new double[] {targetX, targetY - GameConfig.DOLL_SPAWN_BELOW_M};
+        }
+        double towardCenter = targetX <= (GameConfig.DOLL_SPAWN_X_MIN + GameConfig.DOLL_SPAWN_X_MAX) / 2 ? 1 : -1;
+        double side = nth == 1 ? towardCenter : -towardCenter;
+        double x = targetX + side * GameConfig.DOLL_SPAWN_SIDE_M;
+        x = Math.max(GameConfig.DOLL_SPAWN_X_MIN, Math.min(GameConfig.DOLL_SPAWN_X_MAX, x));
+        return new double[] {x, targetY + GameConfig.DOLL_SPAWN_ABOVE_M};
     }
 
     /**
@@ -131,9 +210,10 @@ public final class GameRules {
         return GameConfig.DOLL_SPEED_BASE + GameConfig.DOLL_SPEED_PER_SECTION * section;
     }
 
-    /** 밀어내는 데 필요한 연타 수 (두 사람 합) = 24 + 10 × 구간 */
+    /** 밀어내는 데 필요한 연타 수 (두 사람 합) = MASH_REQUIRED_BY_SECTION: 30 · 45 · 60 · 75 */
     public static int mashRequired(int section) {
-        return GameConfig.MASH_BASE + GameConfig.MASH_PER_SECTION * section;
+        int[] m = GameConfig.MASH_REQUIRED_BY_SECTION;
+        return m[clampIndex(section, m.length)];
     }
 
     // ------------------------------------------------------------------

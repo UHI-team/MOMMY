@@ -115,7 +115,7 @@ class BasementCliffMapTest {
     void terrainKindsMatch() {
         assertEquals(map.terrain().size(), map.terrainKinds().size());
         Set<String> ok = Set.of(MapData.KIND_ROCK, MapData.KIND_CONCRETE, MapData.KIND_WOOD, MapData.KIND_METAL,
-                MapData.KIND_BOX);
+                MapData.KIND_BOX, MapData.KIND_ICE);
         for (String k : map.terrainKinds()) assertTrue(ok.contains(k), "모르는 재질 " + k);
     }
 
@@ -347,7 +347,7 @@ class BasementCliffMapTest {
     void walkSegmentsHaveSmallStepsAndHeadroom() {
         for (int i = 1; i < route.size(); i++) {
             RouteStep prev = route.get(i - 1), s = route.get(i);
-            if (s.move() != Move.WALK && s.move() != Move.CLIMB) continue;
+            if (s.move() != Move.WALK && s.move() != Move.CLIMB && s.move() != Move.CRAWL) continue;
             String id = s.index() + " " + s.name();
             List<Shape> sh = solidsFor(s);
             double dir = Math.signum(s.x() - prev.x());
@@ -363,8 +363,10 @@ class BasementCliffMapTest {
                 assertTrue(g - ng <= 1.6, String.format("%s: x=%.2f 에서 %.2f m 낭떠러지", id, x, g - ng));
                 g = ng;
                 profile.add(new double[] {x, g});
-                // 머리 위 공간: 몸(1.24 m)이 지나가고 망치를 휘두를 2.2 m
-                for (double up = 0.05; up <= 2.2; up += 0.1) {
+                // 머리 위 공간: 몸(1.24 m)이 지나가고 망치를 휘두를 2.2 m.
+                // 대개편: 낮은 통로 기어가기(CRAWL)는 1.4 m (천장 1.5 m), 비탈(CLIMB)은 비탈 쪽으로 밀어 오르므로 1.9 m
+                double headroom = s.move() == Move.CRAWL ? 1.4 : s.move() == Move.CLIMB ? 1.9 : 2.2;
+                for (double up = 0.05; up <= headroom; up += 0.1) {
                     assertFalse(BasementCliffMap.inside(sh, x, g + up),
                             String.format("%s: x=%.2f 머리 위 %.1f m 에 지형 (공간 부족)", id, x, up));
                 }

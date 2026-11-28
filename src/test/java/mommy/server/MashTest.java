@@ -1,6 +1,7 @@
 package mommy.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -62,9 +63,30 @@ class MashTest extends ServerTestBase {
         // 붙잡힌 뒤 점프스케어(CATCH_SCARE_MS)가 끝나야 연타를 센다
         long open = caught + GameConfig.CATCH_SCARE_MS;
         room().tick(open);
-        a.waitFor(Protocol.DOLL); // 이 tick 이 보낸 인형 위치는 읽어서 버린다
-        b.waitFor(Protocol.DOLL);
+        for (TestClient c : new TestClient[] {a, b}) { // 이 tick 이 보낸 인형 위치(구간에 따라 여러 마리)는 읽어서 버린다
+            List<Message> got = c.sync();
+            assertFalse(got.isEmpty(), "인형 위치가 와야 함");
+            assertTrue(got.stream().allMatch(m -> m.is(Protocol.DOLL)), "인형 위치만 와야 함: " + got);
+        }
         return open;
+    }
+
+    /**
+     * 두 사람이 번갈아 required 번을 채운다. 한 사람은 1초에 MASH_MAX_PER_SECOND(14)번까지만 세므로
+     * 둘이 14번씩 친 뒤 1초 쉬고 이어서 친다 (대개편: 구간 0 도 30번이라 한 번에 다 치면 넘친다).
+     */
+    private void mashTogether(int required) throws Exception {
+        int left = required;
+        while (left > 0) {
+            int ma = Math.min(GameConfig.MASH_MAX_PER_SECOND, (left + 1) / 2);
+            int mb = Math.min(GameConfig.MASH_MAX_PER_SECOND, left - ma);
+            sendMash(a, ma);
+            sendMash(b, mb);
+            left -= ma + mb;
+            if (left > 0) {
+                Thread.sleep(1050);
+            }
+        }
     }
 
     private static void sendMash(TestClient c, int times) throws Exception {
@@ -90,17 +112,17 @@ class MashTest extends ServerTestBase {
     @Test
     void bothPlayersMashTogetherToPushDollAway() throws Exception {
         climbWithPositions();
-        dollCatchesB(24); // 구간 0 → 24번
+        int required = GameRules.mashRequired(0);
+        dollCatchesB(required); // 구간 0 → 30번
 
         // 붙잡혀 있는 동안은 끌어올려주기도 안 된다
         a.send(Protocol.helpRequest());
         a.waitForError(Protocol.ERR_HELP_INVALID);
 
-        sendMash(a, 12);
-        sendMash(b, 12);
+        mashTogether(required);
         for (TestClient c : new TestClient[] {a, b}) {
             List<Integer> counts = progressUntilResult(c);
-            assertEquals(24, counts.size(), "센 MASH 마다 MASH_PROGRESS");
+            assertEquals(required, counts.size(), "센 MASH 마다 MASH_PROGRESS");
             for (int i = 0; i < counts.size(); i++) {
                 assertEquals(i + 1, counts.get(i), "두 사람 합이 1씩 늘어남");
             }
@@ -115,14 +137,18 @@ class MashTest extends ServerTestBase {
     @Test
     void mashIsCountedAtMost14PerPersonPerSecond() throws Exception {
         climbWithPositions();
-        dollCatchesB(24);
+        int required = GameRules.mashRequired(0);
+        dollCatchesB(required);
 
         sendMash(a, 30); // 한꺼번에 30번 (매크로) → 1초 안에는 14번까지만
         List<Message> got = a.sync();
         assertEquals(GameConfig.MASH_MAX_PER_SECOND, got.size(), "센 것만 MASH_PROGRESS: " + got);
-        assertEquals("MASH_PROGRESS|14|24", got.get(got.size() - 1).raw());
+        assertEquals("MASH_PROGRESS|14|" + required, got.get(got.size() - 1).raw());
 
-        sendMash(b, 10); // b 의 몫은 따로 센다 → 14 + 10 = 24 → 성공
+        sendMash(b, 14); // b 의 몫은 따로 센다 → 14 + 14 = 28
+        b.waitFor(Protocol.MASH_PROGRESS, m -> m.intArg(0) == 28);
+        Thread.sleep(1050); // 1초가 지나면 다시 센다 → 2번 더 = 30 → 성공
+        sendMash(b, required - 28);
         b.waitFor(Protocol.MASH_RESULT, m -> m.boolArg(0));
         a.waitFor(Protocol.MASH_RESULT, m -> m.boolArg(0));
     }
@@ -138,21 +164,24 @@ class MashTest extends ServerTestBase {
         a.waitFor(Protocol.CHECKPOINT, m -> m.intArg(1) == 2);
         b.waitFor(Protocol.CHECKPOINT, m -> m.intArg(1) == 2);
 
-        long caught = dollCatchesB(34); // b 는 체크포인트 1 → 구간 1 → 24 + 10 = 34번
+        // a 가 체크포인트 2 → 인형 무리 구간 2 → 두 마리(1번은 더 낮은 b, 2번은 a). b 는 체크포인트 1 → 1번 인형은 구간 1 → 45번
+        long caught = dollCatchesB(GameRules.mashRequired(1));
         sendMash(a, 5);
         a.waitFor(Protocol.MASH_PROGRESS, m -> m.intArg(0) == 5);
         b.waitFor(Protocol.MASH_PROGRESS, m -> m.intArg(0) == 5);
 
-        room().tick(caught + GameConfig.MASH_DURATION_MS - 100); // 아직 시간 안: 인형 위치만
+        room().tick(caught + GameConfig.MASH_DURATION_MS - 100); // 아직 시간 안: 인형 두 마리 위치만
         for (TestClient c : new TestClient[] {a, b}) {
+            assertEquals(Protocol.DOLL, c.next().command());
             assertEquals(Protocol.DOLL, c.next().command());
         }
         expectNothing(a, b);
 
-        room().tick(caught + GameConfig.MASH_DURATION_MS); // 5초 끝 → 실패
+        room().tick(caught + GameConfig.MASH_DURATION_MS); // 5초 끝 → 실패: 인형이 모두 물러감
         for (TestClient c : new TestClient[] {a, b}) {
             expectNext("MASH_RESULT|0", c);
             expectNext("DOLL_GONE|1|" + Protocol.GONE_RESET, c);
+            expectNext("DOLL_GONE|2|" + Protocol.GONE_RESET, c);
             assertScene(c.next(), SceneId.PUSHED);
         }
         sendMash(b, 3); // 컷신 중 MASH 는 무시
@@ -188,7 +217,8 @@ class MashTest extends ServerTestBase {
     @Test
     void storyIsDeferredUntilMashSucceeds() throws Exception {
         climbWithPositions();
-        dollCatchesB(24);
+        int required = GameRules.mashRequired(0);
+        dollCatchesB(required);
 
         // 연타 중에 둘 다 체크포인트 1 에 닿음 → 기록·알림만, 스토리는 연타가 끝난 뒤
         a.send(Protocol.checkpoint(1));
@@ -198,8 +228,7 @@ class MashTest extends ServerTestBase {
         assertTrue(b.sync().stream().noneMatch(m -> m.is(Protocol.SCENE_PLAY)), "연타 중에 스토리가 시작됨");
         expectNothing(a);
 
-        sendMash(a, 12);
-        sendMash(b, 12);
+        mashTogether(required);
         for (TestClient c : new TestClient[] {a, b}) {
             progressUntilResult(c);
             expectNext("DOLL_GONE|1|" + Protocol.GONE_PUSHED, c);
@@ -217,7 +246,7 @@ class MashTest extends ServerTestBase {
     @Test
     void leavingDuringMashEndsGameCleanly() throws Exception {
         climbWithPositions();
-        long caught = dollCatchesB(24);
+        long caught = dollCatchesB(GameRules.mashRequired(0));
         sendMash(b, 3);
         a.waitFor(Protocol.MASH_PROGRESS, m -> m.intArg(0) == 3);
         b.waitFor(Protocol.MASH_PROGRESS, m -> m.intArg(0) == 3);
