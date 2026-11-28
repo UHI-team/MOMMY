@@ -12,8 +12,10 @@ public final class GameConfig {
     }
 
     // ---------------- 접속 ----------------
-    /** 기본 서버 주소 */
+    /** 내 PC 서버 주소 (로컬 시험·local-demo 스크립트) */
     public static final String DEFAULT_HOST = "127.0.0.1";
+    /** 팀 서버 주소: AWS EC2(시드니) 고정 IP. 클라이언트를 옵션 없이 켜면 이 주소가 접속 화면에 들어 있다 (docs/server-hosting.md) */
+    public static final String PUBLIC_HOST = "16.176.247.63";
     /** 기본 포트 (수업 예제와 같은 30000) */
     public static final int DEFAULT_PORT = 30000;
     /** 한 방의 최대 인원 */

@@ -24,10 +24,10 @@ if [ "${1:-}" = "auto" ]; then
   A2=(--auto join   --room 시연방 --role DAD --auto-climb --scene-ms 3500)
 fi
 
-"$BIN/mommy-client" --port "$PORT" --nick 엄마 --pos left  "${A1[@]}" &
+"$BIN/mommy-client" --host 127.0.0.1 --port "$PORT" --nick 엄마 --pos left  "${A1[@]}" &
 C1=$!
 sleep 1
-"$BIN/mommy-client" --port "$PORT" --nick 아빠 --pos right "${A2[@]}" &
+"$BIN/mommy-client" --host 127.0.0.1 --port "$PORT" --nick 아빠 --pos right "${A2[@]}" &
 C2=$!
 
 wait $C1 $C2

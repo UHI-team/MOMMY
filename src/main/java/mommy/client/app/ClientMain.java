@@ -18,7 +18,7 @@ import mommy.common.Role;
  * 클라이언트 실행 진입점. 네트워크·게임·화면 구현을 만들어 컨트롤러에 꽂는다.
  *
  * 옵션 (모두 생략 가능)
- *   --host 127.0.0.1   서버 주소
+ *   --host 127.0.0.1   서버 주소 (안 주면 팀 AWS 서버 GameConfig.PUBLIC_HOST. 내 PC 서버로 시험할 때는 127.0.0.1)
  *   --port 30000       서버 포트
  *   --nick 허윤        닉네임 기본값
  *   --pos left|right   창을 화면 왼쪽/오른쪽 절반에 놓기 (한 PC에서 2개 띄울 때)
@@ -41,7 +41,7 @@ import mommy.common.Role;
 public class ClientMain {
 
     public static void main(String[] args) {
-        String host = GameConfig.DEFAULT_HOST;
+        String host = GameConfig.PUBLIC_HOST;
         int port = GameConfig.DEFAULT_PORT;
         String nick = "플레이어" + (10 + new Random().nextInt(90));
         String pos = null;

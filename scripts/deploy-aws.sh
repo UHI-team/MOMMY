@@ -31,11 +31,17 @@ scp -q "${OPTS[@]}" "$OUT/mommy.jar" "$OUT/dyn4j.jar" "$OUT/mommy-server.service
 
 echo "[3/4] 설치·재시작"
 ssh "${OPTS[@]}" "ubuntu@$IP" 'set -e
-  if ! java -version 2>&1 | grep -q "version \"21"; then
-    echo "      Java 21 설치 (처음 한 번)"
+  if ! java -version 2>&1 | grep -Eq "version \"(2[1-9]|[3-9][0-9])"; then
+    echo "      Java 21 이상 설치 (처음 한 번)"
     sudo apt-get update -qq
-    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq openjdk-21-jre-headless >/dev/null
+    # Ubuntu 24.04 는 21, 26.04 는 21 이 없으면 25 를 깐다 (21 로 만든 jar 는 25 에서도 돈다)
+    for p in openjdk-21-jre-headless openjdk-25-jre-headless default-jre-headless; do
+      if apt-cache show "$p" >/dev/null 2>&1; then
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$p" >/dev/null && break
+      fi
+    done
   fi
+  java -version 2>&1 | head -1
   sudo mkdir -p /opt/mommy
   sudo mv /tmp/mommy.jar /tmp/dyn4j.jar /opt/mommy/
   sudo chown -R ubuntu:ubuntu /opt/mommy

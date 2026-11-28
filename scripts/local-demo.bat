@@ -19,6 +19,6 @@ if /i "%1"=="auto" (
 
 start "MOMMY server" cmd /c "%BIN%\mommy-server.bat --port 30000"
 timeout /t 3 > nul
-start "MOMMY mom" cmd /c "%BIN%\mommy-client.bat --nick mom --pos left %A1%"
+start "MOMMY mom" cmd /c "%BIN%\mommy-client.bat --host 127.0.0.1 --nick mom --pos left %A1%"
 timeout /t 1 > nul
-start "MOMMY dad" cmd /c "%BIN%\mommy-client.bat --nick dad --pos right %A2%"
+start "MOMMY dad" cmd /c "%BIN%\mommy-client.bat --host 127.0.0.1 --nick dad --pos right %A2%"
