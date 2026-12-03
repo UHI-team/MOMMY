@@ -58,6 +58,9 @@ public interface NetworkClient {
     /** 대기실에서 방장이 비밀번호를 걸거나 바꾸거나 푼다(빈 값) */
     void setRoomPassword(String password);
 
+    /** 대기실에서 방장이 시작 지점을 고른다 (처음부터 / 마지막 등반 / 3D 탈출) */
+    void setStartPoint(mommy.common.StartPoint startPoint);
+
     void leaveRoom();
 
     void selectRole(Role role);

@@ -649,6 +649,11 @@ public class ServerConnection implements NetworkClient {
     }
 
     @Override
+    public void setStartPoint(mommy.common.StartPoint startPoint) {
+        send(Protocol.roomStartAt(startPoint));
+    }
+
+    @Override
     public void leaveRoom() {
         send(Protocol.leave());
     }

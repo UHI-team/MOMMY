@@ -43,6 +43,7 @@ import mommy.common.GameConfig;
 import mommy.common.PlayerState;
 import mommy.common.Role;
 import mommy.common.RoomState;
+import mommy.common.StartPoint;
 
 /**
  * 대기실 화면 (Grok 초안 room_mock_2 배치).
@@ -53,6 +54,8 @@ import mommy.common.RoomState;
  *  - 왼쪽 위 방 이름 판(방 번호·인원·비밀번호 상태), 오른쪽 위 조작 안내
  *  - 방 이름 판 아래: 방장(먼저 들어와 있는 사람)에게만 비밀번호 칸 + [걸기]/[바꾸기] + [풀기].
  *    비밀번호는 방 안 두 사람 모두 판에서 볼 수 있다(친구에게 알려 줄 수 있게).
+ *  - 채팅 기록 바로 위: 시작 지점 줄. 방장은 [처음부터] [마지막 등반] [3D 탈출] 중 하나를 누르고,
+ *    상대에게는 방장이 고른 값이 글자로 보인다.
  *  - 아래: [준비] 토글 (역할을 골라야 누를 수 있음), 가운데 채팅(위: 상태 안내 + 최근 대화, 아래: 입력칸), [나가기]
  * ROOM_STATE 가 올 때마다 update() 로 전체를 다시 채운다. 채팅은 addChat() 으로 한 줄씩 쌓인다.
  *
@@ -78,6 +81,9 @@ public class RoomPanel extends JPanel {
     private final JTextField pwField = new ScreenArt.LabeledField("", ScreenArt.Glyph.LOCK, "새 비밀번호", 0, true);
     private final DarkButton pwSetButton = new DarkButton("걸기", 16);
     private final DarkButton pwClearButton = new DarkButton("풀기", 16);
+    /** 시작 지점 버튼 (StartPoint 순서). 방장에게만 보인다 */
+    private final DarkButton[] startButtons = new DarkButton[StartPoint.values().length];
+    private StartPoint startPoint = StartPoint.BEGIN;
     /** 지금 방 비밀번호 ("" = 없음)와 내가 방장인지 */
     private String password = "";
     private boolean iAmOwner;
@@ -102,6 +108,8 @@ public class RoomPanel extends JPanel {
 
     /** doLayout 이 정한 자리 */
     private int plaqueW, plaqueH, guideX, guideW, guideH, barX, barY, barW, barH, logY, logH;
+    /** 시작 지점 줄 자리와 그 안의 "시작 지점" 글자 칸 너비 */
+    private int startY, startH, startLabelW;
 
     record ChatLine(String nickname, String text, long at) {
     }
@@ -138,6 +146,16 @@ public class RoomPanel extends JPanel {
         pwField.addActionListener(e -> submitPassword());
         pwSetButton.addActionListener(e -> submitPassword());
         pwClearButton.addActionListener(e -> actions.setRoomPassword(""));
+        for (StartPoint sp : StartPoint.values()) {
+            DarkButton b = new DarkButton(sp.label(), 15);
+            b.setBaseFill(new Color(0x3a2a24));
+            b.setForeground(ScreenArt.BONE);
+            b.setAccent(UiStyle.GOLD);
+            b.setVisible(false);
+            b.addActionListener(e -> actions.setStartPoint(sp));
+            startButtons[sp.ordinal()] = b;
+            add(b);
+        }
 
         momButton.addActionListener(e -> actions.selectRole(Role.MOM));
         dadButton.addActionListener(e -> actions.selectRole(Role.DAD));
@@ -240,13 +258,27 @@ public class RoomPanel extends JPanel {
             doLayout();
         }
 
+        // 시작 지점: 방장은 버튼으로 고르고, 상대는 줄에 적힌 글자로 본다
+        startPoint = room.startPoint();
+        boolean relayout = false;
+        for (StartPoint sp : StartPoint.values()) {
+            DarkButton b = startButtons[sp.ordinal()];
+            b.setHighlighted(sp == startPoint);
+            if (b.isVisible() != iAmOwner) {
+                b.setVisible(iAmOwner);
+                relayout = true;
+            }
+        }
+        if (relayout) doLayout();
+
         readyButton.setEnabled(myRole != null);
         readyButton.setHighlighted(myReady);
         readyButton.setText(myReady ? "준비 취소" : "준비");
 
         if (myRole == null) hint = "먼저 카드를 눌러 역할을 고르세요.";
         else if (room.players().size() < GameConfig.MAX_PLAYERS) hint = "함께할 사람을 기다리는 중…";
-        else if (!myReady) hint = "준비를 누르세요. 두 사람 모두 준비하면 시작합니다.";
+        else if (!myReady) hint = startPoint == StartPoint.BEGIN ? "준비를 누르세요. 두 사람 모두 준비하면 시작합니다."
+                : "준비를 누르세요. 두 사람 모두 준비하면 [" + startPoint.label() + "]부터 시작합니다.";
         else hint = "상대가 준비하기를 기다리는 중…";
         repaint();
     }
@@ -284,6 +316,11 @@ public class RoomPanel extends JPanel {
     /** 테스트용 */
     DarkButton passwordClearButton() {
         return pwClearButton;
+    }
+
+    /** 테스트용 */
+    DarkButton startButton(StartPoint sp) {
+        return startButtons[sp.ordinal()];
     }
 
     /** 채팅 한 줄 추가 (서버가 돌려준 것: 내가 보낸 것도 여기로 온다) */
@@ -348,8 +385,20 @@ public class RoomPanel extends JPanel {
         logH = 34 + rows * 20 + 8;
         logY = bottomY - 6 - logH;
 
+        // 채팅 기록 바로 위: 시작 지점 줄 (글자 칸 + 버튼 셋)
+        startH = 38;
+        startY = logY - 6 - startH;
+        startLabelW = 104;
+        int sbGap = 8;
+        int sbW = Math.min(150, (barW - startLabelW - sbGap * 3) / 3);
+        int sbX = barX + startLabelW;
+        for (DarkButton b : startButtons) {
+            b.setBounds(sbX, startY + 3, sbW, startH - 6);
+            sbX += sbW + sbGap;
+        }
+
         int top = Math.max((int) (h * 0.19), m + Math.max(plaqueH, guideH) + 14);
-        int cardH = Math.min((int) (h * 0.62), logY - 12 - top);
+        int cardH = Math.min((int) (h * 0.62), startY - 12 - top);
         int cardW = Math.min((int) (w * 0.245), (int) (cardH * 0.74));
         int cx1 = (int) (w * 0.278), cx2 = (int) (w * 0.732);
         momButton.setBounds(cx1 - cardW / 2, top, cardW, cardH);
@@ -403,8 +452,33 @@ public class RoomPanel extends JPanel {
         ScreenArt.text(g, ScreenArt.ellipsize("너무 오래 머뭇거리면… 인형이 찾아온다.", g.getFontMetrics(), colW - 4),
                 guideX + 14 + colW, m + 24 + 3 * 19, wf, new Color(0xd0606a));
 
+        paintStartRow(g);
         paintChatLog(g);
         g.dispose();
+    }
+
+    /** 시작 지점 줄: 왼쪽에 "시작 지점", 방장이 아니면 그 옆에 방장이 고른 값 (방장은 버튼이 그 위에 그려짐) */
+    private void paintStartRow(Graphics2D g) {
+        boolean owner = startButtons[0].isVisible();
+        int w = owner ? startButtons[startButtons.length - 1].getX() + startButtons[0].getWidth() + 8 - barX : barW;
+        RoundRectangle2D box = new RoundRectangle2D.Double(barX, startY, w, startH, 12, 12);
+        g.setColor(new Color(10, 8, 7, 170));
+        g.fill(box);
+        g.setColor(UiStyle.alpha(ScreenArt.FRAME, 0.55));
+        g.setStroke(new BasicStroke(1f));
+        g.draw(box);
+        Font lf = UiFonts.bold(15);
+        g.setFont(lf);
+        FontMetrics fm = g.getFontMetrics();
+        double base = startY + (startH - fm.getHeight()) / 2.0 + fm.getAscent();
+        ScreenArt.text(g, "시작 지점", barX + 16, base, lf, UiStyle.GOLD);
+        if (!owner) {
+            String v = startPoint.label() + (startPoint == StartPoint.BEGIN ? "" : "부터") + "  ·  방장이 고릅니다";
+            Font vf = UiFonts.plain(15);
+            g.setFont(vf);
+            v = ScreenArt.ellipsize(v, g.getFontMetrics(), barW - startLabelW - 16);
+            ScreenArt.text(g, v, barX + startLabelW, base, vf, ScreenArt.BONE);
+        }
     }
 
     /** 입력칸 위: 상태 안내 한 줄 + 최근 대화 (아래가 최신, 오래되거나 위로 올라갈수록 흐려짐) */

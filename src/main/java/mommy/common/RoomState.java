@@ -9,10 +9,11 @@ import java.util.List;
  * @param name    방 이름
  * @param players  방 안의 플레이어 (0~2명, 들어온 순서). 맨 앞 사람이 방장
  * @param password 방 비밀번호 (빈 문자열 = 비밀번호 없음). ROOM_STATE 는 방 안 사람에게만 간다
+ * @param startPoint 어디서부터 시작할지 (방장이 고름. null 이면 BEGIN)
  *
  * 담당: 팀장(공통 코드)
  */
-public record RoomState(int roomId, String name, List<Player> players, String password) {
+public record RoomState(int roomId, String name, List<Player> players, String password, StartPoint startPoint) {
 
     /**
      * 방 안의 플레이어 한 명.
@@ -28,11 +29,17 @@ public record RoomState(int roomId, String name, List<Player> players, String pa
     public RoomState {
         players = List.copyOf(players);
         password = password == null ? "" : password;
+        startPoint = startPoint == null ? StartPoint.BEGIN : startPoint;
+    }
+
+    /** 처음부터 시작하는 방 */
+    public RoomState(int roomId, String name, List<Player> players, String password) {
+        this(roomId, name, players, password, StartPoint.BEGIN);
     }
 
     /** 비밀번호 없는 방 */
     public RoomState(int roomId, String name, List<Player> players) {
-        this(roomId, name, players, "");
+        this(roomId, name, players, "", StartPoint.BEGIN);
     }
 
     /** 비밀번호가 걸려 있는지 */

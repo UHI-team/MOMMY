@@ -20,6 +20,7 @@ import mommy.client.ui.preview.PreviewData;
 import mommy.common.GameConfig;
 import mommy.common.Role;
 import mommy.common.RoomState;
+import mommy.common.StartPoint;
 
 /**
  * 접속·로비·대기실 화면과 토스트를 그려서 PNG 로 저장하고, 버튼 상태를 확인한다.
@@ -151,6 +152,15 @@ class ScreensRenderTest {
             room.passwordClearButton().doClick();
             assertEquals("password ", actions.calls.get(actions.calls.size() - 1));
 
+            // 시작 지점: 방장은 버튼 셋 (지금 값이 켜짐), 누르면 보낸다
+            assertTrue(room.startButton(StartPoint.BEGIN).isVisible());
+            assertTrue(room.startButton(StartPoint.BEGIN).isHighlighted());
+            room.startButton(StartPoint.ESCAPE).doClick();
+            assertEquals("start ESCAPE", actions.calls.get(actions.calls.size() - 1));
+            room.update(new RoomState(5, "우리끼리만", two, "1234", StartPoint.ESCAPE), 1);
+            assertTrue(room.startButton(StartPoint.ESCAPE).isHighlighted());
+            assertFalse(room.startButton(StartPoint.BEGIN).isHighlighted());
+
             // 방장이 아닌 사람: 칸·버튼 없이 판에 상태만
             RoomPanel guest = new RoomPanel(actions);
             guest.setSize(W, H);
@@ -158,6 +168,8 @@ class ScreensRenderTest {
             assertFalse(guest.passwordField().isVisible());
             assertFalse(guest.passwordSetButton().isVisible());
             assertFalse(guest.passwordClearButton().isVisible());
+            assertFalse(guest.startButton(StartPoint.ESCAPE).isVisible()); // 상대는 글자로만 본다
+            guest.update(new RoomState(5, "우리끼리만", two, "1234", StartPoint.ESCAPE), 2);
             save(UiTestSupport.paint(guest, W, H), "screen_room_password_guest");
         });
     }

@@ -46,13 +46,19 @@ public final class Protocol {
     /** C→S ROOM_JOIN|방번호|비밀번호  (비밀번호 없는 방이면 비워 둔다) */
     public static final String ROOM_JOIN = "ROOM_JOIN";
     /**
-     * S→C ROOM_STATE|방번호|방이름|비밀번호|인원|{playerId|닉네임|역할|준비(1/0)}×인원
+     * S→C ROOM_STATE|방번호|방이름|비밀번호|인원|{playerId|닉네임|역할|준비(1/0)}×인원|시작지점
      * 방 안 사람에게만 가므로 비밀번호를 그대로 보낸다(친구에게 알려 줄 수 있게). 빈 값 = 비밀번호 없음.
      * 플레이어는 들어온 순서이고, 맨 앞 사람이 방장(비밀번호를 걸고 풀 수 있음)이다.
+     * 시작지점(BEGIN / LAST_CLIMB / ESCAPE)은 맨 끝에 붙는다. 없으면 BEGIN 으로 본다(예전 판과 섞여도 안 깨지게).
      */
     public static final String ROOM_STATE = "ROOM_STATE";
     /** C→S ROOM_PASSWORD|비밀번호  (대기실에서 방장만. 빈 값 = 비밀번호 풀기. 바뀌면 ROOM_STATE·로비 ROOM_LIST 가 다시 간다) */
     public static final String ROOM_PASSWORD = "ROOM_PASSWORD";
+    /**
+     * C→S ROOM_START_AT|시작지점  (대기실에서 방장만. BEGIN=처음부터, LAST_CLIMB=마지막 등반 구간부터, ESCAPE=3D 탈출부터.
+     * 바뀌면 ROOM_STATE 가 다시 간다)
+     */
+    public static final String ROOM_START_AT = "ROOM_START_AT";
     /** C→S ROLE|MOM 또는 ROLE|DAD */
     public static final String ROLE = "ROLE";
     /** C→S READY|1 (준비) / READY|0 (준비 취소) */
@@ -227,6 +233,11 @@ public final class Protocol {
         return build(ROOM_PASSWORD, cleanPassword(password));
     }
 
+    /** 대기실에서 방장이 시작 지점을 고른다 */
+    public static String roomStartAt(StartPoint startPoint) {
+        return build(ROOM_START_AT, (startPoint == null ? StartPoint.BEGIN : startPoint).toWire());
+    }
+
     /** 비밀번호 다듬기: '|'·줄바꿈 없애고 앞뒤 공백 빼고 최대 길이로 자름. null 은 "" */
     public static String cleanPassword(String password) {
         return clean(password, GameConfig.ROOM_PASSWORD_MAX);
@@ -320,6 +331,7 @@ public final class Protocol {
               .append(SEPARATOR).append(Role.toWire(p.role()))
               .append(SEPARATOR).append(p.ready() ? "1" : "0");
         }
+        sb.append(SEPARATOR).append(room.startPoint().toWire()); // 맨 끝 (예전 클라이언트는 읽지 않고 넘긴다)
         return sb.toString();
     }
 
@@ -474,7 +486,8 @@ public final class Protocol {
             players.add(new RoomState.Player(m.intArg(base), m.arg(base + 1),
                     Role.parse(m.arg(base + 2)), m.boolArg(base + 3)));
         }
-        return new RoomState(roomId, name, players, password);
+        StartPoint startPoint = StartPoint.parse(m.argOr(4 + n * 4, "")); // 예전 서버면 없음 → BEGIN
+        return new RoomState(roomId, name, players, password, startPoint);
     }
 
     // =================================================================

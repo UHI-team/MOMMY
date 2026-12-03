@@ -12,6 +12,7 @@ import mommy.common.PlayerState;
 import mommy.common.Protocol;
 import mommy.common.Role;
 import mommy.common.SceneId;
+import mommy.common.StartPoint;
 
 /**
  * 클라이언트 한 명을 맡는 스레드 (수업 예제의 UserService 와 같은 역할).
@@ -153,6 +154,7 @@ public class UserService extends Thread {
             case Protocol.ROOM_CREATE -> onRoomCreate(m);
             case Protocol.ROOM_JOIN -> onRoomJoin(m);
             case Protocol.ROOM_PASSWORD -> onRoomPassword(m);
+            case Protocol.ROOM_START_AT -> onRoomStartAt(m);
             case Protocol.LEAVE -> onLeave();
             case Protocol.ROLE -> onRole(m);
             case Protocol.READY -> onReady(m);
@@ -242,6 +244,16 @@ public class UserService extends Thread {
         if (r.setPassword(this, m.argOr(0, ""))) {
             server.sendRoomListToLobby(); // 자물쇠 표시가 바뀜
         }
+    }
+
+    /** ROOM_START_AT|BEGIN/LAST_CLIMB/ESCAPE. 방장만, 대기실에서만 */
+    private void onRoomStartAt(Message m) {
+        Room r = room;
+        if (r == null) {
+            sendError(Protocol.ERR_NOT_IN_ROOM, "방에 들어가 있지 않습니다");
+            return;
+        }
+        r.setStartPoint(this, StartPoint.parse(m.argOr(0, "")));
     }
 
     /** LEAVE (방 나가기). 방에 없으면 무시한다. */

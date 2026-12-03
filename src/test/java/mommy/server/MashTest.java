@@ -20,7 +20,7 @@ import mommy.common.SceneId;
  * 스페이스 연타 테스트 (12주차).
  *   - 인형이 붙잡으면 MASH_START, 두 사람의 MASH 를 합쳐 MASH_PROGRESS
  *   - 5초 안에 채우면 MASH_RESULT|1 + DOLL_GONE|id|PUSHED
- *   - 못 채우면 MASH_RESULT|0 + DOLL_GONE|id|RESET → SCENE_PLAY|PUSHED → 둘 다 SCENE_DONE → RESPAWN|0 → CLIMB_START
+ *   - 못 채우면 MASH_RESULT|0 + DOLL_GONE|id|RESET → SCENE_PLAY|PUSHED → 둘 다 SCENE_DONE → RESPAWN|체크포인트 → CLIMB_START
  *   - 사람마다 초당 14번까지만 센다, 연타 중에는 스토리·끌어올리기를 미룬다, 연타 중 나가기
  *
  * 서버 타이머를 끄고 tick(now) 을 직접 불러 인형을 붙잡게 하고 연타 시간을 끝낸다.
@@ -154,7 +154,7 @@ class MashTest extends ServerTestBase {
     }
 
     @Test
-    void mashFailureSendsBothBackToStartWithoutReplayingStory() throws Exception {
+    void mashFailureSendsBothBackToCheckpointWithoutReplayingStory() throws Exception {
         climbWithPositions();
         a.send(Protocol.checkpoint(1));
         b.send(Protocol.checkpoint(1));
@@ -190,7 +190,7 @@ class MashTest extends ServerTestBase {
         bothDone(SceneId.PUSHED, a, b);
         for (TestClient c : new TestClient[] {a, b}) {
             c.waitFor(Protocol.SCENE_PROGRESS, m -> m.intArg(1) == 2);
-            expectNext("RESPAWN|0", c); // 둘 다 맨 처음으로
+            expectNext("RESPAWN|1", c); // 둘 다 도착한 체크포인트(a=2, b=1 → 1)로 (맨 처음이 아님)
             expectNext(Protocol.CLIMB_START, c);
         }
 
@@ -204,12 +204,10 @@ class MashTest extends ServerTestBase {
         room().tick(caught + 100 * DollTest.IDLE_MS);
         expectNothing(a, b);
 
-        // 도착 기록은 0 으로 돌아가서 다시 도착하면 다시 알린다. 이미 본 스토리 1 은 다시 틀지 않는다.
+        // 도착 기록은 1 로 맞춰졌다: 1 은 다시 알리지 않고, 2 는 다시 도착하면 다시 알린다. 이미 본 스토리 1 은 다시 틀지 않는다.
         a.send(Protocol.checkpoint(1));
-        expectNext("CHECKPOINT|" + a.id + "|1", a, b);
         b.send(Protocol.checkpoint(1));
-        expectNext("CHECKPOINT|" + b.id + "|1", a, b);
-        expectNothing(b, a);
+        expectNothing(a, b);
         a.send(Protocol.checkpoint(2));
         expectNext("CHECKPOINT|" + a.id + "|2", a, b);
     }

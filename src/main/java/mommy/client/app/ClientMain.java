@@ -33,7 +33,8 @@ import mommy.common.Role;
  *   --snap 폴더          단계마다 창 화면을 PNG 로 저장
  *   --snap-every 2000    등반 중 2초마다 화면 저장 (인형 위협·채팅 연출 확인)
  *   --chat 여기!         등반이 시작되면 이 채팅을 한 번 보냄
- *   --no-mash            인형에게 붙잡혀도 연타하지 않음 (실패 → 맨 처음으로 흐름 확인)
+ *   --no-mash            인형에게 붙잡혀도 연타하지 않음 (실패 → 체크포인트로 돌아가는 흐름 확인)
+ *   --start-at ESCAPE    방장이면 준비 전에 시작 지점을 고름 (BEGIN / LAST_CLIMB / ESCAPE)
  *   --test               테스트 모드: 서버 없이 바로 진짜 맵에서 혼자 오르기, 불 환하게(F7 로 켜고 끔). TestMode 참고
  *   --escape-test        3D 탈출 혼자 시험: 서버 없이 바로 3D 건물로 (mommy.client.fps.EscapeTestMode)
  *   --escape-shots 폴더  3D 탈출 화면 여러 곳을 PNG 로 저장하고 끝냄
@@ -53,6 +54,7 @@ public class ClientMain {
         Role role = Role.MOM;
         int sceneMs = 2500;
         boolean autoClimb = false;
+        mommy.common.StartPoint startAt = null;
         int climbStepMs = 2500;
         File snap = null;
         int snapEvery = 0;
@@ -80,6 +82,7 @@ public class ClientMain {
                 case "--snap-every" -> { snapEvery = Integer.parseInt(v); i++; }
                 case "--chat" -> { chat = v; i++; }
                 case "--no-mash" -> noMash = true;
+                case "--start-at" -> { startAt = mommy.common.StartPoint.parse(v); i++; }
                 case "--test" -> testMode = true;
                 case "--escape-test" -> escapeTest = true;
                 case "--escape-shots" -> { escapeShots = new File(v); escapeTest = true; i++; }
@@ -102,7 +105,7 @@ public class ClientMain {
         final int fPort = port;
         final AutoPilot auto = (autoMode == null) ? null
                 : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
-                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash);
+                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash).startAt(startAt);
 
         installInputLog(nick);
         SwingUtilities.invokeLater(() -> {

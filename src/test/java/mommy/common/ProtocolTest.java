@@ -44,6 +44,18 @@ class ProtocolTest {
     }
 
     @Test
+    void roomStateCarriesStartPointAndOldFormatMeansBegin() {
+        RoomState room = new RoomState(5, "뒷부분 방", List.of(new RoomState.Player(1, "허윤", Role.MOM, false)),
+                "", StartPoint.ESCAPE);
+        assertEquals(StartPoint.ESCAPE, Protocol.parseRoomState(Message.parse(Protocol.roomState(room))).startPoint());
+        // 예전 서버가 보낸 ROOM_STATE (끝에 시작 지점 없음) → 처음부터
+        RoomState old = Protocol.parseRoomState(Message.parse("ROOM_STATE|5|방||1|1|허윤|MOM|0"));
+        assertEquals(StartPoint.BEGIN, old.startPoint());
+        assertEquals("ROOM_START_AT|LAST_CLIMB", Protocol.roomStartAt(StartPoint.LAST_CLIMB));
+        assertNull(StartPoint.parse("SOMEWHERE"));
+    }
+
+    @Test
     void roomListRoundTrip() {
         List<RoomSummary> rooms = List.of(new RoomSummary(1, "A", 1, false), new RoomSummary(2, "B", 2, true));
         List<RoomSummary> back = Protocol.parseRoomList(Message.parse(Protocol.roomList(rooms)));

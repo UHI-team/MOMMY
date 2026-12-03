@@ -37,6 +37,10 @@ public interface UserActions {
     default void setRoomPassword(String password) {
     }
 
+    /** 대기실에서 방장이 시작 지점 버튼 (처음부터 / 마지막 등반 / 3D 탈출) */
+    default void setStartPoint(mommy.common.StartPoint startPoint) {
+    }
+
     /** 대기실의 [나가기] */
     void leaveRoom();
 

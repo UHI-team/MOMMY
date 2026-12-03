@@ -14,6 +14,7 @@ import mommy.common.Role;
 import mommy.common.RoomState;
 import mommy.common.RoomSummary;
 import mommy.common.SceneId;
+import mommy.common.StartPoint;
 
 /**
  * 방 하나. 대기실(입장·역할·준비)과 게임 진행(컷신 동기화 → 등반 → 엔딩)을 함께 맡는다.
@@ -24,7 +25,7 @@ import mommy.common.SceneId;
  *   CLIMBING ─둘 다 정상─▶ SUMMIT (큰 망치로 자기 항아리 깨기, SummitPhase)
  *   SUMMIT ─둘 다 깸─▶ CUTSCENE(DOOR) ─▶ ESCAPE (3D 1인칭 탈출, EscapePhase)
  *   ESCAPE ─탈출─▶ CLEAR ▶ CUTSCENE(ENDING) ─▶ GAME_OVER ▶ WAITING          (대개편: EPILOGUE 없앰)
- *   (12주차) CLIMBING ─연타 실패─▶ CUTSCENE(PUSHED) ─▶ RESPAWN|0 ▶ CLIMBING
+ *   (12주차) CLIMBING ─연타 실패─▶ CUTSCENE(PUSHED) ─▶ RESPAWN|체크포인트 ▶ CLIMBING
  *   (12주차) CLIMBING ─FALL_OUT─▶ GAMEOVER(3초) ─▶ RESPAWN|cp ▶ CLIMBING
  *
  * 동시성:
@@ -126,6 +127,8 @@ public class Room {
     private boolean closed;
     /** 방 비밀번호. 빈 문자열이면 누구나 들어올 수 있다. 방장(맨 앞 사람)만 대기실에서 바꾼다 */
     private String password = "";
+    /** 어디서부터 시작할지 (방장만 대기실에서 고름). 게임이 끝나 대기실로 돌아와도 그대로 남는다 */
+    private StartPoint startPoint = StartPoint.BEGIN;
 
     // ---- 게임 진행 ----
     private Phase phase = Phase.WAITING;
@@ -208,7 +211,7 @@ public class Room {
         for (RoomPlayer p : players) {
             list.add(p.toWire());
         }
-        return new RoomState(id, name, list, password);
+        return new RoomState(id, name, list, password, startPoint);
     }
 
     // ==================================================================
@@ -313,6 +316,34 @@ public class Room {
         return wasLocked != !next.isEmpty();
     }
 
+    /**
+     * ROOM_START_AT. 대기실에서 방장(맨 앞 사람)만 시작 지점을 고른다 (처음부터 / 마지막 등반 / 3D 탈출).
+     * 바뀌면 방 안 모두에게 ROOM_STATE (상대도 어디서 시작하는지 본다).
+     */
+    public synchronized void setStartPoint(UserService user, StartPoint next) {
+        RoomPlayer me = find(user);
+        if (me == null) {
+            return;
+        }
+        if (next == null) {
+            user.sendError(Protocol.ERR_BAD_REQUEST, "시작 지점은 BEGIN / LAST_CLIMB / ESCAPE 중 하나입니다");
+            return;
+        }
+        if (phase != Phase.WAITING) {
+            user.sendError(Protocol.ERR_ROOM_PLAYING, "게임 중에는 시작 지점을 바꿀 수 없습니다");
+            return;
+        }
+        if (players.get(0) != me) {
+            user.sendError(Protocol.ERR_NOT_ROOM_OWNER, "방장만 시작 지점을 고를 수 있습니다");
+            return;
+        }
+        if (startPoint != next) {
+            startPoint = next;
+            log(user.label() + " 시작 지점: " + next.label());
+        }
+        sendRoomState();
+    }
+
     // ==================================================================
     // 대기실: 역할, 준비
     // ==================================================================
@@ -379,9 +410,14 @@ public class Room {
     // 게임 진행 (상태 기계)
     // ==================================================================
 
-    /** START → SCENE_PLAY|PROLOGUE */
+    /**
+     * START 다음은 방장이 고른 시작 지점에 따라 다르다.
+     *   - BEGIN      : SCENE_PLAY|PROLOGUE (처음부터)
+     *   - LAST_CLIMB : 컷신 없이 RESPAWN|마지막체크포인트 → CLIMB_START (본 것으로 치고 스토리도 건너뜀)
+     *   - ESCAPE     : 컷신·등반·정상 없이 바로 ESCAPE_START (3D 탈출)
+     */
     private void startGame() {
-        log("게임 시작");
+        log("게임 시작 (" + startPoint.label() + ")");
         for (RoomPlayer p : players) {
             p.resetForGame();
         }
@@ -398,7 +434,20 @@ public class Room {
         escape = null;
         stateCount = 0;
         sendAll(Protocol.start(id));
-        playScene(SceneId.PROLOGUE);
+        switch (startPoint) {
+            case BEGIN -> playScene(SceneId.PROLOGUE);
+            case LAST_CLIMB -> {
+                int last = GameConfig.STORY_CHECKPOINTS; // 정상 바로 아래 체크포인트
+                lastStoryPlayed = last;                  // 그 아래 스토리는 본 것으로 친다
+                respawn(last);                           // 둘 다 그 체크포인트 위로 (RESPAWN|last)
+                startClimb(now());
+            }
+            case ESCAPE -> {
+                climbStartedAt = now(); // CLEAR 시간은 탈출 시작부터 잰다
+                cleared = true;         // 늦게 온 CHECKPOINT 는 받지 않는다
+                startEscape();
+            }
+        }
     }
 
     /**
@@ -458,8 +507,8 @@ public class Room {
             case PROLOGUE -> playScene(SceneId.PIZZERIA);
             case PIZZERIA -> playScene(SceneId.FALL);
             case FALL, STORY_1, STORY_2, STORY_3 -> startClimb(now());
-            case PUSHED -> { // 인형에게 떠밀림 → 둘 다 맨 처음부터
-                respawn(0);
+            case PUSHED -> { // 인형에게 떠밀림 → 떨어졌을 때처럼 둘 다 도착한 마지막 체크포인트에서 다시
+                respawn(GameRules.section(lowestCheckpoint()));
                 startClimb(now());
             }
             case DOOR -> startEscape();      // 대개편: 문이 닫힘 → 3D 탈출
@@ -848,7 +897,7 @@ public class Room {
         checkClimbProgress();
     }
 
-    /** 제한 시간 안에 못 채움 → MASH_RESULT|0, 모든 인형 DOLL_GONE|id|RESET, SCENE_PLAY|PUSHED (그 뒤 RESPAWN|0) */
+    /** 제한 시간 안에 못 채움 → MASH_RESULT|0, 모든 인형 DOLL_GONE|id|RESET, SCENE_PLAY|PUSHED (그 뒤 RESPAWN|두 사람이 모두 도착한 체크포인트) */
     private void mashFailed(long now) {
         log("연타 실패 " + mashSummary() + " → 인형이 둘을 맨 아래로 밀어 떨어뜨림");
         sendAll(Protocol.mashResult(false));

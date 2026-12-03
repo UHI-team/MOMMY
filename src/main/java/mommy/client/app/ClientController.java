@@ -204,6 +204,13 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     @Override
+    public void setStartPoint(mommy.common.StartPoint startPoint) {
+        if (startPoint == null) return;
+        uiLog("시작 지점: " + startPoint.label());
+        net.setStartPoint(startPoint);
+    }
+
+    @Override
     public void leaveRoom() {
         net.leaveRoom();
         endGameLocally();

@@ -36,11 +36,12 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 | ROOM_LIST | S→C | `ROOM_LIST\|방개수\|{방번호\|방이름\|인원\|진행중\|비밀번호있음}…` | `ROOM_LIST\|2\|1\|허윤의 방\|1\|0\|1\|2\|테스트\|2\|1\|0` | 로비 목록 갱신. 서버는 방이 바뀔 때마다(비밀번호를 걸거나 풀 때 포함) 로비에 있는 사람 모두에게 보냄. 비밀번호 글자는 보내지 않고 걸렸는지(1/0)만 보냄 → 자물쇠 표시 |
 | ROOM_CREATE | C→S | `ROOM_CREATE\|방이름\|비밀번호` | `ROOM_CREATE\|허윤의 방\|1234` | 서버: 방 만들고 만든 사람 입장 → ROOM_STATE. 비밀번호가 비면(`ROOM_CREATE\|허윤의 방\|`) 누구나 들어올 수 있는 방. 최대 12자 |
 | ROOM_JOIN | C→S | `ROOM_JOIN\|방번호\|비밀번호` | `ROOM_JOIN\|1\|1234` | 서버: 없음 → 진행 중 → 꽉 참 → 비밀번호 순서로 확인 → ROOM_STATE 또는 ERROR. 비밀번호 없는 방이면 비워 둠 |
-| ROOM_STATE | S→C | `ROOM_STATE\|방번호\|방이름\|비밀번호\|인원\|{playerId\|닉네임\|역할\|준비}…` | `ROOM_STATE\|1\|허윤의 방\|1234\|2\|1\|허윤\|MOM\|1\|2\|이성수\|NONE\|0` | 대기실 갱신. 상대가 고른 역할 버튼 비활성화. 플레이어는 들어온 순서이고 맨 앞이 방장. 방 안 사람에게만 가므로 비밀번호를 그대로 보냄(빈 값 = 없음) |
+| ROOM_STATE | S→C | `ROOM_STATE\|방번호\|방이름\|비밀번호\|인원\|{playerId\|닉네임\|역할\|준비}…\|시작지점` | `ROOM_STATE\|1\|허윤의 방\|1234\|2\|1\|허윤\|MOM\|1\|2\|이성수\|NONE\|0\|BEGIN` | 대기실 갱신. 상대가 고른 역할 버튼 비활성화. 플레이어는 들어온 순서이고 맨 앞이 방장. 방 안 사람에게만 가므로 비밀번호를 그대로 보냄(빈 값 = 없음). 맨 끝 시작지점이 없으면 BEGIN 으로 봄 |
 | ROOM_PASSWORD | C→S | `ROOM_PASSWORD\|비밀번호` | `ROOM_PASSWORD\|5678` / `ROOM_PASSWORD\|` | 서버: 대기실에서 방장만. 걸기·바꾸기, 빈 값이면 풀기 → 방에 ROOM_STATE, 걸림/풀림이 바뀌면 로비에 ROOM_LIST. 방장이 아니면 ERROR NOT_ROOM_OWNER, 게임 중이면 ERROR ROOM_PLAYING |
+| ROOM_START_AT | C→S | `ROOM_START_AT\|시작지점` | `ROOM_START_AT\|ESCAPE` | 서버: 대기실에서 방장만. `BEGIN`(처음부터) / `LAST_CLIMB`(마지막 등반 구간부터) / `ESCAPE`(3D 탈출부터) → 방에 ROOM_STATE. 방장이 아니면 ERROR NOT_ROOM_OWNER, 게임 중이면 ERROR ROOM_PLAYING, 모르는 값이면 ERROR BAD_REQUEST. 끝나고 대기실로 돌아와도 값은 남음 |
 | ROLE | C→S | `ROLE\|MOM` / `ROLE\|DAD` | `ROLE\|DAD` | 서버: 상대가 이미 골랐으면 ERROR ROLE_TAKEN, 아니면 ROOM_STATE. 준비 상태면 준비가 풀림 |
 | READY | C→S | `READY\|1` / `READY\|0` | `READY\|1` | 서버: 역할이 없으면 ERROR ROLE_REQUIRED. 두 명 모두 준비 → START |
-| START | S→C | `START\|방번호` | `START\|1` | 클라이언트: 게임 준비(물리 월드 생성). 곧 SCENE_PLAY 가 옴 |
+| START | S→C | `START\|방번호` | `START\|1` | 클라이언트: 게임 준비(물리 월드 생성). 다음은 시작 지점에 따라: BEGIN → SCENE_PLAY\|PROLOGUE, LAST_CLIMB → RESPAWN\|3 → CLIMB_START (컷신·스토리 없이), ESCAPE → ESCAPE_START (바로 3D 탈출) |
 | LEAVE | C→S | `LEAVE` | `LEAVE` | 서버: 방에서 뺌. 게임 중이었으면 게임 끝 |
 | LEAVE | S→C | `LEAVE\|playerId\|닉네임` | `LEAVE\|2\|이성수` | 상대가 나갔거나 끊김. 게임 중이면 대기실로. 뒤이어 ROOM_STATE |
 
@@ -156,12 +157,12 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 | MASH_START | S→C | `MASH_START\|인형id\|잡힌playerId\|필요\|제한ms` | `MASH_START\|3\|2\|60\|5000` | 인형이 닿음 → 두 화면에 점프스케어(`CATCH_SCARE_MS` 1.6초, 이 동안 MASH 는 세지 않음) → 게이지. 제한 시간은 점프스케어 뒤부터. 필요 = 붙잡은 인형의 구간별 30 · 45 · 60 · 75 (대개편, `GameConfig.MASH_REQUIRED_BY_SECTION`) |
 | MASH | C→S | `MASH` | `MASH` | 스페이스 한 번. 서버는 사람마다 초당 14번까지만 센다 |
 | MASH_PROGRESS | S→C | `MASH_PROGRESS\|지금\|필요` | `MASH_PROGRESS\|17\|60` | 두 사람 합 |
-| MASH_RESULT | S→C | `MASH_RESULT\|1/0` | `MASH_RESULT\|0` | 성공: DOLL_GONE PUSHED. 실패: `SCENE_PLAY\|PUSHED` → 둘 다 다 보면 `RESPAWN\|0` → `CLIMB_START` |
+| MASH_RESULT | S→C | `MASH_RESULT\|1/0` | `MASH_RESULT\|0` | 성공: DOLL_GONE PUSHED. 실패: `SCENE_PLAY\|PUSHED` → 둘 다 다 보면 `RESPAWN\|체크포인트`(두 사람이 모두 도착한 마지막 체크포인트, 떨어졌을 때와 같음) → `CLIMB_START` |
 | FALL_OUT | C→S | `FALL_OUT\|세이브포인트` | `FALL_OUT\|2` | 어려운 구간에서 떨어져 세이브 포인트 아래로 감(클라이언트가 자기 물리로 판정) |
 | FALL_GAMEOVER | S→C | `FALL_GAMEOVER\|떨어진playerId\|되돌아갈체크포인트` | `FALL_GAMEOVER\|1\|2` | 게임오버 화면 3초 → `RESPAWN` → `CLIMB_START` |
 | RESPAWN | S→C | `RESPAWN\|체크포인트` | `RESPAWN\|0` | 둘 다 그 세이브 포인트 위로(0 = 맨 처음). 도착 기록·장치·인형 초기화 |
 
-새 장면: `SCENE_PLAY|PUSHED` (인형이 다시 낭떠러지 맨 아래로 밀어 떨어뜨림).
+새 장면: `SCENE_PLAY|PUSHED` (인형이 항아리를 밀어 떨어뜨림). 끝나면 두 사람이 모두 도착한 마지막 체크포인트에서 다시 오른다.
 
 규칙
 
@@ -180,7 +181,7 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
   - 같은 사람을 쫓는 두 번째 인형은 그 사람보다 **위로 6 m, 옆으로 5 m**(맵 가운데 쪽)에서 나타난다 — 위로 도망쳐도 마주친다. 한 사람만 남았으면(상대가 정상) 그 사람에게 모두.
   - 한 마리가 붙잡으면 연타 동안 **다른 인형은 제자리에서 기다린다**(위치 DOLL 은 계속 보냄). 연타 성공 → 잡힌 사람을 쫓던 인형만 `DOLL_GONE|id|PUSHED`, 다른 사람을 쫓던 인형은 다시 쫓는다. 연타 실패 → 모든 인형 `DOLL_GONE|id|RESET` → PUSHED.
   - 14 m 넘게 멀어진 인형은 그 인형만 `ESCAPED`. 모든 인형이 사라진 때부터 쉬는 시간을 잰다. 스토리 컷신·게임오버·나가기는 모든 인형을 치운다.
-- **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다(30 → 75). 마지막 구간 75번은 한 사람 한계(초당 14번 × 5초 = 70)보다 많아 **둘이 같이 쳐야** 한다. 실패하면 **둘 다 맨 처음으로**(이야기 컷신은 다시 보여 주지 않음).
+- **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다(30 → 75). 마지막 구간 75번은 한 사람 한계(초당 14번 × 5초 = 70)보다 많아 **둘이 같이 쳐야** 한다. 실패하면 떨어졌을 때처럼 **둘 다 도착한 마지막 체크포인트로**(이야기 컷신은 다시 보여 주지 않음).
 - **협동 장치**: 문(GATE)은 버튼을 망치로 누르고 있는 동안 열린다. 승강판(LIFT)·다리(BRIDGE)는 발판에 올라서 있는 동안 내려오거나 펼쳐진다. 한 사람이 눌러 줘야 다른 사람이 지나가는 자리를 구간마다 둔다.
 - **끌어올려주기**(12주차 후반, 사용자 의견: 순간이동 대신 망치로 잡아 끌어올리기): 위 사람이 E 로 망치를 평소보다 길게(1.35배) 내밀면 둘에게 `HELP_STATE|위|아래|OFFER|`. 아래 사람이 손을 그 망치 머리에 대고 F 를 누르면 서버가 거리를 보고 `HOLD` → 아래 사람은 망치 머리에 매달려 따라가고, 위 사람이 마우스로 망치를 들어 자기 쪽으로 끌어온다. 놓기·시간 끝·벌어짐·인형·게임오버·컷신·정상이면 `NONE|이유`. `HELP_RESULT`(순간이동)와 S→C `HELP_REQ` 는 더 보내지 않는다. 메시지 순서(방 락 안에서 보내서 두 사람이 같은 순서로 받음): `NONE|인형` → `MASH_START`, `DOLL_GONE`(있으면) → `NONE|게임오버` → `FALL_GAMEOVER`, `NONE|컷신` → `SCENE_PLAY`, `CHECKPOINT|id|4` → `NONE|정상`, 상대의 `STATE` 중계 → `NONE|놓침`. 잡기에 실패한 F 는 누른 사람에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (1.9 m)`.
 

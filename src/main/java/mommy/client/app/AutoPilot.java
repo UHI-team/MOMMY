@@ -117,6 +117,16 @@ public class AutoPilot {
         }
     }
 
+    /** 방장일 때 준비 전에 고를 시작 지점 (null 이면 안 고름) */
+    private mommy.common.StartPoint startAt;
+    private boolean startAtSent;
+
+    /** 방장이면 준비 전에 이 시작 지점을 고른다 (--start-at) */
+    public AutoPilot startAt(mommy.common.StartPoint sp) {
+        this.startAt = sp;
+        return this;
+    }
+
     /** 첫 등반이 시작되면 이 채팅을 한 번 보낸다 (null 이면 안 함) */
     public AutoPilot chatOnClimb(String text) {
         this.chatText = text;
@@ -177,6 +187,13 @@ public class AutoPilot {
         if (gameStarted) return; // 한 판만 자동으로
         RoomState.Player me = room.find(c.myId());
         if (me == null) return;
+        if (startAt != null && room.isOwner(me.playerId()) && room.startPoint() != startAt) {
+            if (!startAtSent) { // 방장: 먼저 시작 지점을 고르고, 바뀐 ROOM_STATE 가 오면 이어서 역할·준비
+                startAtSent = true;
+                later(300, () -> c.setStartPoint(startAt));
+            }
+            return;
+        }
         if (me.role() == null) {
             Role r = wantRole;
             if (room.isRoleTakenByOther(r, me.playerId())) r = r.other();

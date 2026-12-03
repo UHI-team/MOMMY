@@ -109,7 +109,7 @@
    │
    ├─ 둘 다 체크포인트 k ─▶ CUTSCENE: STORY_k ─둘 다 DONE─▶ CLIMB_START ─▶ CLIMBING
    │
-   ├─ (12주차) 연타 실패 ─▶ CUTSCENE: PUSHED ─둘 다 DONE─▶ RESPAWN|0 ─▶ CLIMB_START ─▶ CLIMBING
+   ├─ (12주차) 연타 실패 ─▶ CUTSCENE: PUSHED ─둘 다 DONE─▶ RESPAWN|체크포인트 ─▶ CLIMB_START ─▶ CLIMBING
    │
    ├─ (12주차) FALL_OUT ─▶ GAMEOVER (FALL_GAMEOVER, 3초) ─타이머─▶ RESPAWN|cp ─▶ CLIMB_START ─▶ CLIMBING
    │
@@ -139,7 +139,7 @@
 - 그게 정상(4)이면 정상 단계(SUMMIT_START). (대개편 전에는 CLEAR)
 - 아니면 `min(낮은 쪽, 3)`이 이미 본 스토리보다 높을 때 그 스토리 하나만 튼다. 예: A가 2, B가 곧바로 2 → STORY_2만 재생하고 STORY_1은 본 것으로 친다.
 - `GameConfig.CHECKPOINT_STORY_ENABLED`가 false면 스토리 없이 정상만 본다.
-- (12주차) 연타 중에는 도착을 기록·알리기만 하고 스토리·정상 판정은 **연타가 성공으로 끝난 뒤** 한다(실패하면 어차피 맨 처음으로).
+- (12주차) 연타 중에는 도착을 기록·알리기만 하고 스토리·정상 판정은 **연타가 성공으로 끝난 뒤** 한다(실패하면 어차피 체크포인트로 돌아간다).
 - (12주차) 게임오버 화면·PUSHED 컷신 중에 늦게 온 CHECKPOINT는 버린다. 곧 RESPAWN이 도착 기록을 덮어쓰기 때문이다.
 - (12주차) RESPAWN 뒤 다시 도착해도 **이미 본 스토리는 다시 틀지 않는다**(`lastStoryPlayed`는 그대로).
 
@@ -239,7 +239,7 @@
 1. 붙잡히면 `MASH_START|인형id|잡힌사람|필요|5000`을 둘에게. 연타 시작 시각을 기억한다.
 2. `MASH`는 **연타 중에만** 센다. 사람마다 `MashLimiter`가 "최근 1초 안에 14번"까지만 세고 넘는 것은 버린다(매크로·키 반복 방지). 셀 때마다 두 사람 합을 `MASH_PROGRESS|지금|필요`로 둘에게 보낸다(많아야 초당 2×14 = 28번이라 묶지 않음).
 3. 5초 안에 필요 횟수를 채우면 바로 `MASH_RESULT|1`, `DOLL_GONE|id|PUSHED`, 쿨다운 시작. 연타 중에 미뤄 둔 스토리·CLEAR 판정을 이때 한다.
-4. 5초가 지나면(타이머) `MASH_RESULT|0`, `DOLL_GONE|id|RESET`, `SCENE_PLAY|PUSHED` → 둘 다 `SCENE_DONE|PUSHED` → `RESPAWN|0` → `CLIMB_START`(+ DEVICE 전부). 둘 다 **맨 처음**으로 가지만 본 스토리는 다시 안 틀고, 클리어 시간은 계속 센다.
+4. 5초가 지나면(타이머) `MASH_RESULT|0`, `DOLL_GONE|id|RESET`, `SCENE_PLAY|PUSHED` → 둘 다 `SCENE_DONE|PUSHED` → `RESPAWN|cp` → `CLIMB_START`(+ DEVICE 전부). cp 는 떨어졌을 때와 같이 **두 사람이 모두 도착한 마지막 체크포인트**(처음엔 0). 본 스토리는 다시 안 틀고, 클리어 시간은 계속 센다.
 - 연타 중에도 STATE 중계는 계속된다(인형이 붙잡은 사람을 따라다님). 끌어올려주기는 `HELP_INVALID`.
 - 결과가 난 뒤 늦게 온 MASH, 연타가 아닐 때 온 MASH는 조용히 버린다. 로그에는 결과 때 `(24/24, 허윤 12번, 이성수 12번)`처럼 사람별 횟수와 버린 수를 남긴다.
 
@@ -326,7 +326,7 @@
 | `HelpTest` | (12주차 후반) 서버 타이머를 끄고: E → OFFER, 먼 F → 나에게만 ERROR(거리 표시)·OFFER 유지, 1.2m F → HOLD, 매달린 중 STATE 중계, F 다시 → `NONE\|놓음`, E 다시 → `거둠`·`놓음`, 둘이 동시에 내밀기·helper 의 F 거절, 컷신 중 거절·위치 몰라도 내밀기·높이 거리 조건 없음·정상 도착 뒤 거절, 12초 `시간 끝`, 잡은 뒤 15초 `오래 매달림`, 2.5m 넘게 벌어짐 `놓침`, 인형이 붙잡음 `인형`(DOLL → NONE → MASH_START), 떨어짐 `게임오버`, 스토리 `컷신`, 정상 `정상`, 나감 `나감` |
 | `DeviceTest` | (12주차) SWITCH → DEVICE: 둘 중 하나·둘 다·떼기, 장치마다 따로, 컷신 중 뗀 것 반영, CLIMB_START 뒤 전부 다시 보내기, RESPAWN 뒤 모두 꺼짐, 게임오버 중 무시, 빈·긴 id 거절, 방 밖·대기실 무시 |
 | `DollTest` | (12주차) 서버 타이머를 끄고 `Room.tick(미래 시각)`을 직접 불러: 45초 뒤 더 낮은 사람 8m 아래에 등장, 1m 상승 리셋·작은 움직임 무시, 정상 도착자 제외, 구간별 종류·빠르기·필요 연타(SLICE·1.4m/s·44), 지형 무시 직선 이동(대각선 0.54/0.72), 0.9m 안 → MASH_START, 연타 중 붙어 다님, 14m → ESCAPED 뒤 쿨다운 20초, 스토리 시작 → ESCAPED·컷신 중 정지·재개 시 리셋, 목표 정상 → ESCAPED |
-| `MashTest` | (12주차) 두 사람 합으로 성공 → MASH_RESULT\|1·DOLL_GONE\|PUSHED, 사람마다 초당 14번 제한(30번 보내면 14번만), 실패 → PUSHED → RESPAWN\|0 → CLIMB_START·도착 기록 0·본 스토리 안 틈·위치 다시 받기, 연타 중 스토리 미룸, 연타 중 끌어올리기 거절, RESPAWN 뒤 위치 모를 때 잡기 거절, 연타 밖 MASH 무시, 연타 중 나가기 → DOLL_GONE\|RESET·LEAVE·다시 시작 |
+| `MashTest` | (12주차) 두 사람 합으로 성공 → MASH_RESULT\|1·DOLL_GONE\|PUSHED, 사람마다 초당 14번 제한(30번 보내면 14번만), 실패 → PUSHED → RESPAWN\|둘 다 도착한 체크포인트 → CLIMB_START·도착 기록 0·본 스토리 안 틈·위치 다시 받기, 연타 중 스토리 미룸, 연타 중 끌어올리기 거절, RESPAWN 뒤 위치 모를 때 잡기 거절, 연타 밖 MASH 무시, 연타 중 나가기 → DOLL_GONE\|RESET·LEAVE·다시 시작 |
 | `FallOutTest` | (12주차) FALL_OUT → FALL_GAMEOVER\|id\|min(도착) → 3초 → RESPAWN\|cp → CLIMB_START, 본 스토리 안 틈·안 본 스토리는 틈, 게임오버 중 FALL_OUT·MASH·SWITCH·CHECKPOINT·STATE 무시, 연타 중 떨어짐 → DOLL_GONE\|RESET(결과 없음), 클리어 시간 계속(대개편: 정상·DOOR·탈출을 거쳐 CLEAR 까지), 컷신 중·정상 도착자 FALL_OUT 무시, 게임오버 중 끊김 |
 | `DollRealTimerTest` | 정체 시간 1초 서버에서 실제 타이머(0.1초)로 DOLL이 두 사람에게 오고 위로 다가오는지 |
 | `DollMoveTest` | `Doll.chase` 직선 이동·지나치지 않음, `MashLimiter` 1초 창(15번째 버림, 1초 지나면 다시 셈) |
@@ -343,7 +343,7 @@
 4. **판정은 서버가 한다.** 끌어올려주기는 잡을 때(F) 서버가 가진 최신 위치로 "아래 사람 손이 위 사람 망치 머리에 닿았나"를 보고, 매달린 동안에도 STATE 마다 벌어졌는지 본다. 결과는 `HELP_STATE` 하나로 두 사람에게 같은 순서로 알린다. 박사의 인형도 서버 타이머가 두 사람의 최고 높이를 보고 내보내고, **위치도 서버가 움직여서**(0.1초마다 DOLL) 두 화면의 인형이 같은 곳에 있다.
 5. **동시성.** 방마다 `synchronized`, 사람마다 송신 `synchronized`, 락 순서는 서버 → 방 → 송신 하나뿐이라 데드락이 없다. 방 락 안에서 보내서 두 사람이 받는 메시지 순서가 같다(예: `MASH_RESULT|0` → `DOLL_GONE|RESET` → `SCENE_PLAY|PUSHED`가 끼어들기 없이).
 6. **(12주차) 협동은 서버가 합친다.** 장치는 "둘 중 하나라도 누르면 켜짐", 연타는 "두 사람 합". 사람별 기록(`pressing`, `MashLimiter`)을 서버가 가지고 합친 결과만 보낸다. 연타는 매크로를 막으려고 사람마다 초당 14번까지만 센다.
-7. **(12주차) 되돌아가기는 한 곳에서.** 연타 실패(맨 처음)와 떨어짐(둘 다 도착한 가장 높은 곳)은 모두 `respawn(cp)` 하나로 처리한다. 도착 기록·위치·장치·인형을 지우고, 본 스토리와 클리어 시간은 남긴다.
+7. **(12주차) 되돌아가기는 한 곳에서.** 연타 실패와 떨어짐은 둘 다 "두 사람이 모두 도착한 가장 높은 체크포인트"로 가고, 모두 `respawn(cp)` 하나로 처리한다. 도착 기록·위치·장치·인형을 지우고, 본 스토리와 클리어 시간은 남긴다.
 
 ## 9. 알려진 한계
 

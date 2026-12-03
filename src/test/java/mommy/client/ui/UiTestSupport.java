@@ -139,6 +139,11 @@ final class UiTestSupport {
         }
 
         @Override
+        public void setStartPoint(mommy.common.StartPoint startPoint) {
+            calls.add("start " + startPoint);
+        }
+
+        @Override
         public void leaveRoom() {
             calls.add("leave");
         }
