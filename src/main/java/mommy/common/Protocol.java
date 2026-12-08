@@ -556,6 +556,11 @@ public final class Protocol {
     public static final String KEY_PICK = "KEY_PICK";
     /** S→C KEY_STATE|들고있는playerId|열쇠번호  (0 = 제자리, -1 = 출구 문 자물쇠에 꽂힘. 번호가 없으면 0번) */
     public static final String KEY_STATE = "KEY_STATE";
+    /**
+     * S→C KEY_MOVE|열쇠번호|새자리  (제자리에 놓인 열쇠가 같은 층의 다른 자리로 옮겨짐. 새자리 = EscapeMap.keySpots 번호.
+     * 잡혀서 돌아갈 때, 그리고 아무도 근처에 없을 때 EscapeRules.KEY_SHUFFLE_MS 마다. 예전 클라이언트는 무시한다)
+     */
+    public static final String KEY_MOVE = "KEY_MOVE";
     /** C→S DOOR_OPEN  (열쇠 든 사람이 출구 문 앞에서 E → 든 열쇠를 자물쇠에 꽂는다. 둘 다 꽂히면 문이 열림) */
     public static final String DOOR_OPEN = "DOOR_OPEN";
     /** S→C EXIT_STATE|열림(1/0) */
@@ -612,6 +617,11 @@ public final class Protocol {
     /** S→C KEY_STATE|들고있는playerId|열쇠번호 (0 = 제자리, -1 = 자물쇠에 꽂힘) */
     public static String keyState(int holderPlayerId, int keyIndex) {
         return build(KEY_STATE, holderPlayerId, keyIndex);
+    }
+
+    /** S→C KEY_MOVE|열쇠번호|새자리 */
+    public static String keyMove(int keyIndex, int spot) {
+        return build(KEY_MOVE, keyIndex, spot);
     }
 
     /** C→S DOOR_OPEN */

@@ -30,7 +30,7 @@ COMMON=(--type app-image --name MOMMY --app-version "$VERSION" --vendor UHI
         --description "MOMMY - 2인 협동 공포 등반 게임"
         --input "$WORK/lib" --main-jar "$MAIN_JAR" --main-class mommy.client.app.ClientMain
         --add-modules "$MODULES" --jlink-options "--strip-debug --no-man-pages --no-header-files --include-locales=en,ko"
-        --java-options "-Dfile.encoding=UTF-8" --dest "$WORK/out")
+        --java-options "-Dfile.encoding=UTF-8" --java-options "--enable-native-access=ALL-UNNAMED" --dest "$WORK/out")
 
 case "$(uname -s)" in
   Darwin)

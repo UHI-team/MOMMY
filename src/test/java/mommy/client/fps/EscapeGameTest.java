@@ -78,10 +78,10 @@ class EscapeGameTest {
     @Test
     void walkForwardFollowsYawAndRunIsFaster() {
         game.addLook(90, 0); // 동쪽을 봄
-        step(1);
+        step(12);            // 시선은 몇 프레임에 걸쳐 부드럽게 들어간다 (EscapeGame.LOOK_SMOOTH_S)
         assertEquals(90, game.me().yaw(), 1e-9);
         game.addLook(-90, 0); // 다시 북쪽 (로비 → 홀 가운데 길은 비어 있다)
-        step(1);
+        step(12);
         game.setMoveKeys(true, false, false, false, false);
         double z0 = game.me().z();
         step(60);
@@ -99,9 +99,19 @@ class EscapeGameTest {
     }
 
     @Test
+    void mouseLookIsSpreadOverFramesButArrivesQuickly() {
+        game.addLook(30, 0);
+        step(1);
+        double first = game.me().yaw();
+        assertTrue(first > 15 && first < 30, "첫 프레임에 대부분: " + first);
+        step(5);
+        assertEquals(30, game.me().yaw(), 0.05, "0.1초 안에 다 들어간다");
+    }
+
+    @Test
     void pitchIsClampedAndYawWraps() {
         game.addLook(200, 500);
-        step(1);
+        step(12);
         assertEquals(EscapeRules.PITCH_LIMIT, game.me().pitch(), 1e-9);
         assertEquals(-160, game.me().yaw(), 1e-9);
     }

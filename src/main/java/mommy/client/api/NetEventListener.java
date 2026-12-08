@@ -161,6 +161,10 @@ public interface NetEventListener {
         if (keyIndex == 0) onKeyState(holderPlayerId);
     }
 
+    /** KEY_MOVE|열쇠번호|새자리 (놓인 열쇠가 같은 층의 다른 자리로 옮겨짐) */
+    default void onKeyMove(int keyIndex, int spot) {
+    }
+
     /** EXIT_STATE|1/0 */
     default void onExitState(boolean open) {
     }

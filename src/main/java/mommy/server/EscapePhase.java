@@ -32,9 +32,11 @@ import mommy.common.escape.FpsState;
  *                      자물쇠 둘이 다 차면 → EXIT_STATE|1
  *   FSWING           → 팔 휘두르기를 상대에게만 FSWING|playerId|분류|x|y|z 로 중계 (판정 없음, 소리용).
  *                      모르는 분류·이상한 좌표·마지막 위치에서 4 m 넘는 자리·SWING_RELAY_MIN_MS 보다 잦은 것은 버린다
- *   playerLeft       → 그 사람이 열쇠를 들고 있었으면 제자리로 (KEY_STATE|0). 남은 사람이 모두 나간 상태면 끝
+ *   playerLeft       → 그 사람이 열쇠를 들고 있었으면 같은 층의 새 자리로 (KEY_MOVE|i|자리, KEY_STATE|0|i). 남은 사람이 모두 나간 상태면 끝
+ *   열쇠 옮기기      → 놓여 있는 열쇠는 KEY_SHUFFLE_MS(+흔들림)마다, 아무도 근처에 없으면 같은 층의 다른 자리로 옮겨진다
+ *                      (KEY_MOVE|i|자리). 그래서 열쇠 자리를 외워 둘 수 없다
  *   tick             → 인형·해피 박사 추격 (EscapeChase): 열쇠 전엔 인형 셋이 느리게, 열쇠를 집으면 광란(박사 등장).
- *                      누가 잡히면 ESCAPE_CAUGHT → 둘 다 시작 자리, 손에 든 열쇠는 제자리로(KEY_STATE|0|i).
+ *                      누가 잡히면 ESCAPE_CAUGHT → 둘 다 시작 자리, 손에 든 열쇠는 같은 층의 새 자리로(KEY_MOVE, KEY_STATE|0|i).
  *                      자물쇠에 이미 꽂은 열쇠는 그대로 (꽂아 두면 지켜진다)
  *
  * 스레드: 동기화하지 않는다. Room 처럼 락을 쥔 쪽에서 부른다 (Room 의 메서드는 모두 synchronized).
@@ -63,6 +65,8 @@ public class EscapePhase {
     private final int[] keySpots = new int[EscapeRules.KEY_COUNT];
     /** 열쇠마다 든 사람 (0 = 제자리, KEY_IN_DOOR = 자물쇠에 꽂힘) */
     private final int[] keyHolders = new int[EscapeRules.KEY_COUNT];
+    /** 열쇠마다 다음에 저절로 옮길 시각 (ms, 0 = 아직 안 정함) */
+    private final long[] nextShuffleAt = new long[EscapeRules.KEY_COUNT];
     private boolean exitOpen;
     private final EscapeChase chase;
     private boolean chaseEnabled = true;
@@ -106,6 +110,7 @@ public class EscapePhase {
         lastSwingMs.clear();
         escaped.clear();
         java.util.Arrays.fill(keyHolders, 0);
+        java.util.Arrays.fill(nextShuffleAt, 0);
         exitOpen = false;
         finished = false;
         running = true;
@@ -152,7 +157,9 @@ public class EscapePhase {
     /** 서버 타이머 (Room 의 0.1초 tick): 인형·박사 추격 */
     public void tick(long nowMs) {
         lastNow = nowMs;
-        if (!running || !chaseEnabled) return;
+        if (!running) return;
+        shuffleKeys(nowMs);
+        if (!chaseEnabled) return;
         Set<Integer> inside = new LinkedHashSet<>(players);
         inside.removeAll(escaped);
         EscapeChase.Event ev = chase.tick(nowMs, last, inside);
@@ -172,7 +179,10 @@ public class EscapePhase {
         for (int i = 0; i < keyHolders.length; i++) {
             if (keyHolders[i] != playerId) continue;
             keyHolders[i] = 0;
-            if (running) sendAll.accept(Protocol.keyState(0, i));
+            if (running) {
+                moveKey(i);
+                sendAll.accept(Protocol.keyState(0, i));
+            }
         }
         syncChaseKeys();
         if (players.isEmpty()) {
@@ -328,9 +338,67 @@ public class EscapePhase {
         for (int i = 0; i < keyHolders.length; i++) {
             if (keyHolders[i] <= 0) continue; // 꽂은 열쇠는 그대로
             keyHolders[i] = 0;
+            moveKey(i);
             sendAll.accept(Protocol.keyState(0, i));
         }
         syncChaseKeys();
+    }
+
+    // ==================================================================
+    // 열쇠 옮기기
+    // ==================================================================
+
+    /** 놓여 있는 열쇠를 때가 되면 같은 층의 다른 자리로 (지금 자리 근처에 사람이 있으면 다음 tick 에 다시 본다) */
+    private void shuffleKeys(long nowMs) {
+        for (int i = 0; i < keyHolders.length; i++) {
+            if (nextShuffleAt[i] == 0) {
+                nextShuffleAt[i] = nowMs + shuffleDelay();
+                continue;
+            }
+            if (keyHolders[i] != 0 || nowMs < nextShuffleAt[i]) continue;
+            EscapeMap.KeySpot k = map.keySpot(keySpots[i]);
+            if (k != null && someoneNear(k)) continue;
+            moveKey(i);
+            nextShuffleAt[i] = nowMs + shuffleDelay();
+        }
+    }
+
+    private long shuffleDelay() {
+        return EscapeRules.KEY_SHUFFLE_MS + (long) (random.nextDouble() * EscapeRules.KEY_SHUFFLE_JITTER_MS);
+    }
+
+    /**
+     * i 번 열쇠를 같은 층의 다른 자리로 옮기고 KEY_MOVE 를 보낸다. 지금 자리·다른 열쇠 자리는 빼고,
+     * 근처에 사람이 없는 자리를 먼저 고른다 (눈앞에 갑자기 나타나지 않게). 고를 곳이 없으면 그대로 둔다
+     */
+    private void moveKey(int i) {
+        EscapeMap.KeySpot cur = map.keySpot(keySpots[i]);
+        if (cur == null) return;
+        int level = EscapeMap.levelOf(cur.y());
+        List<Integer> clear = new ArrayList<>(), any = new ArrayList<>();
+        for (EscapeMap.KeySpot k : map.keySpots()) {
+            if (EscapeMap.levelOf(k.y()) != level || k.index() == keySpots[i]) continue;
+            boolean taken = false;
+            for (int j = 0; j < keySpots.length; j++) taken |= j != i && keySpots[j] == k.index();
+            if (taken) continue;
+            any.add(k.index());
+            if (!someoneNear(k)) clear.add(k.index());
+        }
+        List<Integer> from = clear.isEmpty() ? any : clear;
+        if (from.isEmpty()) return;
+        int spot = from.get(random.nextInt(from.size()));
+        log("열쇠 " + i + " 옮김: " + cur.label() + " → " + map.keySpot(spot).label());
+        keySpots[i] = spot;
+        sendAll.accept(Protocol.keyMove(i, spot));
+    }
+
+    /** 누가 그 열쇠 자리에서 KEY_SHUFFLE_CLEAR_M 안(같은 층)에 있나 */
+    private boolean someoneNear(EscapeMap.KeySpot k) {
+        for (FpsState s : last.values()) {
+            if (EscapeMap.levelOf(s.y()) != EscapeMap.levelOf(k.y())) continue;
+            if (s.horizontalDistance(k.x(), k.z()) < EscapeRules.KEY_SHUFFLE_CLEAR_M) return true;
+        }
+        return false;
     }
 
     private void checkAllEscaped() {

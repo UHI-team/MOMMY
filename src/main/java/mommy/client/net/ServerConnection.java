@@ -431,6 +431,11 @@ public class ServerConnection implements NetworkClient {
                 int index = m.argCount() > 1 ? intArgIn(m, 1, 0, mommy.common.escape.EscapeRules.KEY_COUNT - 1) : 0;
                 post(s, l -> l.onKeyState(holder, index));
             }
+            case Protocol.KEY_MOVE -> {
+                int index = intArgIn(m, 0, 0, mommy.common.escape.EscapeRules.KEY_COUNT - 1);
+                int spot = m.intArg(1);
+                post(s, l -> l.onKeyMove(index, spot));
+            }
             case Protocol.EXIT_STATE -> {
                 boolean open = flagArg(m, 0);
                 post(s, l -> l.onExitState(open));

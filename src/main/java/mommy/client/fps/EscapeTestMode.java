@@ -276,6 +276,7 @@ public final class EscapeTestMode {
                     () -> ghostOn ? ghostInterp.sample(System.nanoTime()) : null, m.intArg(0), m.doubleArg(1), m.doubleArg(2),
                     m.argCount() > 3 ? m.intArg(3) : -1);
             case Protocol.KEY_STATE -> game.setKeyState(m.intArg(0), m.argCount() > 1 ? m.intArg(1) : 0);
+            case Protocol.KEY_MOVE -> game.setKeySpot(m.intArg(0), m.intArg(1));
             case Protocol.EXIT_STATE -> game.setExitOpen(m.boolArg(0));
             case Protocol.FDOLL -> game.updateChaser(m.intArg(0), m.arg(1), m.doubleArg(2), m.doubleArg(3), m.doubleArg(4));
             case Protocol.ESCAPE_CAUGHT -> game.caught(m.intArg(0));

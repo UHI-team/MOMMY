@@ -64,6 +64,8 @@ test {
 application {
     mainClass = 'mommy.client.app.ClientMain'
     applicationName = 'mommy-client'
+    // 맥 3D 탈출: 커서를 가운데로 되돌린 뒤 마우스가 멈추지 않게 CoreGraphics 를 부른다 (MacCursor)
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
 }
 
 // ./gradlew runServer            (옵션 예: --args="--port 30000 --nogui")
@@ -81,6 +83,7 @@ tasks.register('runClient', JavaExec) {
     description = '게임 클라이언트를 실행한다'
     classpath = sourceSets.main.runtimeClasspath
     mainClass = 'mommy.client.app.ClientMain'
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
 }
 
 // ./gradlew runSandbox           게임플레이만 단독으로 (서버·UI 없이 항아리 조작 연습)

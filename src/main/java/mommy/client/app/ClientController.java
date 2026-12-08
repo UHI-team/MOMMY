@@ -662,6 +662,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     @Override
+    public void onKeyMove(int keyIndex, int spot) {
+        escape.setKeySpot(keyIndex, spot);
+    }
+
+    @Override
     public void onExitState(boolean open) {
         escape.setExitOpen(open);
     }

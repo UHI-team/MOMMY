@@ -33,7 +33,10 @@ import javafx.application.Platform;
  *   CGEventPost 가 막힘). JavaFX Robot 은 권한 창 없이 옮겨진다(3/3). 그래서 JavaFX Robot 을 먼저 쓴다.
  *   (터미널·개발 도구에서 띄운 JVM 은 그 앱의 권한을 물려받아 AWT Robot 도 되므로 시험은 꼭 open 으로 해야 한다.)
  *
- * 되돌린 순간의 "가운데로 튄" 움직임은 세지 않는다: 되돌린 뒤 가운데 근처에서 온 첫 이벤트부터 다시 센다.
+ * 되돌린 순간의 "가운데로 튄" 움직임은 세지 않는다. 되돌리는 사이에 온 이벤트는 버리지 않고 나눠 센다:
+ *   직전 위치에 더 가까우면 되돌리기 전 움직임(직전 위치 기준), 가운데에 더 가까우면 되돌린 뒤 움직임(가운데 기준).
+ *   (예전에는 0.2초까지 버려서, 빨리 돌릴 때 되돌릴 때마다 시선이 툭툭 끊겼다)
+ * 맥은 커서를 옮긴 뒤 0.25초 동안 마우스를 멈추게 해서, 옮긴 바로 뒤 MacCursor.afterWarp() 로 그 멈춤을 푼다.
  *
  * 담당: 허윤(조작)
  */
@@ -140,9 +143,18 @@ final class MouseLook {
         if (!captured) return;
         int x = e.getXOnScreen(), y = e.getYOnScreen();
         if (mode == Mode.WARP && awaitingWarp) {
-            boolean arrived = Math.abs(x - warpX) <= 2 && Math.abs(y - warpY) <= 2;
-            if (!arrived && System.currentTimeMillis() - warpAt < 200) return; // 되돌리기 전 이벤트 → 버림
-            awaitingWarp = false;
+            long dc = sq(x - warpX) + sq(y - warpY), dl = haveLast ? sq(x - lastX) + sq(y - lastY) : Long.MAX_VALUE;
+            if (dc <= dl) { // 되돌린 뒤: 가운데에서 움직인 만큼
+                awaitingWarp = false;
+                emit(x - warpX, y - warpY);
+                lastX = x;
+                lastY = y;
+                haveLast = true;
+                return;
+            }
+            if (System.currentTimeMillis() - warpAt > 250) awaitingWarp = false; // 되돌리기가 안 먹음 → 평소처럼
+            // 되돌리기 전: 아래에서 평소처럼 센다 (다시 되돌리지는 않는다)
+            if (haveLast) emit(x - lastX, y - lastY);
             lastX = x;
             lastY = y;
             haveLast = true;
@@ -186,6 +198,10 @@ final class MouseLook {
         }
     }
 
+    private static long sq(int v) {
+        return (long) v * v;
+    }
+
     private void emit(int dx, int dy) {
         if (dx == 0 && dy == 0) return;
         if (Math.abs(dx) > 400 || Math.abs(dy) > 400) return; // 창 이동·되돌림 경합으로 튄 값
@@ -211,6 +227,7 @@ final class MouseLook {
                 try {
                     if (fxRobot == null) fxRobot = new javafx.scene.robot.Robot();
                     fxRobot.mouseMove(c.x, c.y);
+                    MacCursor.afterWarp(); // 맥: 옮긴 뒤 0.25초 멈춤 풀기
                     ok = !check || arrivedAt(c);
                 } catch (Throwable e) {
                     ok = false;
@@ -222,6 +239,7 @@ final class MouseLook {
             boolean ok = false;
             if (awtRobot != null) {
                 awtRobot.mouseMove(c.x, c.y);
+                MacCursor.afterWarp();
                 ok = !check || arrivedAt(c);
             }
             if (check || !ok) warpChecked(ok);

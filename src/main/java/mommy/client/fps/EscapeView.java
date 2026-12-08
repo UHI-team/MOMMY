@@ -135,9 +135,7 @@ final class EscapeView {
     private Label objective, status, prompt, nameTag, bubble, hint, help, fpsLabel, subtitle;
     private final VBox notices = new VBox(6), chatBox = new VBox(3);
     private Circle crosshair;
-    private Rectangle fade, redFlash, danger, grain;
-    private final javafx.scene.paint.ImagePattern[] grainFrames = new javafx.scene.paint.ImagePattern[4];
-    private int grainIndex;
+    private Rectangle fade, redFlash, danger;
     private javafx.scene.layout.HBox keyIcons;
     private final Group[] keyIconNodes = new Group[EscapeRules.KEY_COUNT];
     private final int[] keyIconState = {-9, -9};
@@ -152,6 +150,7 @@ final class EscapeView {
     private int lastKeyHolder;
     private boolean lastExitOpen;
     private long lastCaught = -1;
+    private long lastKeyMoved = -1;
     private boolean frenzyMusic;
     private int lastKeysOut, lastKeysIn;
     private int lastAlarmStage;
@@ -422,13 +421,6 @@ final class EscapeView {
         danger.setFill(new RadialGradient(0, 0, 0.5, 0.5, 0.72, true, CycleMethod.NO_CYCLE,
                 new Stop(0.25, Color.TRANSPARENT), new Stop(0.7, Color.rgb(60, 0, 0, 0.55)), new Stop(1.0, Color.rgb(20, 0, 0, 0.97))));
         danger.setOpacity(0);
-        // 필름 그레인: 잡음 그림 넷을 바둑판처럼 깔고 바꿔 끼운다 (원래 크기로 깔아서 또렷한 알갱이)
-        for (int i = 0; i < grainFrames.length; i++) grainFrames[i] = grainPattern(i);
-        grain = new Rectangle();
-        grain.widthProperty().bind(hud.widthProperty());
-        grain.heightProperty().bind(hud.heightProperty());
-        grain.setFill(grainFrames[0]);
-        grain.setOpacity(0.11);
         // 열쇠 아이콘 (왼쪽 위 목표 아래): 회색 = 못 찾음, 금색 = 손에 듦, 초록 = 자물쇠에 꽂음
         keyIcons = new javafx.scene.layout.HBox(8);
         for (int i = 0; i < keyIconNodes.length; i++) {
@@ -475,25 +467,8 @@ final class EscapeView {
         scareView = new ImageView();
         scareView.setPreserveRatio(false);
         scareView.setVisible(false);
-        hud.getChildren().addAll(vignette, danger, grain, crosshair, nameTag, bubble, objective, keyIcons, status, notices, chatBox, prompt,
+        hud.getChildren().addAll(vignette, danger, crosshair, nameTag, bubble, objective, keyIcons, status, notices, chatBox, prompt,
                 staminaBack, staminaFill, fpsLabel, subtitle, miniMap.canvas, help, fade, scareView, redFlash, hint);
-    }
-
-    /** 잡음 그림 한 장 (256×256, 반투명 흑백 알갱이) → 바둑판 무늬 */
-    private static javafx.scene.paint.ImagePattern grainPattern(int seed) {
-        int n = 256;
-        WritableImage img = new WritableImage(n, n);
-        Random r = new Random(seed * 7919L + 13);
-        javafx.scene.image.PixelWriter pw = img.getPixelWriter();
-        for (int y = 0; y < n; y++) {
-            for (int x = 0; x < n; x++) {
-                double v = r.nextGaussian() * 0.5 + 0.5;
-                int g = (int) Math.max(0, Math.min(255, v * 255));
-                int a = (int) Math.min(255, Math.abs(v - 0.5) * 2 * 255);
-                pw.setArgb(x, y, (a << 24) | (g << 16) | (g << 8) | g);
-            }
-        }
-        return new javafx.scene.paint.ImagePattern(img, 0, 0, n, n, false);
     }
 
     /** 작은 열쇠 모양 (고리 + 몸통 + 이) */
@@ -868,6 +843,12 @@ final class EscapeView {
         }
         lastKeysOut = out;
         lastKeysIn = in;
+        long km = game.keyMovedNanos();
+        if (km >= 0 && km != lastKeyMoved) {
+            lastKeyMoved = km;
+            if (sound != null) sound.playGame("creak", 0.9, 0.75, 0);
+            if (game.keysOut() < total) addNotice("어디선가 쇠붙이 끄는 소리… 열쇠가 옮겨졌다");
+        }
         long kp = game.keyPickedNanos();
         if (kp >= 0 && !frenzyMusic && now - kp > EscapeRules.FRENZY_DELAY_MS * 1_000_000L) {
             frenzyMusic = true;
@@ -1007,14 +988,9 @@ final class EscapeView {
             subtitle.relocate((w - subtitle.getWidth()) / 2 + jx, h * 0.75 + jy);
         }
 
-        // 위험 테두리·그레인
+        // 위험 테두리
         double pulse = Math.pow(heartPhase, 2.2);
         danger.setOpacity(Math.min(1, dangerK * (0.5 + 0.5 * pulse) + stingerKick * 0.5));
-        if ((frames & 1) == 0) {
-            grainIndex = (grainIndex + 1) % grainFrames.length;
-            grain.setFill(grainFrames[grainIndex]);
-        }
-        grain.setOpacity(0.09 + 0.12 * dangerK + (lightsOff ? 0.06 : 0));
 
         // 어둠·점프스케어
         double fadeK = 0;

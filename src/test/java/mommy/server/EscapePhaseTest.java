@@ -1,6 +1,7 @@
 package mommy.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -242,17 +243,44 @@ class EscapePhaseTest {
     }
 
     @Test
-    void keyHolderLeavingReturnsKey() {
+    void keyHolderLeavingReturnsKeyToANewSpot() {
+        int before = phase.keySpot(0);
         at(DAD, key.x(), key.y(), key.z());
         cmd(DAD, Protocol.keyPick());
         assertEquals(DAD, phase.keyHolder());
         phase.playerLeft(DAD);
         assertEquals(0, phase.keyHolder());
+        int after = phase.keySpot(0);
+        assertNotEquals(before, after, "돌아간 열쇠는 다른 자리로");
+        assertEquals(EscapeMap.levelOf(key.y()), EscapeMap.levelOf(EscapeMap.get().keySpot(after).y()), "같은 층");
+        assertEquals(Protocol.keyMove(0, after), all.get(all.size() - 2));
         assertEquals(Protocol.keyState(0, 0), all.get(all.size() - 1));
-        // 남은 엄마가 다시 주울 수 있다
-        at(MOM, key.x(), key.y(), key.z());
+        // 남은 엄마가 새 자리에서 다시 주울 수 있다
+        EscapeMap.KeySpot moved = EscapeMap.get().keySpot(after);
+        at(MOM, moved.x(), moved.y(), moved.z());
         cmd(MOM, Protocol.keyPick());
         assertEquals(MOM, phase.keyHolder());
+    }
+
+    @Test
+    void lyingKeysMoveByThemselvesOnlyWhenNobodyIsNear() {
+        long t = 1;
+        phase.tick(t); // 다음 옮길 시각을 정한다
+        int s0 = phase.keySpot(0), s1 = phase.keySpot(1);
+        // 엄마가 0번 열쇠 옆에 계속 서 있으면 0번은 안 옮겨진다
+        at(MOM, key.x(), key.y(), key.z());
+        at(DAD, EscapeMap.START_X, 0, EscapeMap.START_Z);
+        t += EscapeRules.KEY_SHUFFLE_MS + EscapeRules.KEY_SHUFFLE_JITTER_MS + 1;
+        phase.tick(t);
+        assertEquals(s0, phase.keySpot(0), "사람이 옆에 있으면 그대로");
+        assertNotEquals(s1, phase.keySpot(1), "아무도 없는 지하 열쇠는 옮겨진다");
+        assertEquals(EscapeMap.B1, EscapeMap.levelOf(EscapeMap.get().keySpot(phase.keySpot(1)).y()));
+        assertTrue(all.contains(Protocol.keyMove(1, phase.keySpot(1))));
+        // 엄마가 떠나면 0번도 옮겨지고, 두 열쇠가 한 자리에 겹치지 않는다
+        at(MOM, EscapeMap.START_X, 0, EscapeMap.START_Z);
+        phase.tick(t + 100);
+        assertNotEquals(s0, phase.keySpot(0));
+        assertNotEquals(phase.keySpot(0), phase.keySpot(1));
     }
 
     @Test
