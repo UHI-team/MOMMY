@@ -497,7 +497,7 @@ public class PotClimbGame implements ClimbGame {
         MapData.Checkpoint top = map.checkpoint(GameConfig.SUMMIT_INDEX);
         if (top == null) return;
         if (climber.playerY() / ScratchClimber.PX_PER_M < top.y() - SUMMIT_FALL_M) {
-            freezeAtSummitLocked(top); // 서 있는 자리를 찾아 세운다 (summitPlay 라 계속 움직일 수 있다)
+            backOnSummitFloorLocked(top); // 정상 평지 위에 다시 세운다 (summitPlay 라 계속 움직일 수 있다)
             climber.snapCamera();
             curSnap = climber.snapshot();
             prevSnap = curSnap;
@@ -678,6 +678,30 @@ public class PotClimbGame implements ClimbGame {
         curSnap = climber.snapshot();
         prevSnap = curSnap;
         atSummit = true;
+    }
+
+    /**
+     * 정상 단계에서 평지 아래로 떨어졌을 때 정상 평지 위에 다시 세운다.
+     * 떨어진 자리 바로 아래에서 바닥을 찾으면 정상 왼쪽 끝 아래 받침(G, 윗면 90.3) 같은 낮은 턱에 세워져
+     * 매 프레임 그 자리에 다시 묶인다(망치를 휘둘러도 못 빠져나옴). 그래서 x 를 정상 평지 안쪽으로 당기고,
+     * 찾은 자리가 여전히 평지보다 SUMMIT_FALL_M 넘게 낮으면 체크포인트 자리에 세운다.
+     */
+    private void backOnSummitFloorLocked(MapData.Checkpoint top) {
+        double px = ScratchClimber.PX_PER_M;
+        double minY = (top.y() - SUMMIT_FALL_M) * px;
+        double margin = 0.6;
+        double xm = Math.max(GameConfig.SUMMIT_FLOOR_X0 + margin,
+                Math.min(GameConfig.SUMMIT_FLOOR_X1 - margin, climber.playerX() / px));
+        double x = xm * px;
+        double y = climber.findStandY(x, top.y() * px, 40, 80);
+        if (Double.isNaN(y) || y < minY) {
+            x = top.x() * px;
+            y = climber.findStandY(x, top.y() * px, 80, 160);
+            if (Double.isNaN(y) || y < minY) y = top.y() * px;
+        }
+        climber.standAt(x, y);
+        curSnap = climber.snapshot();
+        prevSnap = curSnap;
     }
 
     /** 맵 아래로 빠지면(원본: PLAYER Y < -180) 시작 위치로 */

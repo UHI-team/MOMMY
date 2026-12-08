@@ -83,6 +83,27 @@ class SummitPlayTest {
     }
 
     @Test
+    void fallingOntoTheLedgeUnderTheSummitEdgeDoesNotTrapYou() {
+        // 정상 왼쪽 끝 바로 아래 받침 G (x 7.4~9, 윗면 90.3) 위로 떨어지면 예전에는 그 받침에 매 프레임 다시 세워져 꼼짝 못 했다
+        PotClimbGame g = summitGame();
+        g.setSummitPlay(true);
+        g.stepFrames(4);
+        g.teleport(8.2, 90.3 + BasementCliffMap.STAND + 0.05);
+        g.stepFrames(6);
+        PlayerState s = g.getLocalState();
+        MapData.Checkpoint top = g.getMap().checkpoint(GameConfig.SUMMIT_INDEX);
+        assertTrue(s.y() > top.y() - 0.5, "받침이 아니라 정상 평지 위로: y=" + s.y());
+        assertTrue(s.x() >= GameConfig.SUMMIT_FLOOR_X0, "정상 평지 안쪽: x=" + s.x());
+
+        // 다시 세운 뒤에는 마우스로 움직일 수 있다 (매 프레임 묶이지 않음)
+        double[] h0 = head(g);
+        g.setStageMouse(-120, 120);
+        g.stepFrames(20);
+        assertTrue(Math.abs(head(g)[0] - h0[0]) > 0.3, "망치가 다시 움직인다");
+        g.shutdown();
+    }
+
+    @Test
     void bigHammerSmashOnlyWhenHeldAndHardDownOnThePot() throws Exception {
         PotClimbGame g = summitGame();
         g.setSummitPlay(true);
