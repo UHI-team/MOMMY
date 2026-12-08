@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # AWS EC2(Ubuntu) 서버에 MOMMY 게임 서버를 올리고 켠다. 다시 실행하면 새 판으로 바꿔 끼운다.
 #   사용법: scripts/deploy-aws.sh <서버 고정 IP> <키 파일(.pem)>
-#   예)     scripts/deploy-aws.sh 3.38.12.34 ~/Downloads/mommy-key.pem
+#   예)     scripts/deploy-aws.sh 3.38.12.34 ~/Downloads/mommy-seoul-key.pem
 # 하는 일: 빌드 → 서버용 jar(영상·소리·그림 뺀 것) 만들기 → 서버로 복사 → (처음이면) Java 21 설치
 #          → systemd 서비스(scripts/server/mommy-server.service)로 등록·재시작 → 포트 30000 열렸는지 확인
 set -euo pipefail

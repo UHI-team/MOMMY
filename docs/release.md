@@ -17,7 +17,7 @@
 1. 코드를 고치고 테스트(`./gradlew test`)를 통과시킨 뒤 커밋·push 한다.
 2. **서버와 클라이언트의 판을 맞춘다.** 프로토콜이 바뀌었으면 서버도 새 판으로 올린다.
    ```bash
-   scripts/deploy-aws.sh 16.176.247.63 ~/Downloads/mommy-key.pem
+   scripts/deploy-aws.sh 54.116.78.201 ~/Downloads/mommy-seoul-key.pem
    ```
 3. GitHub → Actions → **게임 패키지 만들기** → Run workflow (버전 예: `1.0.1`). 또는:
    ```bash
