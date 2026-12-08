@@ -101,6 +101,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
             }
 
             @Override
+            public void keyPickRequested(int keyIndex) {
+                net.sendKeyPick(keyIndex);
+            }
+
+            @Override
             public void doorOpenRequested() {
                 net.sendDoorOpen();
             }
@@ -627,6 +632,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void onEscapeStart(int keySpot, double startX, double startZ) {
+        onEscapeStart(keySpot, startX, startZ, -1);
+    }
+
+    @Override
+    public void onEscapeStart(int keySpot, double startX, double startZ, int keySpot1) {
         currentScene = null;
         if (climbing) {
             climbing = false;
@@ -636,14 +646,19 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         escaping = true;
         net.clearEscapeOpponent();
         escape.start(myId, myRole, myNickname, opponentView.role(), opponentView.nickname(),
-                () -> net.sampleEscapeOpponent(System.nanoTime()), keySpot, startX, startZ);
+                () -> net.sampleEscapeOpponent(System.nanoTime()), keySpot, startX, startZ, keySpot1);
         ui.showEscape(escape, myNickname, myRole);
         net.startEscapeStream(escape::localState);
     }
 
     @Override
     public void onKeyState(int holderPlayerId) {
-        escape.setKeyHolder(holderPlayerId); // 알림·소리·광란 연출은 화면이 상태를 보고 띄운다
+        onKeyState(holderPlayerId, 0);
+    }
+
+    @Override
+    public void onKeyState(int holderPlayerId, int keyIndex) {
+        escape.setKeyState(holderPlayerId, keyIndex); // 알림·소리·광란 연출은 화면이 상태를 보고 띄운다
     }
 
     @Override

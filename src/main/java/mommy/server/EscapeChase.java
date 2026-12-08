@@ -16,17 +16,17 @@ import mommy.common.escape.FpsState;
 /**
  * 3D 탈출의 추격: 건물을 돌아다니며 쫓아오는 인형과 해피 박사 (EscapePhase 가 tick 마다 부른다).
  *
- * 조용함 (열쇠 전)
- *   인형 셋(EscapeMap.chaserSpawns 의 frenzyOnly=false)이 자기 구역을 느리게 돌아다니다,
- *   같은 층 DOLL_SIGHT_M 안에서 벽에 안 가린 사람을 보면 DOLL_CHASE_SPEED 로 쫓는다. LOSE_SIGHT_MS 동안 못 보면 포기.
- * 광란 (열쇠를 집은 뒤 FRENZY_DELAY_MS 연출이 끝나면)
- *   인형 셋이 더 나오고(frenzyOnly=true) 모두 빨라지고 멀리 본다(FRENZY_*).
- *   해피 박사가 열쇠 든 사람과 같은 층의 적당히 먼 자리(길로 12~24칸)에 나타나, 보든 안 보든 그 사람을 끝까지 쫓는다.
+ * 건물이 깨어나는 단계 (열쇠가 하나씩 나올 때마다 FRENZY_DELAY_MS 연출 뒤 한 단계씩)
+ *   0 조용함 (열쇠 전): 인형 셋(frenzyOnly=false)이 자기 구역을 느리게 돌아다니다,
+ *     같은 층 DOLL_SIGHT_M 안에서 벽에 안 가린 사람을 보면 DOLL_CHASE_SPEED 로 쫓는다. LOSE_SIGHT_MS 동안 못 보면 포기.
+ *   1 깨어남 (열쇠 하나): 광란용 인형 중 앞의 절반이 나오고, 모두 빨라지고 멀리 본다(AWAKE_*).
+ *   2 광란 (열쇠 둘): 나머지 인형도 나오고 더 빨라진다(FRENZY_*). 해피 박사가 열쇠 든 사람(없으면 가장 가까운 사람)과
+ *     같은 층의 적당히 먼 자리(길로 10~20칸)에 나타나, 보든 안 보든 그 사람을 끝까지 쫓는다.
  *   박사만 계단을 써서 층을 넘나든다 (두 층 격자를 계단 칸으로 이은 그래프에서 BFS).
  *   박사는 기괴하게: 짧게 멈칫(고개를 홱홱)했다가 튀어 나가기를 되풀이한다.
  * 잡음
- *   누군가 CATCH_RADIUS 안 → Event. 모두 출발 자리로, 광란 끝(박사·추가 인형은 FDOLL|id|GONE 으로 치움),
- *   CAUGHT_SCARE_MS + AFTER_CAUGHT_REST_MS 동안 멈춘다.
+ *   누군가 CATCH_RADIUS 안 → Event. 모두 출발 자리로, 조용함으로(박사·추가 인형은 FDOLL|id|GONE 으로 치움),
+ *   CAUGHT_SCARE_MS + AFTER_CAUGHT_REST_MS 동안 멈춘다. 자물쇠에 꽂아 둔 열쇠가 있으면 쉰 뒤 그만큼 다시 깨어난다.
  *
  * 위치는 초당 FDOLL_HZ 번 FDOLL|id|종류|x|z|yaw 로 보낸다 (takeMessages 로 꺼내 감). y 는 보내지 않는다:
  * 서버도 클라이언트도 "직전 높이의 층 바닥(계단이면 비탈)" 으로 이어서 정한다.
@@ -103,10 +103,14 @@ final class EscapeChase {
     private long lastTick = -1;
     private long frozenUntil;
     private long nextSendAt;
-    private boolean frenzy;
-    /** 열쇠를 집어 광란이 곧 시작됨 (이 시각에) */
-    private long frenzyAt = -1;
-    private int keyHolder;
+    /** 깨어난 단계: 0 조용함, 1 깨어남, 2 광란(박사) */
+    private int stage;
+    /** 나와 있는 열쇠 수로 정한 가야 할 단계 */
+    private int wantStage;
+    /** 다음 단계로 올라가는 시각 (-1 = 없음) */
+    private long stageAt = -1;
+    /** 열쇠를 든 사람들 (꽂은 열쇠는 빼고) */
+    private Set<Integer> holders = Set.of();
 
     EscapeChase(EscapeMap map, Random random) {
         this.map = map;
@@ -144,28 +148,42 @@ final class EscapeChase {
         frozenUntil = 0;
         nextSendAt = 0;
         outbox.clear();
-        keyHolder = 0;
-        frenzyAt = -1;
+        holders = Set.of();
+        wantStage = 0;
+        stageAt = -1;
         calmAll();
     }
 
-    /** 누가 열쇠를 집음 → FRENZY_DELAY_MS 뒤 광란 */
-    void keyPicked(int holder, long now) {
-        keyHolder = holder;
-        if (!frenzy && frenzyAt < 0) frenzyAt = now + EscapeRules.FRENZY_DELAY_MS;
+    /**
+     * 열쇠 상황이 바뀜.
+     * @param keyHolders 열쇠를 손에 든 사람들
+     * @param keysOut    제자리에 없는 열쇠 수 (든 것 + 꽂은 것) → 이만큼 건물이 깨어난다 (최대 2)
+     */
+    void setKeys(Set<Integer> keyHolders, int keysOut, long now) {
+        holders = Set.copyOf(keyHolders);
+        wantStage = Math.max(0, Math.min(2, keysOut));
+        if (wantStage > stage && stageAt < 0) stageAt = Math.max(now, frozenUntil) + EscapeRules.FRENZY_DELAY_MS;
     }
 
-    /** 열쇠가 제자리로 (든 사람이 나감) */
-    void keyReturned() {
-        keyHolder = 0;
+    /** 테스트용: 한 사람이 열쇠를 집음 (나온 열쇠 수 하나 늘림) */
+    void keyPicked(int holder, long now) {
+        java.util.Set<Integer> h = new java.util.HashSet<>(holders);
+        h.add(holder);
+        setKeys(h, wantStage + 1, now);
     }
 
     List<Chaser> chasers() {
         return chasers;
     }
 
+    /** 박사까지 나온 광란인지 */
     boolean isFrenzy() {
-        return frenzy;
+        return stage >= 2;
+    }
+
+    /** 깨어난 단계 0~2 */
+    int stage() {
+        return stage;
     }
 
     boolean isFree(int level, int cx, int cz) {
@@ -199,7 +217,7 @@ final class EscapeChase {
         }
         double dt = Math.max(0, Math.min(0.25, (now - lastTick) / 1000.0));
         lastTick = now;
-        if (frenzyAt >= 0 && now >= frenzyAt && now >= frozenUntil) startFrenzy(now, last);
+        if (stageAt >= 0 && now >= stageAt && now >= frozenUntil) raiseStage(now, last);
         boolean moving = now - startedAt >= EscapeRules.CHASE_GRACE_MS && now >= frozenUntil;
         Event event = null;
         if (moving) {
@@ -211,8 +229,8 @@ final class EscapeChase {
             event = checkCatch(last, inside);
             if (event != null) {
                 frozenUntil = now + EscapeRules.CAUGHT_SCARE_MS + EscapeRules.AFTER_CAUGHT_REST_MS;
-                keyHolder = 0;
-                frenzyAt = -1;
+                holders = Set.of();
+                stageAt = -1;
                 calmAll();
             }
         }
@@ -231,7 +249,7 @@ final class EscapeChase {
 
     /** 조용한 상태로: 광란 때만 나오는 것은 치우고(GONE), 나머지는 출발 자리로 */
     private void calmAll() {
-        frenzy = false;
+        stage = 0;
         for (Chaser c : chasers) {
             boolean wasActive = c.active;
             c.placeAt(c.spawn.level(), c.spawn.x(), c.spawn.z());
@@ -242,17 +260,33 @@ final class EscapeChase {
         }
     }
 
-    private void startFrenzy(long now, Map<Integer, FpsState> last) {
-        frenzyAt = -1;
-        frenzy = true;
-        FpsState holder = last.get(keyHolder);
+    /** 한 단계 더 깨어난다: 1 = 광란용 인형 앞 절반, 2 = 나머지 인형 + 해피 박사 */
+    private void raiseStage(long now, Map<Integer, FpsState> last) {
+        stage = Math.min(2, stage + 1);
+        stageAt = stage < wantStage ? now + EscapeRules.FRENZY_DELAY_MS : -1;
+        List<Chaser> extra = new ArrayList<>();
+        for (Chaser c : chasers) if (c.spawn.frenzyOnly() && !c.isDoctor()) extra.add(c);
+        int half = (extra.size() + 1) / 2;
         for (Chaser c : chasers) {
             if (!c.spawn.frenzyOnly() || c.active) continue;
+            boolean wake;
+            if (c.isDoctor()) wake = stage >= 2;
+            else wake = stage >= 2 || extra.indexOf(c) < half;
+            if (!wake) continue;
             c.active = true;
-            double[] spot = c.isDoctor() ? doctorSpawnFor(holder) : farSpawnFor(c.spawn, last);
+            double[] spot = c.isDoctor() ? doctorSpawnFor(doctorAnchor(last)) : farSpawnFor(c.spawn, last);
             c.placeAt((int) spot[0], spot[1], spot[2]);
             c.lastSeenMs = now;
         }
+    }
+
+    /** 박사가 나타날 기준이 되는 사람: 열쇠 든 사람, 없으면 아무나 */
+    private FpsState doctorAnchor(Map<Integer, FpsState> last) {
+        for (int h : holders) {
+            if (last.get(h) != null) return last.get(h);
+        }
+        for (FpsState s : last.values()) return s;
+        return null;
     }
 
     /** 출구 문 앞 (길찾기 목표) */
@@ -325,14 +359,14 @@ final class EscapeChase {
             thinkDoctor(c, now, last, inside);
             return;
         }
-        double sight = frenzy ? EscapeRules.FRENZY_SIGHT_M : EscapeRules.DOLL_SIGHT_M;
+        double sight = stage >= 2 ? EscapeRules.FRENZY_SIGHT_M : stage == 1 ? EscapeRules.AWAKE_SIGHT_M : EscapeRules.DOLL_SIGHT_M;
         int seen = 0;
         double best = sight;
         for (int pid : inside) {
             FpsState s = last.get(pid);
             if (s == null || EscapeMap.levelOf(s.y()) != c.level()) continue;
             if (map.zoneAt(s.x(), s.y(), s.z()) == EscapeMap.Zone.STAIR) continue; // 인형은 계단을 안 쓴다
-            double d = Math.hypot(s.x() - c.x, s.z() - c.z) - (pid == keyHolder ? 2.0 : 0); // 열쇠 든 사람을 더 노림
+            double d = Math.hypot(s.x() - c.x, s.z() - c.z) - (holders.contains(pid) ? 2.0 : 0); // 열쇠 든 사람을 더 노림
             if (d < best && map.lineOfSight(c.level(), c.x, c.z, s.x(), s.z(), false)) {
                 best = d;
                 seen = pid;
@@ -375,16 +409,26 @@ final class EscapeChase {
      * 협동: 다른 사람이 가까이서 눈에 띄면 잠깐 그 사람에게 꾀인다 (DOCTOR_LURE_*).
      */
     private void thinkDoctor(Chaser c, long now, Map<Integer, FpsState> last, Set<Integer> inside) {
-        int target = inside.contains(keyHolder) && last.get(keyHolder) != null ? keyHolder : 0;
+        // 쫓을 사람: 열쇠 든 사람 중 가장 가까운 사람
+        int holder = 0;
+        double holderD = Double.MAX_VALUE;
+        for (int h : holders) {
+            FpsState hs = last.get(h);
+            if (!inside.contains(h) || hs == null) continue;
+            double d = Math.hypot(hs.x() - c.x, hs.z() - c.z) + Math.abs(hs.y() - c.y) * 4;
+            if (d < holderD) {
+                holderD = d;
+                holder = h;
+            }
+        }
+        int target = holder;
         if (target != 0) {
             if (c.lureTarget != 0 && (now >= c.lureUntilMs || !inside.contains(c.lureTarget) || last.get(c.lureTarget) == null)) {
                 c.lureTarget = 0;
             }
             if (c.lureTarget == 0) {
-                FpsState holder = last.get(keyHolder);
-                double holderD = Math.hypot(holder.x() - c.x, holder.z() - c.z) + Math.abs(holder.y() - c.y) * 4;
                 for (int pid : inside) {
-                    if (pid == keyHolder) continue;
+                    if (holders.contains(pid)) continue;
                     FpsState s = last.get(pid);
                     if (s == null || EscapeMap.levelOf(s.y()) != c.level()) continue;
                     double d = Math.hypot(s.x() - c.x, s.z() - c.z);
@@ -438,9 +482,9 @@ final class EscapeChase {
             }
             speed *= 1.2; // 튀어 나가는 동안 빠르게 (멈칫한 시간을 메운다)
         } else if (c.mode == Mode.CHASE) {
-            speed = frenzy ? EscapeRules.FRENZY_CHASE_SPEED : EscapeRules.DOLL_CHASE_SPEED;
+            speed = stage >= 2 ? EscapeRules.FRENZY_CHASE_SPEED : stage == 1 ? EscapeRules.AWAKE_CHASE_SPEED : EscapeRules.DOLL_CHASE_SPEED;
         } else {
-            speed = frenzy ? EscapeRules.FRENZY_WANDER_SPEED : EscapeRules.DOLL_WANDER_SPEED;
+            speed = stage >= 2 ? EscapeRules.FRENZY_WANDER_SPEED : stage == 1 ? EscapeRules.AWAKE_WANDER_SPEED : EscapeRules.DOLL_WANDER_SPEED;
         }
         double budget = speed * dt;
         for (int guard = 0; guard < 16 && budget > 1e-6; guard++) {

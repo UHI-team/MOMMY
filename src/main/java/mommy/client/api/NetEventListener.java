@@ -143,12 +143,22 @@ public interface NetEventListener {
 
     // ===== 3D 탈출 (ESCAPE) =====  (3D 팀. FSTATE 는 여기로 오지 않는다: NetworkClient.sampleEscapeOpponent)
 
-    /** ESCAPE_START|열쇠자리번호|시작x|시작z */
+    /** ESCAPE_START|열쇠자리번호|시작x|시작z (열쇠 하나짜리, 예전 형식) */
     default void onEscapeStart(int keySpot, double startX, double startZ) {
     }
 
-    /** KEY_STATE|들고있는playerId (0 = 제자리) */
+    /** ESCAPE_START|열쇠0자리|시작x|시작z|열쇠1자리 (열쇠1자리 -1 = 열쇠 하나짜리) */
+    default void onEscapeStart(int keySpot0, double startX, double startZ, int keySpot1) {
+        onEscapeStart(keySpot0, startX, startZ);
+    }
+
+    /** KEY_STATE|들고있는playerId (0번 열쇠, 0 = 제자리) */
     default void onKeyState(int holderPlayerId) {
+    }
+
+    /** KEY_STATE|들고있는playerId|열쇠번호 (0 = 제자리, -1 = 출구 문 자물쇠에 꽂힘) */
+    default void onKeyState(int holderPlayerId, int keyIndex) {
+        if (keyIndex == 0) onKeyState(holderPlayerId);
     }
 
     /** EXIT_STATE|1/0 */

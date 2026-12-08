@@ -540,26 +540,29 @@ public final class Protocol {
     }
 
     // ===== 3D 탈출 (ESCAPE) =====
-    // 문이 쾅 닫힌 뒤(SCENE_PLAY|DOOR 다음) 1인칭 3D 건물에서 열쇠를 찾아 출구 문을 열고 나가는 단계.
+    // 문이 쾅 닫힌 뒤(SCENE_PLAY|DOOR 다음) 1인칭 3D 건물에서 열쇠 둘(1층·지하)을 찾아 출구 문 자물쇠 둘에 꽂고 나가는 단계.
     // 좌표는 m (x 동쪽, y 위, z 남쪽), 각도는 도. 맵·판정 값은 mommy.common.escape (EscapeMap, EscapeRules).
     // 이 구역의 상수·만들기·해석은 3D 팀이 관리한다 (위쪽 구역과 섞지 않는다).
     // =================================================================
 
-    /** S→C ESCAPE_START|열쇠자리번호|시작x|시작z  (탈출 시작. 엄마는 시작 자리 왼쪽, 아빠는 오른쪽에 선다) */
+    /**
+     * S→C ESCAPE_START|열쇠0자리|시작x|시작z|열쇠1자리  (탈출 시작. 엄마는 시작 자리 왼쪽, 아빠는 오른쪽에 선다).
+     * 열쇠는 둘(1층 하나·지하 하나). 맨 끝 열쇠1자리가 없으면(예전 판) 열쇠 하나짜리로 본다(-1).
+     */
     public static final String ESCAPE_START = "ESCAPE_START";
     /** C→S FSTATE|x|y|z|yaw|pitch (초당 30번)  /  S→C FSTATE|playerId|x|y|z|yaw|pitch (상대에게만) */
     public static final String FSTATE = "FSTATE";
-    /** C→S KEY_PICK  (E: 열쇠 줍기. 서버가 마지막 FSTATE 로 거리를 잰다) */
+    /** C→S KEY_PICK|열쇠번호  (E: 열쇠 줍기. 서버가 마지막 FSTATE 로 거리를 잰다. 번호가 없으면 가장 가까운 것) */
     public static final String KEY_PICK = "KEY_PICK";
-    /** S→C KEY_STATE|들고있는playerId  (0 = 열쇠가 제자리에 있음) */
+    /** S→C KEY_STATE|들고있는playerId|열쇠번호  (0 = 제자리, -1 = 출구 문 자물쇠에 꽂힘. 번호가 없으면 0번) */
     public static final String KEY_STATE = "KEY_STATE";
-    /** C→S DOOR_OPEN  (열쇠 든 사람이 출구 문 앞에서 E) */
+    /** C→S DOOR_OPEN  (열쇠 든 사람이 출구 문 앞에서 E → 든 열쇠를 자물쇠에 꽂는다. 둘 다 꽂히면 문이 열림) */
     public static final String DOOR_OPEN = "DOOR_OPEN";
     /** S→C EXIT_STATE|열림(1/0) */
     public static final String EXIT_STATE = "EXIT_STATE";
     /** S→C FDOLL|id|종류|x|z|yaw  (2단계: 3D 맵을 돌아다니는 인형·해피 박사, 초당 10번. y 는 그 자리 바닥 높이) */
     public static final String FDOLL = "FDOLL";
-    /** S→C ESCAPE_CAUGHT|잡힌playerId  (2단계: 점프스케어 뒤 둘 다 시작 자리로, 열쇠는 제자리로. 뒤이어 KEY_STATE|0) */
+    /** S→C ESCAPE_CAUGHT|잡힌playerId  (점프스케어 뒤 둘 다 시작 자리로, 손에 든 열쇠는 제자리로. 뒤이어 KEY_STATE|0|i. 꽂은 열쇠는 그대로) */
     public static final String ESCAPE_CAUGHT = "ESCAPE_CAUGHT";
 
     /**
@@ -571,7 +574,12 @@ public final class Protocol {
     /** FDOLL 종류: 해피 박사 */
     public static final String FDOLL_DOCTOR = "DOCTOR";
 
-    /** S→C ESCAPE_START|열쇠자리번호|시작x|시작z */
+    /** S→C ESCAPE_START|열쇠0자리|시작x|시작z|열쇠1자리 */
+    public static String escapeStart(int keySpot0, double startX, double startZ, int keySpot1) {
+        return build(ESCAPE_START, keySpot0, startX, startZ, keySpot1);
+    }
+
+    /** S→C ESCAPE_START (열쇠 하나짜리, 예전 형식) */
     public static String escapeStart(int keySpot, double startX, double startZ) {
         return build(ESCAPE_START, keySpot, startX, startZ);
     }
@@ -586,14 +594,24 @@ public final class Protocol {
         return build(FSTATE, playerId, s.x(), s.y(), s.z(), s.yaw(), s.pitch());
     }
 
-    /** C→S KEY_PICK */
+    /** C→S KEY_PICK (가장 가까운 열쇠) */
     public static String keyPick() {
         return KEY_PICK;
     }
 
-    /** S→C KEY_STATE|들고있는playerId (0 = 제자리) */
+    /** C→S KEY_PICK|열쇠번호 */
+    public static String keyPick(int keyIndex) {
+        return build(KEY_PICK, keyIndex);
+    }
+
+    /** S→C KEY_STATE|들고있는playerId (0번 열쇠, 0 = 제자리) */
     public static String keyState(int holderPlayerId) {
         return build(KEY_STATE, holderPlayerId);
+    }
+
+    /** S→C KEY_STATE|들고있는playerId|열쇠번호 (0 = 제자리, -1 = 자물쇠에 꽂힘) */
+    public static String keyState(int holderPlayerId, int keyIndex) {
+        return build(KEY_STATE, holderPlayerId, keyIndex);
     }
 
     /** C→S DOOR_OPEN */

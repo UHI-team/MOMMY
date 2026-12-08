@@ -74,7 +74,7 @@ public class SoundManager {
     private int activeGameClips;
     private final Random random = new Random();
     /** 동시에 울릴 수 있는 조작 소리 수 */
-    private static final int MAX_GAME_CLIPS = 8;
+    private static final int MAX_GAME_CLIPS = 16;
     /** 조작 소리 변형 파일 <이름>1 ~ <이름>9 */
     static final int MAX_VARIANTS = 9;
     // 배경음악 (sound 스레드에서만). 한 번에 한 곡만 반복한다

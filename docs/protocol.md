@@ -227,19 +227,19 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 
 | 명령 | 방향 | 형식 | 예 | 처리 |
 |---|---|---|---|---|
-| ESCAPE_START | S→C | `ESCAPE_START\|열쇠자리번호\|시작x\|시작z` | `ESCAPE_START\|3\|32.000\|43.600` | 탈출 시작. 열쇠 자리는 후보 13곳(1층 7·지하 6, `EscapeMap.keySpots`) 중 서버가 무작위. 엄마는 시작 자리 왼쪽(x−0.7), 아빠는 오른쪽(x+0.7)에 북쪽을 보고 선다 |
+| ESCAPE_START | S→C | `ESCAPE_START\|열쇠0자리\|시작x\|시작z\|열쇠1자리` | `ESCAPE_START\|3\|32.000\|43.600\|9` | 탈출 시작. **열쇠 둘**: 0번은 1층 후보 7곳, 1번은 지하 후보 6곳(`EscapeMap.keySpots`) 중 서버가 무작위. 맨 끝 값이 없으면(예전 판) 열쇠 하나. 엄마는 시작 자리 왼쪽(x−0.7), 아빠는 오른쪽(x+0.7)에 북쪽을 보고 선다 |
 | FSTATE | C→S | `FSTATE\|x\|y\|z\|yaw\|pitch` | `FSTATE\|38.500\|0.000\|12.000\|90.000\|-5.000` | 내 위치·시선, 초당 30번(대기 중인 FSTATE 는 최신 1개만). NaN·맵 밖 값은 서버가 버린다 |
 | FSTATE | S→C | `FSTATE\|playerId\|x\|y\|z\|yaw\|pitch` | | 상대에게만 중계. 클라이언트는 100ms 과거를 보간해서 그린다(`FpsInterpolator`) |
-| KEY_PICK | C→S | `KEY_PICK` | | E. 서버가 그 사람의 마지막 FSTATE 로 열쇠까지 수평 1.8 m 안, 높이 차 2 m 안(같은 층)이면 줍게 한다 |
-| KEY_STATE | S→C | `KEY_STATE\|들고있는playerId` | `KEY_STATE\|2` | 0 = 제자리. 둘에게. 처음 0 → 누구 로 바뀌면 화면이 광란 연출(불빛 깜빡임·"…마미?"·흔들림 2.5초) |
-| DOOR_OPEN | C→S | `DOOR_OPEN` | | 열쇠 든 사람이 1층 출구 문(동쪽 직원 휴게실 벽) 가운데에서 2.2 m 안일 때만. 아니면 무시 |
+| KEY_PICK | C→S | `KEY_PICK\|열쇠번호` | `KEY_PICK\|1` | E. 서버가 그 사람의 마지막 FSTATE 로 그 열쇠까지 수평 1.8 m 안, 높이 차 2 m 안(같은 층)이면 줍게 한다. 번호가 없으면 닿는 것 중 가장 가까운 열쇠. 한 사람이 둘 다 들 수 있다 |
+| KEY_STATE | S→C | `KEY_STATE\|들고있는playerId\|열쇠번호` | `KEY_STATE\|2\|0` | 0 = 제자리, **−1 = 출구 문 자물쇠에 꽂힘**. 둘에게. 열쇠가 하나 더 나올 때마다 화면이 깨어남 연출(불빛·정전 깜빡임·흔들림 2.5초): 하나째 "…마미?", 둘째 "마미… 화났어." |
+| DOOR_OPEN | C→S | `DOOR_OPEN` | | 열쇠 든 사람이 1층 출구 문(동쪽 직원 휴게실 벽) 가운데에서 2.2 m 안일 때만: 든 열쇠를 모두 자물쇠에 꽂는다(`KEY_STATE\|-1\|i`). 자물쇠 둘이 다 차면 `EXIT_STATE\|1`. 아니면 무시 |
 | EXIT_STATE | S→C | `EXIT_STATE\|1/0` | `EXIT_STATE\|1` | 1 = 문 열림(밖으로 젖혀짐). 잡히면 0 으로 다시 잠김 |
 | FDOLL | S→C | `FDOLL\|id\|종류\|x\|z\|yaw` | `FDOLL\|1\|DOCTOR\|26.500\|8.200\|90.000` | 추격자 위치, 초당 10번. 종류: DOCTOR(해피 박사) / RABBIT / PORCELAIN / SLICE / ROLYPOLY, **GONE = 치움**. y 는 보내지 않는다: 처음엔 `EscapeMap.chaserSpawns` 의 그 id 층 바닥, 그 뒤로는 직전 높이의 층 바닥(계단이면 비탈)으로 이어서 정한다 |
-| ESCAPE_CAUGHT | S→C | `ESCAPE_CAUGHT\|잡힌playerId` | `ESCAPE_CAUGHT\|1` | 점프스케어(2.2초) 뒤 **둘 다 시작 자리로**. 이어서 열쇠를 들고 있었으면 `KEY_STATE\|0`, 문이 열려 있었으면 `EXIT_STATE\|0` |
+| ESCAPE_CAUGHT | S→C | `ESCAPE_CAUGHT\|잡힌playerId` | `ESCAPE_CAUGHT\|1` | 점프스케어(2.2초) 뒤 **둘 다 시작 자리로**. 이어서 손에 든 열쇠마다 `KEY_STATE\|0\|i` (제자리로). 자물쇠에 꽂은 열쇠·열린 문은 그대로 |
 | FSWING | C→S | `FSWING\|분류\|x\|y\|z` | `FSWING\|box\|33.000\|-2.950\|39.500` | 좌클릭 팔 휘두르기(0.3초 간격). 분류 = `none`(헛손질)·`wood`·`metal`·`box`·`wall`·`soft`·`plastic`, x y z = 맞은 자리(헛손질이면 주먹 끝). 게임 판정 없음 |
 | FSWING | S→C | `FSWING\|playerId\|분류\|x\|y\|z` | `FSWING\|1\|box\|33.000\|-2.950\|39.500` | 상대에게만 중계. 모르는 분류·NaN·마지막 FSTATE 에서 4 m 넘는 자리·같은 사람 0.15초 안 다음 것은 버린다. 받은 쪽은 그 자리 타격음(`punch_분류`, 헛손질은 `swing`)을 거리·좌우에 따라 듣고, 상대 모델이 든 것을 내려친다 |
 
-탈출 끝: 문이 열린 뒤 두 사람이 모두 출구 구역(문 밖 뒷골목, `EscapeMap.EXIT_ZONE`)에 한 번씩 들어가면 `onEscaped` → 흐름 팀이 `SCENE_PLAY|ENDING`. 한 사람이 나가면(끊김) 남은 사람만 나가도 된다. 열쇠를 든 사람이 나가면 열쇠는 제자리(`KEY_STATE|0`).
+탈출 끝: 문이 열린 뒤 두 사람이 모두 출구 구역(문 밖 뒷골목, `EscapeMap.EXIT_ZONE`)에 한 번씩 들어가면 `onEscaped` → 흐름 팀이 `SCENE_PLAY|ENDING`. 한 사람이 나가면(끊김) 남은 사람만 나가도 된다. 열쇠를 든 사람이 나가면 든 열쇠는 제자리(`KEY_STATE|0|i`).
 
 추격 (서버가 움직임, `EscapeChase`)
 
@@ -247,18 +247,21 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 - **광란(열쇠를 집고 2.5초 뒤)**: 인형 넷이 더 나오고(5·6·7·8, 사람들 눈에 안 띄는 먼 자리에서), 모두 빨라진다(쫓기 2.9 m/s, 14 m 안을 봄, 열쇠 든 사람을 더 노림). **해피 박사(1)** 가 열쇠 든 사람과 같은 층의 길로 10~20칸 떨어진 곳, 그리고 출구에서 그 사람보다 먼 쪽(등 뒤)에 나타나 보든 안 보든 끝까지 쫓는다(4.3 m/s: 걷는 사람(3.0)보다 빠르고 달리는 사람(5.2)보다 느림, 멈칫했다 튀어나가기). 인형은 자기 층만, 박사는 계단으로 층을 넘나든다.
 - **협동**: 열쇠를 안 든 사람이 박사 6 m 안에서 눈에 띄면(벽에 안 가리고 열쇠 든 사람보다 가까움) 박사가 3.5초 동안 그 사람에게 꾀인다. 한 사람이 꾀어내는 동안 열쇠 든 사람이 빠져나간다.
 - **균형 시험**(`EscapeBalanceTest`): 열쇠 자리 13곳마다 단순 로봇이 열쇠를 집자마자 출구로 — 달리면 75% 넘게 탈출, 걸으면 절반 넘게 잡히도록 숫자를 맞췄다.
-- **잡힘**: 0.85 m 안(높이 차 2.5 m 안: 점프·소품 위에서도 잡히고 위·아래층끼리는 안 잡힘) → `ESCAPE_CAUGHT` → 조용함으로 되돌림(박사·추가 인형은 `FDOLL|id|GONE`), 5.2초 동안 아무도 안 움직이고 아무도 안 잡힌다. 뒷골목(출구 구역)에 나간 사람은 안 잡힌다.
+- **건물이 깨어나는 단계** (서버 `EscapeChase.stage`): 제자리에 없는 열쇠 수만큼 2.5초 연출 뒤 한 단계씩. 0 조용함(인형 셋) → 1 깨어남(광란용 인형 절반이 더 나오고 빨라짐·멀리 봄) → 2 광란(나머지 인형 + 해피 박사). 잡히면 조용함으로 돌아가지만, 꽂아 둔 열쇠가 있으면 쉬는 시간 뒤 그만큼 다시 깨어난다.
+- **잡힘**: 0.9 m 안(높이 차 2.5 m 안: 점프·소품 위에서도 잡히고 위·아래층끼리는 안 잡힘) → `ESCAPE_CAUGHT` → 조용함으로 되돌림(박사·추가 인형은 `FDOLL|id|GONE`), 5.2초 동안 아무도 안 움직이고 아무도 안 잡힌다. 뒷골목(출구 구역)에 나간 사람은 안 잡힌다.
 - 배경음: 조용함 `escape_dread`(없으면 `climb1`, 그것도 없으면 드론), 광란 `escape_chase`(없으면 `chase`, 그것도 없으면 심장 소리).
 
 한 판 예시
 
 ```
 S→C*  SCENE_PLAY|DOOR  …  C1,C2→S SCENE_DONE|DOOR
-S→C*  ESCAPE_START|5|32.000|43.600
+S→C*  ESCAPE_START|5|32.000|43.600|9
 C1→S  FSTATE|31.300|0.000|43.600|0.000|0.000     S→C2  FSTATE|1|31.300|0.000|43.600|0.000|0.000   (초당 30번씩 서로)
 S→C*  FDOLL|2|RABBIT|31.500|20.800|180.000 …    (초당 10번)
-C2→S  KEY_PICK                                   S→C*  KEY_STATE|2      (2.5초 뒤 박사 등장: FDOLL|1|DOCTOR|…)
+C2→S  KEY_PICK|0                                 S→C*  KEY_STATE|2|0    (2.5초 뒤 인형이 더 깨어남)
+C1→S  KEY_PICK|1                                 S→C*  KEY_STATE|1|1    (지하. 2.5초 뒤 박사 등장: FDOLL|1|DOCTOR|…)
+C2→S  DOOR_OPEN                                  S→C*  KEY_STATE|-1|0   (자물쇠 1/2)
 C1→S  FSWING|wood|31.200|1.500|36.000           S→C2  FSWING|1|wood|31.200|1.500|36.000   (좌클릭, 소리용)
-C2→S  DOOR_OPEN                                  S→C*  EXIT_STATE|1
+C1→S  DOOR_OPEN                                  S→C*  KEY_STATE|-1|1, EXIT_STATE|1   (자물쇠 2/2 → 문 열림)
 (둘 다 뒷골목)                                   S→C*  SCENE_PLAY|ENDING   ← 흐름 팀
 ```

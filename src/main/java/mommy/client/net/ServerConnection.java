@@ -423,11 +423,13 @@ public class ServerConnection implements NetworkClient {
                 int keySpot = m.intArg(0);
                 double x = finiteArg(m, 1);
                 double z = finiteArg(m, 2);
-                post(s, l -> l.onEscapeStart(keySpot, x, z));
+                int keySpot1 = m.argCount() > 3 ? m.intArg(3) : -1;
+                post(s, l -> l.onEscapeStart(keySpot, x, z, keySpot1));
             }
             case Protocol.KEY_STATE -> {
                 int holder = m.intArg(0);
-                post(s, l -> l.onKeyState(holder));
+                int index = m.argCount() > 1 ? intArgIn(m, 1, 0, mommy.common.escape.EscapeRules.KEY_COUNT - 1) : 0;
+                post(s, l -> l.onKeyState(holder, index));
             }
             case Protocol.EXIT_STATE -> {
                 boolean open = flagArg(m, 0);
@@ -898,6 +900,11 @@ public class ServerConnection implements NetworkClient {
     @Override
     public void sendKeyPick() {
         send(Protocol.keyPick());
+    }
+
+    @Override
+    public void sendKeyPick(int keyIndex) {
+        send(Protocol.keyPick(keyIndex));
     }
 
     @Override

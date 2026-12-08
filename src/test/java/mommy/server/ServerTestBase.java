@@ -180,10 +180,15 @@ abstract class ServerTestBase {
      */
     protected static void escapeTogether(TestClient keyHolder, TestClient other, Message esc)
             throws IOException, InterruptedException {
-        EscapeMap.KeySpot key = EscapeMap.get().keySpot(esc.intArg(0));
-        keyHolder.send(Protocol.fstate(new FpsState(key.x(), key.y(), key.z(), 0, 0)));
-        keyHolder.send(Protocol.keyPick());
-        keyHolder.waitFor(Protocol.KEY_STATE, m -> m.intArg(0) == keyHolder.id);
+        for (int i = 0; i < 2; i++) { // 열쇠 둘 (1층·지하)
+            int spot = i == 0 ? esc.intArg(0) : esc.argCount() > 3 ? esc.intArg(3) : -1;
+            if (spot < 0) continue;
+            EscapeMap.KeySpot key = EscapeMap.get().keySpot(spot);
+            int idx = i;
+            keyHolder.send(Protocol.fstate(new FpsState(key.x(), key.y(), key.z(), 0, 0)));
+            keyHolder.send(Protocol.keyPick(idx));
+            keyHolder.waitFor(Protocol.KEY_STATE, m -> m.intArg(0) == keyHolder.id && (m.argCount() < 2 || m.intArg(1) == idx));
+        }
         keyHolder.send(Protocol.fstate(new FpsState(EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ(), 0, 0)));
         keyHolder.send(Protocol.doorOpen());
         keyHolder.waitFor(Protocol.EXIT_STATE, m -> m.boolArg(0));

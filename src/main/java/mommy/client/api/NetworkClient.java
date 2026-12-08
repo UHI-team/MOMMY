@@ -141,8 +141,13 @@ public interface NetworkClient {
     default void clearEscapeOpponent() {
     }
 
-    /** KEY_PICK (E: 열쇠 줍기) */
+    /** KEY_PICK (E: 열쇠 줍기, 가장 가까운 것) */
     default void sendKeyPick() {
+    }
+
+    /** KEY_PICK|열쇠번호 (E: 그 열쇠 줍기) */
+    default void sendKeyPick(int keyIndex) {
+        sendKeyPick();
     }
 
     /** DOOR_OPEN (열쇠 든 사람이 출구 문 앞에서 E) */

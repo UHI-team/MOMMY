@@ -167,6 +167,9 @@ final class Models3D {
         private final Group glint = new Group();
         private final Rotate glintFace = new Rotate(0, Rotate.Y_AXIS), glintSpin = new Rotate(0, Rotate.Z_AXIS);
         private final PhongMaterial sparkleOn = mat(Color.web("#fff6c8"), 1.0), sparkleOff = mat(Color.web("#806a20"), 0.2);
+        /** 바닥에서 도는 회전 (프레임마다 새로 만들지 않고 각도만 바꾼다) */
+        private final Rotate spinYaw = new Rotate(0, Rotate.Y_AXIS), spinTilt = new Rotate(70, Rotate.X_AXIS);
+        private boolean onSpot;
 
         KeyNode() {
             PhongMaterial gold = new PhongMaterial(Color.web("#d9b13c"));
@@ -205,7 +208,11 @@ final class Models3D {
          * @param eyeX eyeY eyeZ 보는 사람 눈 (월드 m)
          */
         void animateOnSpot(double timeSec, double eyeX, double eyeY, double eyeZ) {
-            spin.getTransforms().setAll(rot(timeSec * 40 % 360, Rotate.Y_AXIS), rot(70, Rotate.X_AXIS));
+            if (!onSpot) {
+                onSpot = true;
+                spin.getTransforms().setAll(spinYaw, spinTilt);
+            }
+            spinYaw.setAngle(timeSec * 40 % 360);
             spin.setTranslateY(-0.03 - 0.015 * Math.sin(timeSec * 2.2));
             boolean on = (timeSec % 2.4) < 0.18;
             sparkle.setMaterial(on ? sparkleOn : sparkleOff);
@@ -227,6 +234,8 @@ final class Models3D {
 
         /** 손에 든 모습 */
         void held() {
+            if (!onSpot && !spin.getTransforms().isEmpty()) return; // 이미 든 모습
+            onSpot = false;
             spin.getTransforms().setAll(rot(90, Rotate.Z_AXIS));
             spin.setTranslateY(0);
             sparkle.setMaterial(sparkleOff);
@@ -265,6 +274,10 @@ final class Models3D {
         final Group root = new Group();
         private final Group leafN = new Group(), leafS = new Group();
         private final Group lock = new Group();
+        /** 자물쇠 둘 (열쇠가 꽂히면 초록으로 빛난다) */
+        private final Box[] pads = new Box[2];
+        private final PhongMaterial padLocked = mat(Color.web("#8a2a20"), 0.45), padOpen = mat(Color.web("#5fe070"), 0.9);
+        private int padsIn = -1, padsTotal = -1;
         private double open;      // 0 닫힘 ~ 1 다 열림
         private boolean opening;
 
@@ -290,8 +303,26 @@ final class Models3D {
             PhongMaterial brass = mat(Color.web("#b8902a"), 0.2);
             double zc = -(z0 + z1) / 2;
             lock.getChildren().addAll(box(0.03, 0.03, 0.9, chain, doorX - 0.08, -1.05, zc),
-                    box(0.06, 0.12, 0.1, brass, doorX - 0.11, -0.97, zc));
+                    box(0.03, 0.03, 0.9, chain, doorX - 0.08, -1.45, zc));
+            // 자물쇠 둘: 위·아래 사슬에 하나씩. 몸통(놋쇠) + 열쇠 구멍 빛(빨강 → 꽂히면 초록)
+            for (int i = 0; i < pads.length; i++) {
+                double y = i == 0 ? -0.97 : -1.37;
+                lock.getChildren().add(box(0.06, 0.12, 0.1, brass, doorX - 0.11, y, zc));
+                pads[i] = box(0.012, 0.035, 0.035, padLocked, doorX - 0.145, y + 0.01, zc);
+                lock.getChildren().add(pads[i]);
+            }
             root.getChildren().addAll(leafN, leafS, lock);
+        }
+
+        /** 꽂힌 열쇠 수 / 자물쇠 수 (자물쇠 하나짜리 판이면 아래 것은 숨김) */
+        void setLocks(int in, int total) {
+            if (in == padsIn && total == padsTotal) return;
+            padsIn = in;
+            padsTotal = total;
+            for (int i = 0; i < pads.length; i++) {
+                pads[i].setVisible(i < total);
+                pads[i].setMaterial(i < in ? padOpen : padLocked);
+            }
         }
 
         void setOpen(boolean on) {

@@ -59,6 +59,20 @@ public final class EscapeRules {
     /** 상대 소리가 이보다 멀면 안 들린다 (m) */
     public static final double HEAR_RANGE_M = 18.0;
 
+    // ---------------- 열쇠 ----------------
+    /** 출구 문 자물쇠 수 = 찾아야 하는 열쇠 수. 하나는 1층, 하나는 지하에 놓인다 */
+    public static final int KEY_COUNT = 2;
+    /** KEY_STATE 의 "든 사람" 값: 출구 문 자물쇠에 꽂힘 (0 = 제자리, 양수 = 든 사람 playerId) */
+    public static final int KEY_IN_DOOR = -1;
+
+    // ---------------- 숨 (달리기 체력, 클라이언트) ----------------
+    /** 쉬지 않고 달릴 수 있는 시간 (초). 다 쓰면 숨이 차서 STAMINA_RECOVER 까지 못 달린다 */
+    public static final double STAMINA_SECONDS = 6.5;
+    /** 숨이 찬 뒤 다시 달릴 수 있는 체력 (0~1) */
+    public static final double STAMINA_RECOVER = 0.4;
+    /** 체력이 차오르는 빠르기 (초당, 걷기·서 있기) */
+    public static final double STAMINA_REGEN_WALK = 0.16, STAMINA_REGEN_IDLE = 0.28;
+
     // ---------------- 서버 판정 ----------------
     /** 열쇠를 주울 수 있는 수평 거리 (m). 서버가 마지막 FSTATE 로 잰다 (통신 지연을 생각해 화면 안내보다 조금 넉넉히) */
     public static final double KEY_PICK_RADIUS = 1.8;
@@ -81,18 +95,20 @@ public final class EscapeRules {
     /** FDOLL 종류 값 "사라짐" (광란이 끝나 박사·추가 인형을 치울 때) */
     public static final String FDOLL_GONE = "GONE";
     /** 인형·박사가 이만큼 가까우면 잡힘 (m, 수평 거리, 높이 차 CATCH_HEIGHT 안) */
-    public static final double CATCH_RADIUS = 0.85;
+    public static final double CATCH_RADIUS = 0.9;
     /**
      * 잡힘 판정의 높이 차 (m). 층 사이(3.6 m)보다 작고, 소품 위(최대 1.2 m)에서 점프한 높이(+0.55 m)보다 크다
      * → 점프하거나 상자 위에 올라가도 잡히고, 위·아래층끼리는 안 잡힌다.
      */
     public static final double CATCH_HEIGHT = 2.5;
     /** 조용할 때 인형: 돌아다니는 빠르기, 쫓는 빠르기 (m/s), 알아채는 거리 (m) */
-    public static final double DOLL_WANDER_SPEED = 0.9, DOLL_CHASE_SPEED = 2.2, DOLL_SIGHT_M = 7.0;
-    /** 광란 때 인형: 돌아다니는·쫓는 빠르기 (m/s), 알아채는 거리 (m). 걷는 사람(3.0)과 비슷하게 */
-    public static final double FRENZY_WANDER_SPEED = 1.8, FRENZY_CHASE_SPEED = 2.9, FRENZY_SIGHT_M = 14.0;
+    public static final double DOLL_WANDER_SPEED = 1.0, DOLL_CHASE_SPEED = 2.5, DOLL_SIGHT_M = 8.5;
+    /** 열쇠 하나를 집은 뒤(깨어남) 인형: 돌아다니는·쫓는 빠르기 (m/s), 알아채는 거리 (m) */
+    public static final double AWAKE_WANDER_SPEED = 1.4, AWAKE_CHASE_SPEED = 2.8, AWAKE_SIGHT_M = 11.0;
+    /** 열쇠 둘을 다 집은 뒤(광란) 인형: 돌아다니는·쫓는 빠르기 (m/s), 알아채는 거리 (m). 걷는 사람(3.0)보다 조금 빠르게 */
+    public static final double FRENZY_WANDER_SPEED = 2.0, FRENZY_CHASE_SPEED = 3.05, FRENZY_SIGHT_M = 16.0;
     /** 해피 박사 빠르기 (m/s): 걷는 사람보다 빠르고 달리는 사람(5.2)보다 느리다. 멈칫했다 튀어나가기를 되풀이 */
-    public static final double DOCTOR_SPEED = 4.3;
+    public static final double DOCTOR_SPEED = 4.4;
     /**
      * 협동: 열쇠를 안 든 사람이 박사 DOCTOR_LURE_M 안에서 눈에 띄면(벽에 안 가림, 열쇠 든 사람보다 가까움)
      * 박사가 DOCTOR_LURE_MS 동안 그 사람을 쫓는다 → 한 사람이 꾀어내는 동안 열쇠 든 사람이 빠져나간다.
@@ -102,13 +118,13 @@ public final class EscapeRules {
     /** 해피 박사가 나타나는 곳: 열쇠 든 사람에게서 길로 이만큼 떨어진 곳을 고른다 (칸) */
     public static final int DOCTOR_SPAWN_MIN_CELLS = 10, DOCTOR_SPAWN_MAX_CELLS = 20;
     /** 인형이 쫓다가 이 시간 동안 못 보면 포기 (ms) */
-    public static final int LOSE_SIGHT_MS = 4500;
+    public static final int LOSE_SIGHT_MS = 6000;
     /** 잡힌 뒤 점프스케어를 보여 주는 시간 (ms). 이 동안과 그 뒤 잠깐은 아무도 다시 잡히지 않는다 */
     public static final int CAUGHT_SCARE_MS = 2200;
     /** 잡힌 뒤 다시 움직이기까지 더 쉬는 시간 (ms) */
     public static final int AFTER_CAUGHT_REST_MS = 3000;
     /** ESCAPE_START 뒤 이 시간 동안은 인형이 움직이지 않는다 (ms, 둘러볼 시간) */
-    public static final int CHASE_GRACE_MS = 10_000;
+    public static final int CHASE_GRACE_MS = 8_000;
     /** 열쇠를 집은 뒤 광란이 시작되기까지 (ms): 불빛 깜빡임·"마미…?"·흔들림 연출 시간 */
     public static final int FRENZY_DELAY_MS = 2500;
 }

@@ -108,9 +108,24 @@ class EscapeNetworkTest {
             start.set(new double[]{keySpot, startX, startZ});
         }
 
+        final AtomicReference<int[]> keys = new AtomicReference<>(new int[]{-9, -9});
+
+        @Override
+        public void onEscapeStart(int keySpot, double startX, double startZ, int keySpot1) {
+            start.set(new double[]{keySpot, startX, startZ, keySpot1});
+        }
+
         @Override
         public void onKeyState(int holder) {
             keyHolder.set(holder);
+        }
+
+        @Override
+        public void onKeyState(int holder, int index) {
+            int[] k = keys.get().clone();
+            k[index] = holder;
+            keys.set(k);
+            if (index == 0) keyHolder.set(holder);
         }
 
         @Override
@@ -191,11 +206,14 @@ class EscapeNetworkTest {
 
     @Test
     void keyDoorAndEscapeOverTheWire() throws Exception {
-        EscapeMap.KeySpot k = EscapeMap.get().keySpot((int) momRec.start.get()[0]);
-        momPos = new FpsState(k.x() + 0.5, k.y() < -1 ? EscapeMap.B1_FLOOR : 0, k.z(), 0, 0);
-        Thread.sleep(150); // 서버가 새 위치를 받을 때까지 (FSTATE 30Hz)
-        mom.sendKeyPick();
-        waitUntil(() -> momRec.keyHolder.get() == 1 && dadRec.keyHolder.get() == 1);
+        for (int i = 0; i < 2; i++) { // 열쇠 둘 (1층·지하)
+            int idx = i;
+            EscapeMap.KeySpot k = EscapeMap.get().keySpot((int) momRec.start.get()[i == 0 ? 0 : 3]);
+            momPos = new FpsState(k.x() + 0.5, k.y() < -1 ? EscapeMap.B1_FLOOR : 0, k.z(), 0, 0);
+            Thread.sleep(150); // 서버가 새 위치를 받을 때까지 (FSTATE 30Hz)
+            mom.sendKeyPick(idx);
+            waitUntil(() -> momRec.keys.get()[idx] == 1 && dadRec.keys.get()[idx] == 1);
+        }
 
         momPos = new FpsState(EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ(), 90, 0);
         Thread.sleep(150);

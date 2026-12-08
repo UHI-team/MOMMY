@@ -242,7 +242,209 @@ public final class SoundSynth {
         if (name.startsWith("land_")) return footstep(name.substring(5), true, pitch, rnd);
         if (name.equals("swing")) return swish(pitch, rnd);
         if (name.startsWith("punch_")) return punch(name.substring(6), pitch, rnd);
-        return null;
+        return switch (name) {
+            case "hb" -> heartBeatOnce(pitch);
+            case "breath" -> breath(pitch, rnd);
+            case "doll_step" -> dollStep(pitch, rnd);
+            case "giggle" -> giggle(pitch, rnd);
+            case "snip" -> snip(pitch, rnd);
+            case "stinger" -> stinger(pitch, rnd);
+            case "whisper" -> whisper(pitch, rnd);
+            case "creak" -> creak(pitch, rnd);
+            case "distant_bang" -> distantBang(pitch, rnd);
+            case "buzz" -> buzz(rnd);
+            case "key_insert" -> keyInsert(pitch, rnd);
+            default -> null;
+        };
+    }
+
+    // ------------------------------------------------------------------
+    // 3D 탈출 공포 연출 (파일이 없을 때 합성)
+    // ------------------------------------------------------------------
+
+    /** 심장 한 번: 쿵-쿵 (lub-dub), 아주 낮게 */
+    private static byte[] heartBeatOnce(double pitch) {
+        double[] out = new double[samples(0.55)];
+        addThump(out, 0, 1.0 * pitch);
+        addThump(out, 0.16, 0.65);
+        return toBytes(echo(out, 0.03, 0.25, 2), 0.95);
+    }
+
+    /** 헐떡임: 숨 들이쉬고 내쉬는 거친 잡음 두 번 */
+    private static byte[] breath(double pitch, Random rnd) {
+        double dur = 0.95 / pitch;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double lo = 0, bp = 0;
+        for (int i = 0; i < n; i++) {
+            double k = i / (double) n;
+            double x = rnd.nextDouble() * 2 - 1;
+            lo += 0.18 * (x - lo);
+            bp += 0.6 * ((x - lo) - bp);
+            // 들숨(짧고 높게) 0~0.35, 날숨(길고 낮게) 0.42~1
+            double in = k < 0.35 ? Math.sin(Math.PI * k / 0.35) : 0;
+            double ex = k > 0.42 ? Math.sin(Math.PI * (k - 0.42) / 0.58) : 0;
+            out[i] = in * 0.55 * bp + ex * (0.6 * lo + 0.35 * bp);
+        }
+        return toBytes(out, 0.5);
+    }
+
+    /** 인형 발소리: 작은 나무·도자기 딸깍 + 삐걱 */
+    private static byte[] dollStep(double pitch, Random rnd) {
+        int n = samples(0.18);
+        double[] out = new double[n];
+        double hi = 0;
+        double f = (900 + rnd.nextDouble() * 500) * pitch;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            hi += 0.6 * (x - hi);
+            out[i] = 0.6 * Math.sin(TAU * f * t) * Math.exp(-t * 70) + 0.4 * hi * Math.exp(-t * 160)
+                    + 0.35 * Math.sin(TAU * 140 * pitch * t) * Math.exp(-t * 45);
+        }
+        return toBytes(out, 0.55);
+    }
+
+    /** 아이 같은 킥킥 웃음: 높은 목소리 짧게 서너 번, 메아리 */
+    private static byte[] giggle(double pitch, Random rnd) {
+        double[] out = new double[samples(1.4)];
+        int count = 3 + rnd.nextInt(2);
+        double f = (520 + rnd.nextDouble() * 120) * pitch;
+        for (int i = 0; i < count; i++) {
+            double st = i * (0.13 + rnd.nextDouble() * 0.03);
+            addVoice(out, st, 0.1, f * (1.06 - i * 0.04), f * (0.92 - i * 0.04), 0.7 - i * 0.1);
+        }
+        return toBytes(echo(out, 0.21, 0.35, 3), 0.55);
+    }
+
+    /** 큰 가위가 싹둑: 쇠 스치는 소리 + 날카로운 딱 */
+    private static byte[] snip(double pitch, Random rnd) {
+        int n = samples(0.45);
+        double[] out = new double[n];
+        double hi = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            hi += 0.7 * (x - hi);
+            double scrape = t < 0.22 ? hi * 0.35 * Math.sin(Math.PI * t / 0.22) * (0.6 + 0.4 * Math.sin(TAU * 3100 * pitch * t)) : 0;
+            double clack = t > 0.22 ? (0.8 * Math.sin(TAU * 2350 * pitch * t) + 0.5 * Math.sin(TAU * 4100 * pitch * t)) * Math.exp(-(t - 0.22) * 55) : 0;
+            out[i] = scrape + clack;
+        }
+        return toBytes(echo(out, 0.09, 0.3, 2), 0.7);
+    }
+
+    /** 스팅어: 날카로운 현이 긁히는 불협화음이 확 커졌다 사라짐 (놀람) */
+    private static byte[] stinger(double pitch, Random rnd) {
+        double dur = 1.6;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double[] fs = {880 * pitch, 932 * pitch, 1245 * pitch, 1318 * pitch, 466 * pitch};
+        double[] ph = new double[fs.length];
+        double hi = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double env = Math.min(1, t / 0.015) * Math.exp(-t * 2.2);
+            double v = 0;
+            for (int k = 0; k < fs.length; k++) {
+                double vib = 1 + 0.02 * Math.sin(TAU * (6 + k) * t);
+                ph[k] += fs[k] * vib / SAMPLE_RATE;
+                double saw = 2 * (ph[k] - Math.floor(ph[k] + 0.5));
+                v += saw * (k == fs.length - 1 ? 0.6 : 0.3);
+            }
+            double x = rnd.nextDouble() * 2 - 1;
+            hi += 0.5 * (x - hi);
+            out[i] = env * (v + 0.5 * hi * Math.exp(-t * 9));
+        }
+        addThump(out, 0, 1.4);
+        return toBytes(echo(out, 0.17, 0.3, 3), 0.95);
+    }
+
+    /** 속삭임: 숨소리 섞인 짧은 음절들 (알아들을 수 없게) */
+    private static byte[] whisper(double pitch, Random rnd) {
+        double dur = 1.8;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double lo = 0, bp = 0;
+        int syll = 4 + rnd.nextInt(3);
+        double[] starts = new double[syll];
+        for (int k = 0; k < syll; k++) starts[k] = 0.1 + k * (dur - 0.3) / syll + rnd.nextDouble() * 0.05;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            lo += 0.25 * (x - lo);
+            bp += 0.45 * ((x - lo) - bp);
+            double env = 0;
+            for (double st : starts) {
+                double u = (t - st) / 0.17;
+                if (u > 0 && u < 1) env = Math.max(env, Math.sin(Math.PI * u));
+            }
+            double formant = 1 + 0.6 * Math.sin(TAU * (330 + 90 * Math.sin(t * 7)) * pitch * t);
+            out[i] = env * bp * formant;
+        }
+        return toBytes(echo(out, 0.25, 0.4, 3), 0.42);
+    }
+
+    /** 문 삐걱: 느리게 떨리는 마찰음 */
+    private static byte[] creak(double pitch, Random rnd) {
+        double dur = 1.1 + rnd.nextDouble() * 0.6;
+        int n = samples(dur);
+        double[] out = new double[n];
+        double ph = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double k = t / dur;
+            double f = (180 + 140 * Math.sin(Math.PI * k) + 30 * Math.sin(TAU * 3 * t)) * pitch;
+            ph += f / SAMPLE_RATE;
+            double stick = 0.5 + 0.5 * Math.sin(TAU * 23 * t + Math.sin(TAU * 5 * t) * 2); // 끼익끼익 끊김
+            double saw = 2 * (ph - Math.floor(ph + 0.5));
+            out[i] = saw * stick * Math.sin(Math.PI * k) * 0.6 + (rnd.nextDouble() - 0.5) * 0.05;
+        }
+        return toBytes(echo(out, 0.19, 0.35, 2), 0.4);
+    }
+
+    /** 먼 데서 쿵: 낮고 둔한 충격 + 긴 울림 */
+    private static byte[] distantBang(double pitch, Random rnd) {
+        double[] out = new double[samples(1.6)];
+        addThump(out, 0, 1.0);
+        if (rnd.nextBoolean()) addThump(out, 0.32 + rnd.nextDouble() * 0.2, 0.6);
+        double lo = 0;
+        for (int i = 0; i < samples(0.4); i++) {
+            double t = i / (double) SAMPLE_RATE;
+            lo += 0.05 * ((rnd.nextDouble() * 2 - 1) - lo);
+            out[i] += lo * 2.5 * Math.exp(-t * 9);
+        }
+        return toBytes(echo(out, 0.27 / pitch, 0.45, 4), 0.7);
+    }
+
+    /** 형광등 지지직 (전등이 나갈 때) */
+    private static byte[] buzz(Random rnd) {
+        int n = samples(0.7);
+        double[] out = new double[n];
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double hum = Math.sin(TAU * 120 * t) + 0.5 * Math.sin(TAU * 240 * t) + 0.3 * Math.sin(TAU * 360 * t);
+            double crackle = rnd.nextDouble() < 0.02 ? (rnd.nextDouble() * 2 - 1) * 3 : 0;
+            double gate = rnd.nextDouble() < 0.5 ? 1 : 0.3;
+            out[i] = (hum * 0.3 * gate + crackle) * Math.exp(-t * 3);
+        }
+        return toBytes(out, 0.4);
+    }
+
+    /** 열쇠를 자물쇠에 꽂고 돌림: 사각 + 철컥 */
+    private static byte[] keyInsert(double pitch, Random rnd) {
+        int n = samples(0.6);
+        double[] out = new double[n];
+        double hi = 0;
+        for (int i = 0; i < n; i++) {
+            double t = i / (double) SAMPLE_RATE;
+            double x = rnd.nextDouble() * 2 - 1;
+            hi += 0.6 * (x - hi);
+            double slide = t < 0.18 ? hi * 0.3 * Math.sin(Math.PI * t / 0.18) : 0;
+            double clunk = t > 0.3 ? (0.8 * Math.sin(TAU * 1250 * pitch * t) + 0.5 * Math.sin(TAU * 2900 * pitch * t)) * Math.exp(-(t - 0.3) * 40)
+                    + 0.6 * Math.sin(TAU * 160 * t) * Math.exp(-(t - 0.3) * 30) : 0;
+            out[i] = slide + clunk;
+        }
+        return toBytes(out, 0.75);
     }
 
     /**

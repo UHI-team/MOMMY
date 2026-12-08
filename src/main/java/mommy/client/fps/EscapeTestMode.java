@@ -203,6 +203,11 @@ public final class EscapeTestMode {
             }
 
             @Override
+            public void keyPickRequested(int keyIndex) {
+                SwingUtilities.invokeLater(() -> phase.handle(ME, Message.parse(Protocol.keyPick(keyIndex))));
+            }
+
+            @Override
             public void doorOpenRequested() {
                 SwingUtilities.invokeLater(() -> phase.handle(ME, Message.parse(Protocol.doorOpen())));
             }
@@ -268,8 +273,9 @@ public final class EscapeTestMode {
         Message m = Message.parse(line);
         switch (m.command()) {
             case Protocol.ESCAPE_START -> game.start(ME, role, "나", role.other(), "유령",
-                    () -> ghostOn ? ghostInterp.sample(System.nanoTime()) : null, m.intArg(0), m.doubleArg(1), m.doubleArg(2));
-            case Protocol.KEY_STATE -> game.setKeyHolder(m.intArg(0));
+                    () -> ghostOn ? ghostInterp.sample(System.nanoTime()) : null, m.intArg(0), m.doubleArg(1), m.doubleArg(2),
+                    m.argCount() > 3 ? m.intArg(3) : -1);
+            case Protocol.KEY_STATE -> game.setKeyState(m.intArg(0), m.argCount() > 1 ? m.intArg(1) : 0);
             case Protocol.EXIT_STATE -> game.setExitOpen(m.boolArg(0));
             case Protocol.FDOLL -> game.updateChaser(m.intArg(0), m.arg(1), m.doubleArg(2), m.doubleArg(3), m.doubleArg(4));
             case Protocol.ESCAPE_CAUGHT -> game.caught(m.intArg(0));
@@ -318,7 +324,7 @@ public final class EscapeTestMode {
             case KeyEvent.VK_F5 -> {
                 spotOffset++;
                 newPhase();
-                panel.addNotice("새 판: 열쇠 자리 " + phase.keySpot() + " (" + EscapeMap.get().keySpot(phase.keySpot()).label() + ")");
+                panel.addNotice("새 판: 열쇠 " + EscapeMap.get().keySpot(phase.keySpot(0)).label() + " · " + EscapeMap.get().keySpot(phase.keySpot(1)).label());
             }
             case KeyEvent.VK_F6 -> {
                 ghostOn = !ghostOn;
@@ -335,8 +341,9 @@ public final class EscapeTestMode {
                 phase.setChaseEnabled(chaseOn);
                 panel.addNotice(chaseOn ? "추격 켬" : "추격 끔 (인형이 멈춤)");
             }
-            case KeyEvent.VK_F9 -> {
-                EscapeMap.KeySpot k = EscapeMap.get().keySpot(game.keySpot());
+            case KeyEvent.VK_F9 -> { // 아직 제자리에 있는 열쇠 앞으로 (둘 다 나왔으면 0번 자리)
+                int idx = game.keyHolder(0) == 0 || game.keyCount() < 2 ? 0 : 1;
+                EscapeMap.KeySpot k = EscapeMap.get().keySpot(game.keySpot(idx));
                 if (k != null) teleport(k.x() + 1.0, k.y() < -1 ? EscapeMap.B1_FLOOR : 0, k.z(), 270, -30);
             }
             case KeyEvent.VK_F10 -> teleport(EscapeMap.START_X, 0, EscapeMap.START_Z, 0, 0);

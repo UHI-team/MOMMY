@@ -16,9 +16,11 @@ import mommy.common.escape.FpsState;
 
 /**
  * 추격 균형 시뮬레이션: "무섭지만 둘이 협력하면 빠져나갈 수 있게".
- * 열쇠 자리마다, 열쇠를 집자마자 열쇠 든 사람(로봇)이 길찾기 경로로 출구 문까지 뛰고 문을 열어 뒷골목으로 나간다.
+ * 열쇠 자리마다, 그 자리가 "마지막 열쇠"라고 치고(다른 열쇠는 이미 들고 있음 → 집는 순간 건물이 다 깨어나 박사까지 나온다)
+ * 열쇠 든 사람(로봇)이 길찾기 경로로 출구 문까지 뛰고 자물쇠 둘에 꽂아 문을 열어 뒷골목으로 나간다.
  * 다른 사람은 시작 자리에서 출구 문 앞으로 가 있다가 문이 열리면 같이 나간다. 진짜 EscapePhase·EscapeChase 그대로.
- *   - 달리면(5.2 m/s) 열쇠 자리 75% 이상에서 빠져나가야 한다 (너무 어려우면 안 됨)
+ * 달리는 로봇도 사람처럼 숨이 찬다 (STAMINA_*: 다 쓰면 걷다가 다시 달림).
+ *   - 달리면 열쇠 자리 60% 이상에서 빠져나가야 한다 (어렵지만 할 만하게)
  *   - 걸으면(3.0 m/s) 절반 이상에서 잡혀야 한다 (박사가 무서워야 함)
  * 로봇은 인형을 피하지 않는 단순한 길찾기라 사람보다 불리하다.
  * 결과 표는 콘솔에 찍는다 (값을 바꿀 때 참고). (담당: 이성수)
@@ -51,6 +53,26 @@ class EscapeBalanceTest {
             return waypoints.isEmpty();
         }
 
+        double stamina = 1;
+        boolean winded;
+
+        /** 달리기(RUN_SPEED)를 바라면 숨이 허락하는 동안만 달린다 (클라이언트 EscapeGame 과 같은 규칙) */
+        void stepWithStamina(double wantSpeed, double dt) {
+            boolean sprint = wantSpeed > EscapeRules.WALK_SPEED + 0.1 && !winded && !waypoints.isEmpty();
+            if (sprint) {
+                stamina -= dt / EscapeRules.STAMINA_SECONDS;
+                if (stamina <= 0) {
+                    stamina = 0;
+                    winded = true;
+                }
+            } else {
+                stamina = Math.min(1, stamina + dt * EscapeRules.STAMINA_REGEN_WALK);
+                if (winded && stamina >= EscapeRules.STAMINA_RECOVER) winded = false;
+            }
+            double speed = sprint ? wantSpeed : Math.min(wantSpeed, winded ? EscapeRules.WALK_SPEED * 0.82 : EscapeRules.WALK_SPEED);
+            step(speed, dt);
+        }
+
         void step(double speed, double dt) {
             double budget = speed * dt;
             while (budget > 1e-9 && !waypoints.isEmpty()) {
@@ -81,17 +103,20 @@ class EscapeBalanceTest {
     private String detail = "";
 
     private Result run(int keySpot, double holderSpeed) {
-        // 열쇠 자리가 keySpot 이 되는 씨앗을 찾는다
+        // 열쇠 하나가 keySpot 에 놓이는 씨앗을 찾는다
         EscapePhase phase = null;
         AtomicBoolean escaped = new AtomicBoolean();
         List<String> out = new ArrayList<>();
-        for (long seed = 0; seed < 500; seed++) {
+        int lastIdx = -1;
+        for (long seed = 0; seed < 2000 && phase == null; seed++) {
             out.clear();
             EscapePhase p = new EscapePhase(out::add, (a, b) -> { }, () -> escaped.set(true), seed);
             p.start(List.of(HOLDER, PARTNER));
-            if (p.keySpot() == keySpot) {
-                phase = p;
-                break;
+            for (int i = 0; i < EscapeRules.KEY_COUNT; i++) {
+                if (p.keySpot(i) == keySpot) {
+                    phase = p;
+                    lastIdx = i;
+                }
             }
         }
         if (phase == null) throw new IllegalStateException("씨앗 없음 " + keySpot);
@@ -112,11 +137,20 @@ class EscapeBalanceTest {
             send(phase, holder, partner);
             phase.tick(t);
         }
+        // 다른 열쇠는 이미 들고 있었다고 친다 (그 자리로 잠깐 옮겨 줍기)
+        double hy = holder.y;
+        for (int i = 0; i < EscapeRules.KEY_COUNT; i++) {
+            if (i == lastIdx) continue;
+            EscapeMap.KeySpot other = map.keySpot(phase.keySpot(i));
+            phase.handle(HOLDER, Message.parse(Protocol.fstate(new FpsState(other.x(), other.y(), other.z(), 0, 0))));
+            phase.handle(HOLDER, Message.parse(Protocol.keyPick(i)));
+        }
+        holder.y = hy;
         // 실제로는 열쇠까지 와서 집으므로 열쇠 바로 옆 위치로
         holder.x = k.x();
         holder.z = k.z();
         send(phase, holder, partner);
-        phase.handle(HOLDER, Message.parse(Protocol.keyPick()));
+        phase.handle(HOLDER, Message.parse(Protocol.keyPick(lastIdx)));
         phase.tick(t);
         holder.x = free[0] + 0.5;
         holder.z = free[1] + 0.5;
@@ -127,8 +161,8 @@ class EscapeBalanceTest {
         long end = t + 120_000;
         double tick = 0;
         while (t < end) {
-            holder.step(holderSpeed, dt);
-            partner.step(EscapeRules.RUN_SPEED * 0.85, dt);
+            holder.stepWithStamina(holderSpeed, dt);
+            partner.stepWithStamina(EscapeRules.RUN_SPEED, dt);
             send(phase, holder, partner);
             if (!doorRequested && holder.arrived()) {
                 phase.handle(HOLDER, Message.parse(Protocol.doorOpen()));
@@ -204,7 +238,7 @@ class EscapeBalanceTest {
         }
         System.out.print(table);
         // 로봇은 인형을 피하지 않고 길찾기 경로대로만 달린다(문 앞 동료도 그냥 서 있다). 사람은 돌아가므로 이보다 잘 빠져나간다
-        assertTrue(runEscaped >= Math.ceil(spots * 0.75), "달리면 대부분 빠져나가야 함: " + runEscaped + "/" + spots + "\n" + table);
+        assertTrue(runEscaped >= Math.ceil(spots * 0.6), "달리면 대부분 빠져나가야 함: " + runEscaped + "/" + spots + "\n" + table);
         assertTrue(walkCaught >= spots / 2, "걸으면 자주 잡혀야 함: " + walkCaught + "/" + spots + "\n" + table);
     }
 }

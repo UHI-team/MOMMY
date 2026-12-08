@@ -22,17 +22,20 @@ import mommy.common.escape.FpsState;
  * 3D 탈출(ESCAPE) 단계의 서버 판정. Room 을 모르고, 보내기·끝내기는 생성자로 받은 함수로만 한다.
  * (Room 은 DOOR 컷신이 끝나면 start 를 부르고, 받은 메시지를 handle 로 넘기고, 타이머에서 tick 을 부른다.)
  *
- *   start(둘)        → ESCAPE_START|열쇠자리|시작x|시작z  (열쇠 자리는 seed 로 만든 Random 으로 8곳 중 하나)
+ *   start(둘)        → ESCAPE_START|열쇠0자리|시작x|시작z|열쇠1자리  (열쇠 둘: 1층 후보 중 하나, 지하 후보 중 하나)
  *   FSTATE           → 마지막 위치를 기억하고 상대에게만 FSTATE|playerId|... 로 중계.
  *                      문이 열린 뒤 출구 구역(뒷골목)에 들어온 사람은 "나감"으로 기억 → 모두 나가면 onEscaped 한 번
- *   KEY_PICK         → 열쇠가 제자리에 있고, 그 사람의 마지막 FSTATE 가 열쇠에서 KEY_PICK_RADIUS 안(같은 층)이면
- *                      그 사람이 든다 → KEY_STATE|playerId
- *   DOOR_OPEN        → 열쇠를 든 사람이 출구 문에서 DOOR_OPEN_RADIUS 안(1층)이면 → EXIT_STATE|1
+ *   KEY_PICK|i       → 그 열쇠가 제자리에 있고, 그 사람의 마지막 FSTATE 가 열쇠에서 KEY_PICK_RADIUS 안(같은 층)이면
+ *                      그 사람이 든다 → KEY_STATE|playerId|i  (번호가 없으면 닿는 것 중 가장 가까운 열쇠)
+ *                      열쇠가 하나씩 나올 때마다 건물이 깨어난다 (EscapeChase: 하나 → 인형이 늘고 빨라짐, 둘 → 해피 박사)
+ *   DOOR_OPEN        → 열쇠를 든 사람이 출구 문에서 DOOR_OPEN_RADIUS 안(1층)이면 든 열쇠를 자물쇠에 꽂는다 → KEY_STATE|-1|i.
+ *                      자물쇠 둘이 다 차면 → EXIT_STATE|1
  *   FSWING           → 팔 휘두르기를 상대에게만 FSWING|playerId|분류|x|y|z 로 중계 (판정 없음, 소리용).
  *                      모르는 분류·이상한 좌표·마지막 위치에서 4 m 넘는 자리·SWING_RELAY_MIN_MS 보다 잦은 것은 버린다
  *   playerLeft       → 그 사람이 열쇠를 들고 있었으면 제자리로 (KEY_STATE|0). 남은 사람이 모두 나간 상태면 끝
  *   tick             → 인형·해피 박사 추격 (EscapeChase): 열쇠 전엔 인형 셋이 느리게, 열쇠를 집으면 광란(박사 등장).
- *                      누가 잡히면 ESCAPE_CAUGHT → 둘 다 시작 자리, 열쇠 제자리(KEY_STATE|0), 문 다시 잠김(EXIT_STATE|0)
+ *                      누가 잡히면 ESCAPE_CAUGHT → 둘 다 시작 자리, 손에 든 열쇠는 제자리로(KEY_STATE|0|i).
+ *                      자물쇠에 이미 꽂은 열쇠는 그대로 (꽂아 두면 지켜진다)
  *
  * 스레드: 동기화하지 않는다. Room 처럼 락을 쥔 쪽에서 부른다 (Room 의 메서드는 모두 synchronized).
  * 거리 판정은 클라이언트가 보낸 마지막 FSTATE 로 한다. 이상한 값(NaN, 맵 밖)은 버린다.
@@ -56,9 +59,10 @@ public class EscapePhase {
 
     private boolean running;
     private boolean finished;
-    private int keySpot = -1;
-    /** 열쇠를 든 사람 (0 = 제자리) */
-    private int keyHolder;
+    /** 열쇠마다 놓인 자리 (EscapeMap.keySpots 번호) */
+    private final int[] keySpots = new int[EscapeRules.KEY_COUNT];
+    /** 열쇠마다 든 사람 (0 = 제자리, KEY_IN_DOOR = 자물쇠에 꽂힘) */
+    private final int[] keyHolders = new int[EscapeRules.KEY_COUNT];
     private boolean exitOpen;
     private final EscapeChase chase;
     private boolean chaseEnabled = true;
@@ -101,14 +105,31 @@ public class EscapePhase {
         last.clear();
         lastSwingMs.clear();
         escaped.clear();
-        keyHolder = 0;
+        java.util.Arrays.fill(keyHolders, 0);
         exitOpen = false;
         finished = false;
         running = true;
-        keySpot = random.nextInt(map.keySpots().size());
+        chooseKeySpots();
         chase.reset();
-        log("시작: 사람 " + players + ", 열쇠 자리 " + keySpot + " (" + map.keySpot(keySpot).label() + ")");
-        sendAll.accept(Protocol.escapeStart(keySpot, EscapeMap.START_X, EscapeMap.START_Z));
+        log("시작: 사람 " + players + ", 열쇠 자리 " + keySpots[0] + " (" + map.keySpot(keySpots[0]).label() + "), "
+                + keySpots[1] + " (" + map.keySpot(keySpots[1]).label() + ")");
+        sendAll.accept(Protocol.escapeStart(keySpots[0], EscapeMap.START_X, EscapeMap.START_Z, keySpots[1]));
+    }
+
+    /** 열쇠 자리 고르기: 0번은 1층 후보 중 하나, 1번은 지하 후보 중 하나 (지하로 꼭 내려가야 한다) */
+    private void chooseKeySpots() {
+        List<Integer> f1 = new ArrayList<>(), b1 = new ArrayList<>();
+        for (EscapeMap.KeySpot k : map.keySpots()) {
+            (EscapeMap.levelOf(k.y()) == EscapeMap.B1 ? b1 : f1).add(k.index());
+        }
+        if (f1.isEmpty()) f1 = b1;
+        if (b1.isEmpty()) b1 = f1;
+        keySpots[0] = f1.get(random.nextInt(f1.size()));
+        int second;
+        do {
+            second = b1.get(random.nextInt(b1.size()));
+        } while (second == keySpots[0] && b1.size() > 1);
+        keySpots[1] = second;
     }
 
     /**
@@ -118,7 +139,7 @@ public class EscapePhase {
     public boolean handle(int playerId, Message m) {
         switch (m.command()) {
             case Protocol.FSTATE -> onFstate(playerId, m);
-            case Protocol.KEY_PICK -> onKeyPick(playerId);
+            case Protocol.KEY_PICK -> onKeyPick(playerId, m);
             case Protocol.DOOR_OPEN -> onDoorOpen(playerId);
             case Protocol.FSWING -> onSwing(playerId, m);
             default -> {
@@ -148,11 +169,12 @@ public class EscapePhase {
         last.remove(playerId);
         escaped.remove(playerId);
         log("나감: " + playerId);
-        if (keyHolder == playerId) {
-            keyHolder = 0;
-            chase.keyReturned();
-            if (running) sendAll.accept(Protocol.keyState(0));
+        for (int i = 0; i < keyHolders.length; i++) {
+            if (keyHolders[i] != playerId) continue;
+            keyHolders[i] = 0;
+            if (running) sendAll.accept(Protocol.keyState(0, i));
         }
+        syncChaseKeys();
         if (players.isEmpty()) {
             running = false;
             return;
@@ -184,29 +206,47 @@ public class EscapePhase {
         }
     }
 
-    private void onKeyPick(int playerId) {
+    private void onKeyPick(int playerId, Message m) {
         if (!running || !players.contains(playerId)) return;
-        if (keyHolder != 0) {
-            log("KEY_PICK 무시: 이미 " + keyHolder + " 이(가) 들고 있음");
-            return;
-        }
         FpsState s = last.get(playerId);
-        EscapeMap.KeySpot k = map.keySpot(keySpot);
-        if (s == null || k == null) return;
-        double d = s.horizontalDistance(k.x(), k.z());
-        if (d > EscapeRules.KEY_PICK_RADIUS || Math.abs(s.y() - k.y()) > EscapeRules.SAME_FLOOR_DY) {
-            log(String.format(Locale.ROOT, "KEY_PICK 무시: %d 이(가) 열쇠에서 %.2f m (높이 차 %.2f)", playerId, d, s.y() - k.y()));
-            return;
+        if (s == null) return;
+        int wanted = -1;
+        if (m.argCount() > 0) {
+            try {
+                wanted = m.intArg(0);
+            } catch (RuntimeException e) {
+                return;
+            }
+            if (wanted < 0 || wanted >= keyHolders.length) return;
         }
-        keyHolder = playerId;
-        log("열쇠 주움: " + playerId + " → 곧 광란 (박사 등장)");
-        sendAll.accept(Protocol.keyState(playerId));
-        if (chaseEnabled) chase.keyPicked(playerId, lastNow);
+        int pick = -1;
+        double best = Double.MAX_VALUE;
+        for (int i = 0; i < keyHolders.length; i++) {
+            if (wanted >= 0 && i != wanted) continue;
+            EscapeMap.KeySpot k = map.keySpot(keySpots[i]);
+            if (keyHolders[i] != 0 || k == null) continue;
+            double d = s.horizontalDistance(k.x(), k.z());
+            if (d > EscapeRules.KEY_PICK_RADIUS || Math.abs(s.y() - k.y()) > EscapeRules.SAME_FLOOR_DY) {
+                log(String.format(Locale.ROOT, "KEY_PICK 무시: %d 이(가) 열쇠 %d 에서 %.2f m (높이 차 %.2f)", playerId, i, d, s.y() - k.y()));
+                continue;
+            }
+            if (d < best) {
+                best = d;
+                pick = i;
+            }
+        }
+        if (pick < 0) return;
+        keyHolders[pick] = playerId;
+        log("열쇠 " + pick + " 주움: " + playerId + " (밖에 나온 열쇠 " + keysOut() + "/" + keyHolders.length + ")");
+        sendAll.accept(Protocol.keyState(playerId, pick));
+        syncChaseKeys();
     }
 
     private void onDoorOpen(int playerId) {
         if (!running || !players.contains(playerId) || exitOpen) return;
-        if (playerId != keyHolder) {
+        boolean holds = false;
+        for (int h : keyHolders) holds |= h == playerId;
+        if (!holds) {
             log("DOOR_OPEN 무시: " + playerId + " 은(는) 열쇠가 없음");
             return;
         }
@@ -217,9 +257,38 @@ public class EscapePhase {
             log(String.format(Locale.ROOT, "DOOR_OPEN 무시: 문에서 %.2f m", d));
             return;
         }
-        exitOpen = true;
-        log("출구 문 열림 (" + playerId + ")");
-        sendAll.accept(Protocol.exitState(true));
+        for (int i = 0; i < keyHolders.length; i++) {
+            if (keyHolders[i] != playerId) continue;
+            keyHolders[i] = EscapeRules.KEY_IN_DOOR;
+            log("열쇠 " + i + " 를 자물쇠에 꽂음 (" + playerId + ")");
+            sendAll.accept(Protocol.keyState(EscapeRules.KEY_IN_DOOR, i));
+        }
+        syncChaseKeys();
+        if (keysInDoor() == keyHolders.length) {
+            exitOpen = true;
+            log("출구 문 열림 (" + playerId + ")");
+            sendAll.accept(Protocol.exitState(true));
+        }
+    }
+
+    /** 제자리에 없는 열쇠 수 (든 것 + 꽂은 것) */
+    private int keysOut() {
+        int n = 0;
+        for (int h : keyHolders) if (h != 0) n++;
+        return n;
+    }
+
+    private int keysInDoor() {
+        int n = 0;
+        for (int h : keyHolders) if (h == EscapeRules.KEY_IN_DOOR) n++;
+        return n;
+    }
+
+    /** 추격에 지금 열쇠 상황을 알린다 (든 사람들, 나온 열쇠 수 → 건물이 깨어나는 단계) */
+    private void syncChaseKeys() {
+        Set<Integer> holders = new HashSet<>();
+        for (int h : keyHolders) if (h > 0) holders.add(h);
+        chase.setKeys(holders, keysOut(), lastNow);
     }
 
     /** 팔 휘두르기: 상대에게만 중계 (게임 판정 없음). 이상하거나 너무 잦으면 버린다 */
@@ -250,20 +319,18 @@ public class EscapePhase {
         clock = c;
     }
 
-    /** 누가 잡힘 → 둘 다 시작 자리로, 열쇠는 제자리로, 문은 다시 잠김 (추격자는 EscapeChase 가 조용한 상태로 되돌림) */
+    /** 누가 잡힘 → 둘 다 시작 자리로, 손에 든 열쇠는 제자리로 (꽂은 열쇠·열린 문은 그대로. 추격자는 EscapeChase 가 잠깐 쉬게 함) */
     private void caught(int playerId) {
         log("잡힘: " + playerId + " (" + lastCaughtBy + ") → 둘 다 처음 자리로, 열쇠 제자리");
         sendAll.accept(Protocol.escapeCaught(playerId));
         last.clear();          // 옛 위치로 다시 잡히지 않게 (곧 시작 자리 FSTATE 가 온다)
         escaped.clear();
-        if (keyHolder != 0) {
-            keyHolder = 0;
-            sendAll.accept(Protocol.keyState(0));
+        for (int i = 0; i < keyHolders.length; i++) {
+            if (keyHolders[i] <= 0) continue; // 꽂은 열쇠는 그대로
+            keyHolders[i] = 0;
+            sendAll.accept(Protocol.keyState(0, i));
         }
-        if (exitOpen) {
-            exitOpen = false;
-            sendAll.accept(Protocol.exitState(false));
-        }
+        syncChaseKeys();
     }
 
     private void checkAllEscaped() {
@@ -305,12 +372,23 @@ public class EscapePhase {
         return finished;
     }
 
+    /** 0번 열쇠 자리 (예전 이름) */
     public int keySpot() {
-        return keySpot;
+        return keySpots[0];
     }
 
+    public int keySpot(int i) {
+        return keySpots[i];
+    }
+
+    /** 0번 열쇠를 든 사람 (예전 이름) */
     public int keyHolder() {
-        return keyHolder;
+        return keyHolders[0];
+    }
+
+    /** i 번 열쇠를 든 사람 (0 = 제자리, KEY_IN_DOOR = 꽂힘) */
+    public int keyHolder(int i) {
+        return keyHolders[i];
     }
 
     public boolean isExitOpen() {

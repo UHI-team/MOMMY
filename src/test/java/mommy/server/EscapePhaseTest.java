@@ -29,14 +29,15 @@ class EscapePhaseTest {
     private final List<String> toOthers = new ArrayList<>();
     private final AtomicInteger escapedCalls = new AtomicInteger();
     private EscapePhase phase;
-    private EscapeMap.KeySpot key;
+    private EscapeMap.KeySpot key, key2;
 
     @BeforeEach
     void setUp() {
         phase = new EscapePhase(all::add, (from, line) -> toOthers.add(from + ">" + line), escapedCalls::incrementAndGet, 42);
         phase.setChaseEnabled(false);
         phase.start(List.of(MOM, DAD));
-        key = EscapeMap.get().keySpot(phase.keySpot());
+        key = EscapeMap.get().keySpot(phase.keySpot(0));
+        key2 = EscapeMap.get().keySpot(phase.keySpot(1));
     }
 
     private void at(int player, double x, double y, double z) {
@@ -55,6 +56,7 @@ class EscapePhaseTest {
         assertEquals(phase.keySpot(), m.intArg(0));
         assertEquals(EscapeMap.START_X, m.doubleArg(1), 1e-3);
         assertEquals(EscapeMap.START_Z, m.doubleArg(2), 1e-3);
+        assertEquals(phase.keySpot(1), m.intArg(3), "두 번째 열쇠 자리");
         assertTrue(phase.isRunning());
         assertEquals(0, phase.keyHolder());
     }
@@ -69,6 +71,9 @@ class EscapePhaseTest {
             EscapePhase again = new EscapePhase(l -> { }, (a, b) -> { }, () -> { }, seed);
             again.start(List.of(MOM, DAD));
             assertEquals(p.keySpot(), again.keySpot());
+            assertEquals(p.keySpot(1), again.keySpot(1));
+            assertEquals(EscapeMap.F1, EscapeMap.levelOf(EscapeMap.get().keySpot(p.keySpot(0)).y()), "0번 열쇠는 1층");
+            assertEquals(EscapeMap.B1, EscapeMap.levelOf(EscapeMap.get().keySpot(p.keySpot(1)).y()), "1번 열쇠는 지하");
         }
         assertTrue(spots.size() >= 5, "여러 자리에서 골라야 함: " + spots);
     }
@@ -104,7 +109,20 @@ class EscapePhaseTest {
         at(MOM, key.x() + 1.0, key.y(), key.z());
         cmd(MOM, Protocol.keyPick());
         assertEquals(MOM, phase.keyHolder());
-        assertEquals(Protocol.keyState(MOM), all.get(all.size() - 1));
+        assertEquals(Protocol.keyState(MOM, 0), all.get(all.size() - 1));
+    }
+
+    @Test
+    void keyPickByIndexOnlyTakesThatKey() {
+        at(MOM, key.x(), key.y(), key.z());
+        cmd(MOM, Protocol.keyPick(1)); // 1번 열쇠(지하)는 멀다
+        assertEquals(0, phase.keyHolder(0));
+        assertEquals(0, phase.keyHolder(1));
+        cmd(MOM, Protocol.keyPick(0));
+        assertEquals(MOM, phase.keyHolder(0));
+        assertTrue(phase.handle(MOM, Message.parse("KEY_PICK|7")), "없는 번호는 무시");
+        assertTrue(phase.handle(MOM, Message.parse("KEY_PICK|abc")));
+        assertEquals(0, phase.keyHolder(1));
     }
 
     @Test
@@ -143,12 +161,51 @@ class EscapePhaseTest {
         // 엄마가 멀리서
         at(MOM, EscapeMap.doorX() - 6, 0, EscapeMap.doorZ());
         cmd(MOM, Protocol.doorOpen());
-        assertFalse(phase.isExitOpen());
-        // 엄마가 문 앞에서
+        assertEquals(MOM, phase.keyHolder(0), "멀면 안 꽂힘");
+        // 엄마가 문 앞에서: 열쇠 하나는 꽂히지만 자물쇠가 하나 더 남았다
         at(MOM, EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ() + 0.3);
         cmd(MOM, Protocol.doorOpen());
+        assertEquals(EscapeRules.KEY_IN_DOOR, phase.keyHolder(0));
+        assertEquals(Protocol.keyState(EscapeRules.KEY_IN_DOOR, 0), all.get(all.size() - 1));
+        assertFalse(phase.isExitOpen(), "열쇠 하나로는 안 열림");
+        // 아빠가 지하에서 두 번째 열쇠를 가져와 꽂으면 열린다
+        at(DAD, key2.x(), key2.y(), key2.z());
+        cmd(DAD, Protocol.keyPick());
+        assertEquals(DAD, phase.keyHolder(1));
+        at(DAD, EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ());
+        cmd(DAD, Protocol.doorOpen());
         assertTrue(phase.isExitOpen());
         assertEquals(Protocol.exitState(true), all.get(all.size() - 1));
+    }
+
+    @Test
+    void insertedKeyStaysWhenCaughtButHeldKeyReturns() {
+        phase.setChaseEnabled(true);
+        long t = 0;
+        phase.tick(t);
+        at(MOM, key.x(), key.y(), key.z());
+        cmd(MOM, Protocol.keyPick());
+        at(MOM, EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ());
+        cmd(MOM, Protocol.doorOpen());
+        at(DAD, key2.x(), key2.y(), key2.z());
+        cmd(DAD, Protocol.keyPick());
+        assertEquals(EscapeRules.KEY_IN_DOOR, phase.keyHolder(0));
+        assertEquals(DAD, phase.keyHolder(1));
+        // 아빠가 인형 옆에 서 있다가 잡힘
+        t += EscapeRules.CHASE_GRACE_MS;
+        EscapeChase.Chaser rabbit = phase.chasers().stream().filter(c -> c.spawn.id() == 2).findFirst().orElseThrow();
+        boolean caught = false;
+        for (int i = 0; i < 400 && !caught; i++) {
+            at(DAD, rabbit.x + 0.5, 0, rabbit.z);
+            at(MOM, EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ());
+            t += 100;
+            phase.tick(t);
+            caught = all.contains(Protocol.escapeCaught(DAD));
+        }
+        assertTrue(caught);
+        assertEquals(EscapeRules.KEY_IN_DOOR, phase.keyHolder(0), "꽂은 열쇠는 그대로");
+        assertEquals(0, phase.keyHolder(1), "손에 든 열쇠는 제자리로");
+        assertTrue(all.contains(Protocol.keyState(0, 1)));
     }
 
     @Test
@@ -191,7 +248,7 @@ class EscapePhaseTest {
         assertEquals(DAD, phase.keyHolder());
         phase.playerLeft(DAD);
         assertEquals(0, phase.keyHolder());
-        assertEquals(Protocol.keyState(0), all.get(all.size() - 1));
+        assertEquals(Protocol.keyState(0, 0), all.get(all.size() - 1));
         // 남은 엄마가 다시 주울 수 있다
         at(MOM, key.x(), key.y(), key.z());
         cmd(MOM, Protocol.keyPick());
@@ -250,7 +307,7 @@ class EscapePhaseTest {
     }
 
     @Test
-    void pickingKeyStartsFrenzyWithDoctorAfterDelay() {
+    void eachKeyWakesTheBuildingOneStageAndSecondBringsDoctor() {
         phase.setChaseEnabled(true);
         long t = 0;
         phase.tick(t);
@@ -259,17 +316,29 @@ class EscapePhaseTest {
         all.clear();
         t += EscapeRules.FRENZY_DELAY_MS - 200;
         phase.tick(t);
-        assertEquals(0, fdollCount(Protocol.FDOLL_DOCTOR), "연출 동안은 아직");
+        assertEquals(3, fdollCount(null), "연출 동안은 아직 인형 셋");
         all.clear();
         t += 400;
         at(MOM, key.x(), key.y(), key.z());
         phase.tick(t);
+        assertEquals(1, phase.chase().stage(), "열쇠 하나 → 깨어남");
+        assertEquals(0, fdollCount(Protocol.FDOLL_DOCTOR), "박사는 아직");
+        assertTrue(fdollCount(null) > 3, "인형이 늘어남: " + fdollCount(null));
+        assertFalse(phase.chase().isFrenzy());
+        // 두 번째 열쇠 → 광란 (박사)
+        at(DAD, key2.x(), key2.y(), key2.z());
+        cmd(DAD, Protocol.keyPick());
+        all.clear();
+        t += EscapeRules.FRENZY_DELAY_MS + 200;
+        at(DAD, key2.x(), key2.y(), key2.z());
+        phase.tick(t);
         assertEquals(1, fdollCount(Protocol.FDOLL_DOCTOR), "박사 등장");
-        assertEquals(EscapeMap.get().chaserSpawns().size(), fdollCount(null), "인형도 늘어남");
+        assertEquals(EscapeMap.get().chaserSpawns().size(), fdollCount(null), "인형이 모두 나옴");
         assertTrue(phase.chase().isFrenzy());
         EscapeChase.Chaser doctor = phase.chasers().stream().filter(EscapeChase.Chaser::isDoctor).findFirst().orElseThrow();
-        assertEquals(EscapeMap.levelOf(key.y()), doctor.level(), "박사는 열쇠 든 사람과 같은 층에 나타남");
-        int len = phase.chase().findPath(doctor.level(), doctor.x, doctor.z, EscapeMap.levelOf(key.y()), key.x(), key.z(), true).size();
+        int lv = doctor.level();
+        int len = phase.chase().findPath(lv, doctor.x, doctor.z, lv, lv == EscapeMap.levelOf(key2.y()) ? key2.x() : key.x(),
+                lv == EscapeMap.levelOf(key2.y()) ? key2.z() : key.z(), true).size();
         assertTrue(len >= 6, "열쇠 든 사람 바로 옆에 나타나지 않음: " + len);
     }
 
@@ -280,6 +349,8 @@ class EscapePhaseTest {
         phase.tick(t);
         // 아빠가 1층에서 열쇠를 집었다고 치고(서버 시험용으로 열쇠 자리 근처에 세운 뒤) 지하 작업실로 가 있다
         at(DAD, key.x(), key.y(), key.z());
+        cmd(DAD, Protocol.keyPick());
+        at(DAD, key2.x(), key2.y(), key2.z());
         cmd(DAD, Protocol.keyPick());
         t = EscapeRules.CHASE_GRACE_MS + EscapeRules.FRENZY_DELAY_MS + 100;
         boolean caught = false;
@@ -293,8 +364,10 @@ class EscapePhaseTest {
             caught = all.contains(Protocol.escapeCaught(DAD));
         }
         assertTrue(caught, "박사(또는 인형)가 지하까지 쫓아와 잡는다");
-        assertEquals(0, phase.keyHolder(), "열쇠는 제자리로");
-        assertTrue(all.contains(Protocol.keyState(0)));
+        assertEquals(0, phase.keyHolder(0), "열쇠는 제자리로");
+        assertEquals(0, phase.keyHolder(1));
+        assertTrue(all.contains(Protocol.keyState(0, 0)));
+        assertTrue(all.contains(Protocol.keyState(0, 1)));
         assertTrue(all.stream().anyMatch(l -> l.startsWith("FDOLL|1|" + EscapeRules.FDOLL_GONE)), "광란이 끝나 박사를 치움");
         assertFalse(phase.chase().isFrenzy());
     }
@@ -420,6 +493,8 @@ class EscapePhaseTest {
 
     private void openDoorByMom() {
         at(MOM, key.x(), key.y(), key.z());
+        cmd(MOM, Protocol.keyPick());
+        at(MOM, key2.x(), key2.y(), key2.z());
         cmd(MOM, Protocol.keyPick());
         at(MOM, EscapeMap.doorX() - 0.8, 0, EscapeMap.doorZ());
         cmd(MOM, Protocol.doorOpen());

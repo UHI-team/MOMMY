@@ -85,7 +85,7 @@ public final class CutsceneScript {
                     new Slide(Art.DOOR_SLAM, "쾅—\n등 뒤에서 문이 닫혔다.", 2600, 0, Sfx.SLAM, false),
                     Slide.of(Art.DOOR_DARK, "어둠 속 어딘가에서 작은 목소리가 들렸다.\n\"마미?\"", 4200, Sfx.MOMMY),
                     new Slide(Art.DOOR_RUSH, "", 1600, 0, Sfx.JUMPSCARE, true),
-                    Slide.of(Art.DOOR_RUSH, "인형들과 해피 박사가 어둠 속에서 달려들었다.\n열쇠를 찾아, 이 가게를 빠져나가야 한다.", 4200));
+                    Slide.of(Art.DOOR_RUSH, "인형들과 해피 박사가 어둠 속에서 달려들었다.\n열쇠 두 개를 찾아, 이 가게를 빠져나가야 한다.", 4200));
             case ENDING -> List.of( // 대개편: 슬픈 엔딩 (탈출한 뒤)
                     Slide.of(Art.END_OUTSIDE, "가게를 빠져나왔을 때, 하늘은 잿빛으로 밝아 오고 있었다.\n둘뿐이었다.", 5600),
                     Slide.of(Art.END_MOM, "엄마: 우리 준이… 이제 어떡해…", 5600),
