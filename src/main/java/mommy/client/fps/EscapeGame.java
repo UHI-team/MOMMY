@@ -133,6 +133,8 @@ public class EscapeGame {
     private int alarmMax;
     /** 자물쇠에 열쇠를 꽂은 시각 (nanoTime, 화면 연출) */
     private volatile long keyInsertNanos = -1;
+    /** 놓인 열쇠가 다른 자리로 옮겨진 마지막 시각 (KEY_MOVE, 화면 알림·소리용) */
+    private volatile long keyMovedNanos = -1;
     private volatile long caughtNanos = -1;
     private volatile String caughtKind = "RABBIT";
     private volatile int caughtPlayer;
@@ -150,6 +152,10 @@ public class EscapeGame {
     private volatile boolean threatSeen;
     private volatile String threatKind = "";
     private double lookYaw, lookPitch; // 쌓인 시선 변화 (synchronized)
+    /** 아직 화면에 안 넣은 시선 변화 (FX 스레드). 마우스 이벤트가 프레임마다 고르게 오지 않아도 부드럽게 나눠 넣는다 */
+    private double lookPendYaw, lookPendPitch;
+    /** 시선 고르게 펴기 시간 상수 (초). 60fps 한 프레임에 75% 를 넣고 나머지는 다음 프레임에 (지연은 거의 없다) */
+    static final double LOOK_SMOOTH_S = 0.012;
     private final AtomicBoolean interact = new AtomicBoolean();
     private final AtomicBoolean goToStart = new AtomicBoolean();
     private final AtomicBoolean jumpRequest = new AtomicBoolean();
@@ -221,6 +227,7 @@ public class EscapeGame {
         alarmStage = 0;
         alarmMax = 0;
         keyInsertNanos = -1;
+        keyMovedNanos = -1;
         stamina = 1;
         winded = false;
         caughtNanos = -1;
@@ -247,6 +254,12 @@ public class EscapeGame {
     /** KEY_STATE (0번 열쇠, 예전 형식) */
     public void setKeyHolder(int holder) {
         setKeyState(holder, 0);
+    }
+
+    /** KEY_MOVE|열쇠번호|새자리: 놓인 열쇠가 같은 층의 다른 자리로 옮겨짐 */
+    public void setKeySpot(int index, int spot) {
+        if (index < 0 || index >= keySpots.length() || EscapeMap.get().keySpot(spot) == null) return;
+        if (keySpots.getAndSet(index, spot) != spot && keyHolders.get(index) == 0) keyMovedNanos = System.nanoTime();
     }
 
     /** KEY_STATE|든사람|열쇠번호: 0 제자리, 양수 든 사람, KEY_IN_DOOR 자물쇠에 꽂힘 */
@@ -371,6 +384,7 @@ public class EscapeGame {
             body.onGround = true;
             yaw = EscapeMap.START_YAW;
             pitch = 0;
+            lookPendYaw = lookPendPitch = 0;
             vx = vz = 0;
             wasOutside = false;
             oppLastX = Double.NaN;
@@ -378,8 +392,18 @@ public class EscapeGame {
         double[] look = takeLook();
         boolean frozen = isScaring(now);
         if (!frozen) {
-            yaw = FpsState.wrapDegrees(yaw + look[0]);
-            pitch = Math.max(-EscapeRules.PITCH_LIMIT, Math.min(EscapeRules.PITCH_LIMIT, pitch + look[1]));
+            lookPendYaw += look[0];
+            lookPendPitch += look[1];
+            double a = 1 - Math.exp(-dt / LOOK_SMOOTH_S);
+            double dy = lookPendYaw * a, dp = lookPendPitch * a;
+            if (Math.abs(lookPendYaw - dy) < 1e-3) dy = lookPendYaw;   // 아주 작은 나머지는 바로 넣는다
+            if (Math.abs(lookPendPitch - dp) < 1e-3) dp = lookPendPitch;
+            lookPendYaw -= dy;
+            lookPendPitch -= dp;
+            yaw = FpsState.wrapDegrees(yaw + dy);
+            pitch = Math.max(-EscapeRules.PITCH_LIMIT, Math.min(EscapeRules.PITCH_LIMIT, pitch + dp));
+        } else {
+            lookPendYaw = lookPendPitch = 0;
         }
 
         // 걷기: 입력 방향 → 목표 속도, 부드럽게 따라감 (가속 12/s)
@@ -891,6 +915,10 @@ public class EscapeGame {
     }
 
     /** 마지막으로 자물쇠에 열쇠를 꽂은 시각 (nanoTime, 없으면 -1) */
+    public long keyMovedNanos() {
+        return keyMovedNanos;
+    }
+
     public long keyInsertNanos() {
         return keyInsertNanos;
     }

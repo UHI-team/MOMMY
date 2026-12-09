@@ -64,6 +64,14 @@ public final class EscapeRules {
     public static final int KEY_COUNT = 2;
     /** KEY_STATE 의 "든 사람" 값: 출구 문 자물쇠에 꽂힘 (0 = 제자리, 양수 = 든 사람 playerId) */
     public static final int KEY_IN_DOOR = -1;
+    /**
+     * 놓여 있는 열쇠가 저절로 다른 자리(같은 층)로 옮겨지는 간격 (ms). 아무도 KEY_SHUFFLE_CLEAR_M 안에 없을 때만 옮긴다
+     * (눈앞에서 사라지지 않게). 잡혀서 열쇠가 돌아갈 때도 새 자리로 간다
+     */
+    public static final long KEY_SHUFFLE_MS = 75_000;
+    /** 옮기는 간격에 더하는 흔들림 (0 ~ 이 값 ms) */
+    public static final long KEY_SHUFFLE_JITTER_MS = 30_000;
+    public static final double KEY_SHUFFLE_CLEAR_M = 12.0;
 
     // ---------------- 숨 (달리기 체력, 클라이언트) ----------------
     /** 쉬지 않고 달릴 수 있는 시간 (초). 다 쓰면 숨이 차서 STAMINA_RECOVER 까지 못 달린다 */

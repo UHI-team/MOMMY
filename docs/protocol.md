@@ -232,14 +232,15 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 | FSTATE | S→C | `FSTATE\|playerId\|x\|y\|z\|yaw\|pitch` | | 상대에게만 중계. 클라이언트는 100ms 과거를 보간해서 그린다(`FpsInterpolator`) |
 | KEY_PICK | C→S | `KEY_PICK\|열쇠번호` | `KEY_PICK\|1` | E. 서버가 그 사람의 마지막 FSTATE 로 그 열쇠까지 수평 1.8 m 안, 높이 차 2 m 안(같은 층)이면 줍게 한다. 번호가 없으면 닿는 것 중 가장 가까운 열쇠. 한 사람이 둘 다 들 수 있다 |
 | KEY_STATE | S→C | `KEY_STATE\|들고있는playerId\|열쇠번호` | `KEY_STATE\|2\|0` | 0 = 제자리, **−1 = 출구 문 자물쇠에 꽂힘**. 둘에게. 열쇠가 하나 더 나올 때마다 화면이 깨어남 연출(불빛·정전 깜빡임·흔들림 2.5초): 하나째 "…마미?", 둘째 "마미… 화났어." |
+| KEY_MOVE | S→C | `KEY_MOVE\|열쇠번호\|새자리` | `KEY_MOVE\|1\|10` | 놓여 있는 열쇠가 같은 층의 다른 후보 자리(`EscapeMap.keySpots` 번호)로 옮겨짐. 75~105초마다 근처 12 m 에 아무도 없을 때, 그리고 잡히거나 든 사람이 나가서 열쇠가 돌아갈 때(`KEY_STATE\|0\|i` 바로 앞). 예전 클라이언트는 무시 |
 | DOOR_OPEN | C→S | `DOOR_OPEN` | | 열쇠 든 사람이 1층 출구 문(동쪽 직원 휴게실 벽) 가운데에서 2.2 m 안일 때만: 든 열쇠를 모두 자물쇠에 꽂는다(`KEY_STATE\|-1\|i`). 자물쇠 둘이 다 차면 `EXIT_STATE\|1`. 아니면 무시 |
 | EXIT_STATE | S→C | `EXIT_STATE\|1/0` | `EXIT_STATE\|1` | 1 = 문 열림(밖으로 젖혀짐). 잡히면 0 으로 다시 잠김 |
 | FDOLL | S→C | `FDOLL\|id\|종류\|x\|z\|yaw` | `FDOLL\|1\|DOCTOR\|26.500\|8.200\|90.000` | 추격자 위치, 초당 10번. 종류: DOCTOR(해피 박사) / RABBIT / PORCELAIN / SLICE / ROLYPOLY, **GONE = 치움**. y 는 보내지 않는다: 처음엔 `EscapeMap.chaserSpawns` 의 그 id 층 바닥, 그 뒤로는 직전 높이의 층 바닥(계단이면 비탈)으로 이어서 정한다 |
-| ESCAPE_CAUGHT | S→C | `ESCAPE_CAUGHT\|잡힌playerId` | `ESCAPE_CAUGHT\|1` | 점프스케어(2.2초) 뒤 **둘 다 시작 자리로**. 이어서 손에 든 열쇠마다 `KEY_STATE\|0\|i` (제자리로). 자물쇠에 꽂은 열쇠·열린 문은 그대로 |
+| ESCAPE_CAUGHT | S→C | `ESCAPE_CAUGHT\|잡힌playerId` | `ESCAPE_CAUGHT\|1` | 점프스케어(2.2초) 뒤 **둘 다 시작 자리로**. 이어서 손에 든 열쇠마다 `KEY_MOVE\|i\|새자리`, `KEY_STATE\|0\|i` (같은 층의 새 자리로). 자물쇠에 꽂은 열쇠·열린 문은 그대로 |
 | FSWING | C→S | `FSWING\|분류\|x\|y\|z` | `FSWING\|box\|33.000\|-2.950\|39.500` | 좌클릭 팔 휘두르기(0.3초 간격). 분류 = `none`(헛손질)·`wood`·`metal`·`box`·`wall`·`soft`·`plastic`, x y z = 맞은 자리(헛손질이면 주먹 끝). 게임 판정 없음 |
 | FSWING | S→C | `FSWING\|playerId\|분류\|x\|y\|z` | `FSWING\|1\|box\|33.000\|-2.950\|39.500` | 상대에게만 중계. 모르는 분류·NaN·마지막 FSTATE 에서 4 m 넘는 자리·같은 사람 0.15초 안 다음 것은 버린다. 받은 쪽은 그 자리 타격음(`punch_분류`, 헛손질은 `swing`)을 거리·좌우에 따라 듣고, 상대 모델이 든 것을 내려친다 |
 
-탈출 끝: 문이 열린 뒤 두 사람이 모두 출구 구역(문 밖 뒷골목, `EscapeMap.EXIT_ZONE`)에 한 번씩 들어가면 `onEscaped` → 흐름 팀이 `SCENE_PLAY|ENDING`. 한 사람이 나가면(끊김) 남은 사람만 나가도 된다. 열쇠를 든 사람이 나가면 든 열쇠는 제자리(`KEY_STATE|0|i`).
+탈출 끝: 문이 열린 뒤 두 사람이 모두 출구 구역(문 밖 뒷골목, `EscapeMap.EXIT_ZONE`)에 한 번씩 들어가면 `onEscaped` → 흐름 팀이 `SCENE_PLAY|ENDING`. 한 사람이 나가면(끊김) 남은 사람만 나가도 된다. 열쇠를 든 사람이 나가면 든 열쇠는 같은 층의 새 자리로(`KEY_MOVE|i|자리`, `KEY_STATE|0|i`).
 
 추격 (서버가 움직임, `EscapeChase`)
 
