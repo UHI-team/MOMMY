@@ -505,6 +505,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     @Override
+    public void onDollMode(int dollId, String mode) {
+        if (inGame) ui.setDollMode(dollId, mode);
+    }
+
+    @Override
     public void onDollGone(int dollId, String reason) {
         ui.removeDoll(dollId, reason);
     }
@@ -565,7 +570,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
 
-    /** SUMMIT_START: 정상 고정을 풀고 큰 망치를 찾게 한다 (등반 화면 그대로, STATE 도 계속 보냄) */
+    /** SUMMIT_START: 큰 망치를 주울 수 있게 한다 (등반 화면 그대로, STATE 도 계속 보냄) */
     @Override
     public void onSummitStart(double hammerX, double hammerY) {
         if (!inGame) return;

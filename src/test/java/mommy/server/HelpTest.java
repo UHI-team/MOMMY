@@ -173,13 +173,15 @@ class HelpTest extends ServerTestBase {
         b.send(Protocol.helpRequest());
         expectNext(Protocol.helpState(b.id, a.id, Protocol.HELP_NONE, "거둠"), a, b);
 
-        // 정상에 도착한 사람이 있으면 안 된다
+        // 정상에 먼저 간 사람(a)은 아래 사람(b)에게 내밀 수 있다. 정상에 있는 사람을 끌어올리는 건 안 된다
         a.send(Protocol.checkpoint(GameConfig.SUMMIT_INDEX));
         expectNext("CHECKPOINT|" + a.id + "|" + GameConfig.SUMMIT_INDEX, a, b);
         a.send(Protocol.helpRequest());
-        a.waitForError(Protocol.ERR_HELP_INVALID);
+        expectNext(Protocol.helpState(a.id, b.id, Protocol.HELP_OFFER, ""), a, b);
+        a.send(Protocol.helpRequest());
+        expectNext(Protocol.helpState(a.id, b.id, Protocol.HELP_NONE, "거둠"), a, b);
         b.send(Protocol.helpRequest());
-        b.waitForError(Protocol.ERR_HELP_INVALID);
+        assertEquals("상대가 이미 정상에 있습니다", b.waitForError(Protocol.ERR_HELP_INVALID).arg(1));
         expectNothing(a, b);
     }
 

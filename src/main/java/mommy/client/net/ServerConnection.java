@@ -368,10 +368,16 @@ public class ServerConnection implements NetworkClient {
                 double y = finiteArg(m, 3);
                 int targetId = m.intArg(4);
                 post(s, l -> l.onDoll(dollId, kind, x, y, targetId));
+                // 덤벼들기 상태 (덧붙임 값, 예전 서버는 안 보냄 → 쫓는 중)
+                String mode = m.argOr(5, Protocol.DOLL_CHASE);
+                String knownMode = Protocol.DOLL_WINDUP.equals(mode) || Protocol.DOLL_LUNGE.equals(mode) ? mode : Protocol.DOLL_CHASE;
+                post(s, l -> l.onDollMode(dollId, knownMode));
             }
             case Protocol.DOLL_GONE -> {
                 int dollId = m.intArg(0);
-                String reason = oneOfArg(m, 1, DOLL_GONE_REASONS);
+                String base = oneOfArg(m, 1, DOLL_GONE_REASONS);
+                // DOLL_GONE|id|ESCAPED|DODGED = 덤벼든 인형을 몸으로 피함
+                String reason = Protocol.GONE_DODGED.equals(m.argOr(2, "")) ? Protocol.GONE_DODGED : base;
                 post(s, l -> l.onDollGone(dollId, reason));
             }
             case Protocol.MASH_START -> {

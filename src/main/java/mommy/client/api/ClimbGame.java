@@ -65,7 +65,7 @@ public interface ClimbGame extends ClimbView {
     /**
      * 세이브 포인트로 되돌리기 (서버의 RESPAWN). 체크포인트 checkpointIndex 위(0 = 맨 처음 시작 위치)에
      * 세우고 속도 0, 도착 기록도 그 번호로 맞춘다(그보다 높은 체크포인트는 다시 도착하면 다시 알린다).
-     * 정상 고정도 풀린다. 아무 스레드에서 불러도 된다 (12주차).
+     * 정상 도착 표시도 지운다. 아무 스레드에서 불러도 된다 (12주차).
      */
     default void respawnAt(int checkpointIndex) {
     }
@@ -88,7 +88,7 @@ public interface ClimbGame extends ClimbView {
     // ---------------- 대개편: 정상의 큰 망치 (흐름 팀) ----------------
 
     /**
-     * 정상 단계 (서버 SUMMIT_START). on 이면 정상 고정을 풀고 정상 평지 위에서 다시 움직일 수 있다
+     * 정상 단계 (서버 SUMMIT_START). on 이면 큰 망치를 주울 수 있다 (정상 평지 위 움직임은 정상에 닿은 때부터 계속 된다)
      * (평지 아래로 떨어지면 정상 자리로 되돌림). off 면 정상에 도착한 사람은 다시 고정. 아무 스레드에서 불러도 된다.
      */
     default void setSummitPlay(boolean on) {

@@ -135,10 +135,24 @@ public final class GameConfig {
     /** 인형 위치를 보내는 횟수 (초당) */
     public static final int DOLL_UPDATE_HZ = 10;
 
+    // ---------------- 인형 피하기: 덤벼들기 (서버 판정) ----------------
+    // 쫓던 인형이 DOLL_LUNGE_RANGE_M 안까지 오면 그 자리에 멈춰 부들부들 떨며(DOLL_WINDUP_MS) 그 순간 쫓는 사람이 있던 자리를 노린다.
+    // 그다음 그 자리를 지나 DOLL_LUNGE_OVERSHOOT_M 더 가는 데까지 DOLL_LUNGE_SPEED 로 곧게 덤벼든다.
+    // 덤벼드는 길(0.1초마다 움직인 선분)이 몸 기준점에서 DOLL_CATCH_RADIUS 안을 지나면 붙잡힘(연타),
+    // 끝까지 못 잡으면 빗나감 → 인형은 물러간다(DOLL_GONE, 연타 없음). 위로 뛰거나 옆으로 1 m 남짓 비키면 피해진다.
+    /** 이만큼(m) 가까워지면 멈춰서 덤벼들 준비를 한다 */
+    public static final double DOLL_LUNGE_RANGE_M = 2.6;
+    /** 덤벼들기 전에 멈춰 떠는 시간 (ms). 이 동안 몸을 움직여 피한다 */
+    public static final int DOLL_WINDUP_MS = 450;
+    /** 덤벼드는 빠르기 (m/s) */
+    public static final double DOLL_LUNGE_SPEED = 9.0;
+    /** 노린 자리를 지나 더 덤벼드는 거리 (m). 그 자리에서 똑바로 조금 물러난 것만으로는 못 피한다 */
+    public static final double DOLL_LUNGE_OVERSHOOT_M = 1.5;
+
     // ---------------- 12주차: 스페이스 연타로 밀어내기 ----------------
     // 필요한 연타 수는 아래 "난이도 (맵·난이도 팀)" 구역의 MASH_REQUIRED_BY_SECTION (대개편 전에는 24 + 10 × 구간)
     /** 연타 제한 시간 (ms). 붙잡힌 뒤 CATCH_SCARE_MS 가 지나야 시작한다 */
-    public static final int MASH_DURATION_MS = 5000;
+    public static final int MASH_DURATION_MS = 5500;
     /**
      * 붙잡힌 순간의 점프스케어 시간 (ms): 화면이 잠깐 어두워졌다가 인형 얼굴이 덮치고 비명이 터진다.
      * 이 동안 누른 스페이스는 세지 않고, 연타 제한 시간은 이게 끝난 뒤부터 잰다 (서버·클라이언트 공통)
@@ -152,11 +166,12 @@ public final class GameConfig {
     // 배열 칸 번호 = 구간 (도착한 체크포인트 수 0~3). 서버 GameRules 가 읽는다(클라이언트 미리보기도 같은 표를 씀).
 
     /**
-     * 구간별 연타 필요 횟수 (두 사람 합, MASH_DURATION_MS = 5초 안에).
-     * 사람 한 명이 스페이스를 초당 6~8번 치므로 둘이 5초에 60~80번이 거의 한계다. 마지막 구간 75번은 둘 다 쉬지 않고 쳐야 된다.
-     * 서버가 받는 한계(MASH_MAX_PER_SECOND 14 × 2명 × 5초 = 140번)보다는 한참 작다.
+     * 구간별 연타 필요 횟수 (두 사람 합, MASH_DURATION_MS = 5.5초 안에).
+     * 사람 한 명이 스페이스를 초당 6~8번 치므로 둘이 5.5초에 66~88번이 거의 한계다. 마지막 구간 70번은 둘 다 꾸준히 쳐야 된다.
+     * 서버가 받는 한계(MASH_MAX_PER_SECOND 14 × 2명 × 5.5초 = 154번)보다는 한참 작다.
+     * 인형이 덤벼들 때 몸을 크게 움직여 피하면(DOLL_LUNGE_*) 연타 없이 물러간다.
      */
-    public static final int[] MASH_REQUIRED_BY_SECTION = {30, 45, 60, 75};
+    public static final int[] MASH_REQUIRED_BY_SECTION = {30, 45, 60, 70};
     /**
      * 구간별 한 번에 나오는 인형 수. 1 = 더 낮은 사람만, 2 = 두 사람을 하나씩(한 명만 남았으면 둘 다 그 사람),
      * 3 = 낮은 사람에게 둘(아래에서 하나, 위에서 하나) + 높은 사람에게 하나.

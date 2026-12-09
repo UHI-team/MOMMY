@@ -31,7 +31,7 @@
 | `DevicePainter` | 협동 장치(문·승강판·다리)와 버튼·발판, 같은 색 표시등·모양 기호, 켜질 때 연결선 빛 |
 | `EdgeGlow` | 화면 가장자리 붉은 빛을 띠 그림 캐시로 빠르게 (전체 화면 그라데이션보다 약 4배 빠름) |
 | `PushedArt` | PUSHED 컷신 그림 4장 (인형들이 다시 밀어 떨어뜨림) |
-| `GamePanel` | **등반 화면**. ClimbGame 값을 읽어 그리기, 마우스·크기·키를 게임에 넘기기, 캐릭터마다 애니메이터 갱신 |
+| `GamePanel` | **등반 화면**. ClimbGame 값을 읽어 그리기, 마우스·크기·키를 게임에 넘기기, 캐릭터마다 애니메이터 갱신. 세상은 1배 메모리 그림에 먼저 그려 한 번에 붙인다(화면에 바로 그리면 한 장 21~28 ms → 약 6 ms, `-Dmommy.perf=true` 로 5초마다 그리기 시간 로그). **[Tab] 누르는 동안** 오른쪽에서 상대 화면(상대를 가운데 둔, 내 화면의 0.36배)이 밀려 나오고 떼면 들어간다 |
 | `CharacterRig` | 캐릭터 뼈대: 관절 치수(몸 좌표, m)와 한 순간의 관절 위치(`Pose`), **두 마디 팔 IK** (아래 4절) |
 | `CharacterAnimator` | 캐릭터 한 명의 절차적 애니메이션 상태(머리 돌림·기울기, 깜빡임, 몸 기울기, 착지 찌그러짐, 날 때 늘어남, 표정). 나·상대 각자 하나 |
 | `SpringChain` | 늦게 따라오는 사슬(머리카락·스카프·금줄 끝). 베를레 적분 + 길이 고정 |
@@ -304,7 +304,7 @@ CutscenePanel (Swing, BorderLayout)
   - `ScreensRenderTest`: 접속·로비·대기실·토스트(`screen_*.png`), 입장 불가 방 처리, 한글 글꼴
   - `SoundSynthTest`: 소리 길이, 크기, 배경음 이음매, 무음 매니저
   - `CreepyArtRenderTest` (12주차): 인형 4종 × (선 자세·기어오르기 두 순간·"우왁") 밝은 곳(`creepy_dolls`), 어둠 속 실루엣 + 빛나는 눈(`creepy_dolls_dark`), 연타 화면처럼 얼굴을 크게 놓은 "우왁" 넷(`creepy_dolls_scare`), 박사 전신·고개 기울임·실루엣·안경(`doctor`), 종류 이름이 `GameConfig.DOLL_KINDS`와 같은 순서인지, 어둠 속에서 인형마다 빛나는 눈이 있는지
-  - `ChaseMashDeviceTest` (12주차): 나를 쫓는 인형·화면 밖 경고(`game_doll_chase_me`, `game_doll_offscreen`), 밀려남·따돌림(`game_doll_pushed`, `game_doll_escaped`), 0.1초마다 오는 위치를 부드럽게 따라가는지(한 프레임 이동 < 0.05 m), 사라짐 시간, 연타 우왁·게이지·성공·실패·상대가 잡힘(`game_mash_intro`, `game_mash`, `game_mash_success`, `game_mash_fail`, `game_mash_other`), **Space 반복 입력을 세지 않는지**(꾹 누름·리눅스 자동 반복), 게임오버·리스폰(`game_gameover`, `game_respawn`, `game_respawn_start`), 알림이 상대 화살표를 가리지 않는지(`game_offscreen_toast`), 장치 확대(`devices_closeup`), **조작팀 샌드박스 연습 맵과 같은 배치**(`devices_practice_layout`), 게임 화면 속 장치(`game_devices_closed/opening/open`), PUSHED 대본
+  - `ChaseMashDeviceTest` (12주차): 나를 쫓는 인형·화면 밖 경고(`game_doll_chase_me`, `game_doll_offscreen`), 밀려남·따돌림(`game_doll_pushed`, `game_doll_escaped`), 0.1초마다 오는 위치를 부드럽게 따라가는지(한 프레임 이동 < 0.05 m), 사라짐 시간, 연타 우왁·게이지·성공·실패·상대가 잡힘(`game_mash_intro`, `game_mash`, `game_mash_success`, `game_mash_fail`, `game_mash_other`), **Space 반복 입력을 세지 않는지**(꾹 누름·리눅스 자동 반복), 게임오버·리스폰(`game_gameover`, `game_respawn`, `game_respawn_start`), 알림이 상대 화살표를 가리지 않는지(`game_offscreen_toast`), 장치 확대(`devices_closeup`), **조작팀 샌드박스 연습 맵과 같은 배치**(`devices_practice_layout`), 게임 화면 속 장치(`game_devices_closed/opening/open`), 인형 멈춰 떪 "!"·피함(`game_doll_windup`, `game_doll_dodged`), Tab 상대 화면이 밀려 나오고 들어감(`game_spectate`), PUSHED 대본
 
 ## 11. 조작팀·맵팀과 맞출 점
 

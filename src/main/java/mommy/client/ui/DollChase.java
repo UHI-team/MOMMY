@@ -26,7 +26,10 @@ import mommy.common.PlayerState;
  * 받는 것
  *   update(DOLL)  : 서버가 초당 10번(DOLL_UPDATE_HZ) 보내는 위치. 그릴 때는 마지막 두 위치로 빠르기를 짐작해
  *                   조금 앞을 내다본 자리로 지수 감쇠하며 따라가서, 0.1초마다 툭툭 끊기지 않고 부드럽게 움직인다.
+ *   setMode(DOLL 상태): WINDUP = 그 자리에서 부들부들 떨며 커지고 머리 위에 "!" (곧 덤벼든다 — 피할 때)
+ *                       LUNGE  = 잔상을 남기며 빠르게 덤벼듦
  *   remove(DOLL_GONE): PUSHED  = 밀려나 빙글빙글 돌며 튕겨 날아가다 사라짐 (약 1초)
+ *                      DODGED  = 덤벼들다 빗나가 그대로 날아가며 빙글 돌고 사라짐 (PUSHED 와 같은 시간)
  *                      ESCAPED = 어둠 속으로 스르륵 가라앉으며 사라지고, 눈빛만 조금 더 남았다가 꺼짐 (약 1.4초)
  *                      RESET   = 바로 없앰
  *
@@ -65,6 +68,9 @@ final class DollChase {
         double x, y;
         double phase;
         long bornAt;
+        // 덤벼들기 상태 (서버 DOLL 덧붙임 값: CHASE / WINDUP 멈춰 떪 / LUNGE 덤벼듦), 바뀐 시각
+        String mode = "CHASE";
+        long modeAt;
         // 사라지는 중
         long goneAt = -1;
         String goneReason;
@@ -127,6 +133,31 @@ final class DollChase {
     }
 
     /**
+     * 덤벼들기 상태 바꾸기.
+     *
+     * @return 이번에 막 멈춰 떨기(WINDUP) 시작했으면 true (경고 소리·알림용)
+     */
+    boolean setMode(int id, String mode, long now) {
+        Doll d = dolls.get(id);
+        if (d == null || !d.active() || mode == null || mode.equals(d.mode)) return false;
+        d.mode = mode;
+        d.modeAt = now;
+        return "WINDUP".equals(mode);
+    }
+
+    /** 그 인형이 나를 쫓는지 (없으면 false) */
+    boolean targetsMe(int id) {
+        Doll d = dolls.get(id);
+        return d != null && d.targetIsMe;
+    }
+
+    /** 테스트용: 인형의 덤벼들기 상태 (없으면 null) */
+    String modeOf(int id) {
+        Doll d = dolls.get(id);
+        return d == null ? null : d.mode;
+    }
+
+    /**
      * 인형 사라짐.
      *
      * @param meX  내 x (모르면 NaN), oppX 상대 x. 밀려날 때는 쫓던 사람의 반대쪽으로 날아간다
@@ -141,7 +172,14 @@ final class DollChase {
         }
         d.goneAt = now;
         d.goneReason = reason;
-        if ("PUSHED".equals(reason)) {
+        if ("DODGED".equals(reason)) {
+            // 덤벼들던 방향 그대로 지나쳐 날아가며 빙글 돈다
+            double sp = Math.hypot(d.vx, d.vy);
+            double dx = sp > 0.5 ? d.vx / sp : ((id & 1) == 0 ? 1 : -1), dy = sp > 0.5 ? d.vy / sp : 0;
+            d.flyVx = dx * 8.0;
+            d.flyVy = dy * 8.0 + 3.0;
+            d.spin = (dx >= 0 ? -1 : 1) * 9.0;
+        } else if ("PUSHED".equals(reason)) {
             double side = Double.isNaN(awayFromX) || Math.abs(d.x - awayFromX) < 0.05 ? ((id & 1) == 0 ? 1 : -1) : Math.signum(d.x - awayFromX);
             d.flyVx = side * 7.0;
             d.flyVy = 6.5;
@@ -219,16 +257,21 @@ final class DollChase {
         while (it.hasNext()) {
             Doll d = it.next();
             if (d.active()) {
-                double lead = Math.min(0.12, Math.max(0, (now - d.lastUpdate) / 1000.0));
+                boolean lunging = "LUNGE".equals(d.mode);
+                double lead = Math.min(lunging ? 0.1 : 0.12, Math.max(0, (now - d.lastUpdate) / 1000.0));
                 double px = d.tx + d.vx * lead, py = d.ty + d.vy * lead;
-                double k = 1 - Math.exp(-12 * dt);
+                if ("WINDUP".equals(d.mode)) { // 멈춰 있음: 짐작한 빠르기로 미끄러지지 않게
+                    px = d.tx;
+                    py = d.ty;
+                }
+                double k = 1 - Math.exp(-(lunging ? 30 : 12) * dt);
                 d.x += (px - d.x) * k;
                 d.y += (py - d.y) * k;
                 double speed = Math.hypot(d.vx, d.vy);
                 d.phase += dt * (3.5 + 2.5 * Math.min(2, speed));
             } else {
                 long age = now - d.goneAt;
-                if ("PUSHED".equals(d.goneReason)) {
+                if (flies(d)) {
                     d.flyVy -= 14 * dt;
                     d.x += d.flyVx * dt;
                     d.y += d.flyVy * dt;
@@ -257,12 +300,32 @@ final class DollChase {
             if (p.x < -size || p.x > w + size || p.y < -size || p.y > h + size) continue;
             float a = bodyAlpha(d, now);
             if (a <= 0.01f) continue;
+            boolean windup = d.active() && "WINDUP".equals(d.mode);
+            boolean lunge = d.active() && "LUNGE".equals(d.mode);
+            if (windup) { // 부들부들 떨림 (곧 덤벼든다)
+                p = new Point2D.Double(p.x + Math.sin(now * 0.11) * size * 0.06, p.y + Math.cos(now * 0.13) * size * 0.03);
+            }
             Graphics2D g2 = (Graphics2D) g.create();
+            if (lunge) { // 덤벼드는 잔상 (빠르기 반대쪽으로 세 번)
+                double sp = Math.hypot(d.vx, d.vy);
+                if (sp > 0.5) {
+                    for (int i = 3; i >= 1; i--) {
+                        double back = i * 0.22;
+                        Point2D.Double q = cam.toScreen(d.x - d.vx / sp * back, d.y - d.vy / sp * back, w, h);
+                        Graphics2D gg = (Graphics2D) g2.create();
+                        gg.setComposite(AlphaComposite.SrcOver.derive(a * (0.32f - i * 0.08f)));
+                        CreepyDollArt.draw(gg, d.kind, q.x, q.y, size, 0.82, 0.9, CreepyDollArt.Pose.lunge(0.9));
+                        gg.dispose();
+                    }
+                }
+            }
             g2.setComposite(AlphaComposite.SrcOver.derive(a));
-            // 몸 뒤 검붉은 기운
-            g2.setPaint(new RadialGradientPaint(p, (float) (size * 0.8), new float[]{0f, 1f},
-                    new Color[]{new Color(70, 0, 8, 90), new Color(70, 0, 8, 0)}));
-            g2.fill(new Ellipse2D.Double(p.x - size * 0.8, p.y - size * 0.8, size * 1.6, size * 1.6));
+            // 몸 뒤 검붉은 기운 (떨 때·덤빌 때는 더 붉고 크게)
+            int glowA = windup || lunge ? 170 : 90;
+            double glowR = size * (windup || lunge ? 1.0 : 0.8);
+            g2.setPaint(new RadialGradientPaint(p, (float) glowR, new float[]{0f, 1f},
+                    new Color[]{new Color(120, 0, 10, glowA), new Color(120, 0, 10, 0)}));
+            g2.fill(new Ellipse2D.Double(p.x - glowR, p.y - glowR, glowR * 2, glowR * 2));
             g2.rotate(d.angle, p.x, p.y);
             CreepyDollArt.draw(g2, d.kind, p.x, p.y, size, 0.82, 0.9, poseOf(d, now));
             g2.dispose();
@@ -323,6 +386,7 @@ final class DollChase {
                 g2.dispose();
             }
             if (!d.active()) continue;
+            if ("WINDUP".equals(d.mode) && inside) paintWarnMark(g, d, p.x, p.y - size * 0.62, now);
             if (inside) {
                 paintTag(g, d, p.x, p.y + size * 0.55 + 16);
             } else {
@@ -373,9 +437,27 @@ final class DollChase {
         return best;
     }
 
-    /** 화면 안 인형 밑의 표: "나를 쫓는다!" (빨강) / "이성수 쫓는 중" (상대 색) */
+    /** 멈춰 떠는 인형 머리 위의 깜빡이는 "!" (곧 덤벼든다) */
+    private static void paintWarnMark(Graphics2D g0, Doll d, double x, double y, long now) {
+        Graphics2D g = (Graphics2D) g0.create();
+        double pulse = 0.5 + 0.5 * Math.sin((now - d.modeAt) / 45.0);
+        g.setFont(UiFonts.bold(34));
+        FontMetrics fm = g.getFontMetrics();
+        String s = "!";
+        int tw = fm.stringWidth(s);
+        int bx = (int) Math.round(x - tw / 2.0), by = (int) Math.round(y);
+        g.setColor(new Color(0, 0, 0, 180));
+        g.drawString(s, bx + 2, by + 2);
+        g.setColor(new Color(255, (int) (60 + 120 * pulse), 40));
+        g.drawString(s, bx, by);
+        g.dispose();
+    }
+
+    /** 화면 안 인형 밑의 표: "나를 쫓는다!" (빨강) / "이성수 쫓는 중" (상대 색). 멈춰 떨 때는 "피해!" */
     private static void paintTag(Graphics2D g, Doll d, double x, double y) {
-        String text = d.targetIsMe ? "나를 쫓는다!" : (d.targetName != null ? d.targetName : "상대") + " 쫓는 중";
+        boolean windup = "WINDUP".equals(d.mode) || "LUNGE".equals(d.mode);
+        String text = windup ? (d.targetIsMe ? "덤벼든다! 피해!" : (d.targetName != null ? d.targetName : "상대") + "에게 덤벼든다!")
+                : d.targetIsMe ? "나를 쫓는다!" : (d.targetName != null ? d.targetName : "상대") + " 쫓는 중";
         Color c = d.targetIsMe ? new Color(0xff6a6a) : (d.targetColor != null ? d.targetColor : UiStyle.TEXT);
         g.setFont(UiFonts.bold(13));
         FontMetrics fm = g.getFontMetrics();
@@ -497,33 +579,40 @@ final class DollChase {
 
     /** 쫓는 중이면 기어오르는 자세, 밀려 날아가는 중이면 팔다리를 활짝 벌려 버둥거림 */
     private static CreepyDollArt.Pose poseOf(Doll d, long now) {
-        if (!d.active() && "PUSHED".equals(d.goneReason)) {
+        if (d.active() && "LUNGE".equals(d.mode)) return CreepyDollArt.Pose.lunge(0.9);
+        if (!d.active() && flies(d)) {
             return CreepyDollArt.Pose.lunge(0.6 + 0.3 * Math.sin((now - d.goneAt) / 60.0));
         }
         return CreepyDollArt.Pose.climb(d.phase);
     }
 
+    /** 날아가며 사라지는지 (밀려남·덤벼들다 빗나감) */
+    private static boolean flies(Doll d) {
+        return "PUSHED".equals(d.goneReason) || "DODGED".equals(d.goneReason);
+    }
+
     private static double scaleOf(Doll d, long now) {
         if (d.active()) {
             double t = Math.min(1, (now - d.bornAt) / 500.0);
-            return 0.6 + 0.4 * (1 - Math.pow(1 - t, 3));
+            double grow = "WINDUP".equals(d.mode) ? 1 + 0.12 * Math.min(1, (now - d.modeAt) / 300.0) : 1;
+            return (0.6 + 0.4 * (1 - Math.pow(1 - t, 3))) * grow;
         }
         long age = now - d.goneAt;
-        if ("PUSHED".equals(d.goneReason)) return 1 - 0.4 * Math.min(1, age / (double) PUSH_MS);
+        if (flies(d)) return 1 - 0.4 * Math.min(1, age / (double) PUSH_MS);
         return 1 - 0.15 * Math.min(1, age / (double) ESCAPE_MS);
     }
 
     private static float bodyAlpha(Doll d, long now) {
         if (d.active()) return (float) Math.min(1, (now - d.bornAt) / 400.0);
-        double k = (now - d.goneAt) / (double) ("PUSHED".equals(d.goneReason) ? PUSH_MS : ESCAPE_MS);
-        if ("PUSHED".equals(d.goneReason)) return (float) Math.max(0, Math.min(1, (1 - k) / 0.4));
+        double k = (now - d.goneAt) / (double) (flies(d) ? PUSH_MS : ESCAPE_MS);
+        if (flies(d)) return (float) Math.max(0, Math.min(1, (1 - k) / 0.4));
         return (float) Math.max(0, 1 - k * 1.4);
     }
 
     private static double eyeAlpha(Doll d, long now) {
         if (d.active()) return Math.min(1, (now - d.bornAt) / 250.0);
-        double k = (now - d.goneAt) / (double) ("PUSHED".equals(d.goneReason) ? PUSH_MS : ESCAPE_MS);
-        if ("PUSHED".equals(d.goneReason)) return Math.max(0, 1 - k);
+        double k = (now - d.goneAt) / (double) (flies(d) ? PUSH_MS : ESCAPE_MS);
+        if (flies(d)) return Math.max(0, 1 - k);
         // 도망: 몸이 먼저 사라지고 눈은 조금 남았다가 한 번 깜빡이고 꺼짐
         if (k < 0.65) return 1 - k * 0.4;
         if (k < 0.75) return 0.1;

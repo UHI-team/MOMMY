@@ -145,8 +145,24 @@ public class GamePanel extends JPanel {
 
     /** 붙잡힌 순간 점프스케어 */
     private final CatchScare scare = new CatchScare();
-    /** 레티나 화면에서 세상을 1배로 그려 늘려 붙일지 (-Dmommy.fullRes=true 면 2배 그대로) */
+    /** 세상을 1배 메모리 그림에 먼저 그려 붙일지 (-Dmommy.fullRes=true 면 화면에 바로, 레티나는 2배 그대로) */
     static final boolean LOW_RES_WORLD = !Boolean.getBoolean("mommy.fullRes");
+    /** 개발용 (-Dmommy.perf=true): 5초마다 그리기 시간·프레임 간격을 로그로 */
+    static final boolean PERF_LOG = Boolean.getBoolean("mommy.perf");
+    private long perfSince = -1, perfLastPaint = -1;
+    private int perfFrames, perfSlow;
+    private double perfPaintSum, perfPaintMax, perfGapMax;
+    // 단계별 시간 (개발용)
+    private static final String[] PERF_PHASES = {"배경", "지형", "장치·캐릭터", "빛·인형몸", "어둠", "어둠위", "세상붙이기", "HUD"};
+    private final double[] perfPhaseMs = new double[PERF_PHASES.length];
+    private long perfMarkAt;
+
+    private void perfMark(int phase) {
+        if (!PERF_LOG) return;
+        long t = System.nanoTime();
+        if (phase >= 0) perfPhaseMs[phase] += (t - perfMarkAt) / 1e6;
+        perfMarkAt = t;
+    }
     /** 테스트 모드 (서버 없이 혼자, TestMode). F7 로 불 켜기/끄기를 쓸 수 있다 */
     private boolean testMode;
     /** 불을 환하게 켰는지 (어둠 없음). 테스트 모드에서만 */
@@ -161,6 +177,22 @@ public class GamePanel extends JPanel {
     private BufferedImage worldBuf;
     /** 미리 그린 세상 조각 (잔랙 해결) */
     private final WorldTileCache worldTiles = new WorldTileCache();
+
+    // ---- Tab 관전: 누르고 있는 동안 오른쪽에 상대 화면이 밀려 나온다 ----
+    /** Tab 을 누르고 있는지 */
+    private boolean spectateHeld;
+    /** 상대 화면이 나와 있는 정도 0(숨음) ~ 1(다 나옴). 그릴 때마다 SPECTATE_SLIDE_MS 에 걸쳐 따라간다 */
+    private double spectateShown;
+    private long spectateStepAt = -1;
+    /** 상대 화면 그림 (작은 창 크기, 1배) */
+    private BufferedImage spectateBuf;
+    /** 상대 화면의 지형 조각 (배율이 큰 화면과 달라서 따로) */
+    private final WorldTileCache spectateTiles = new WorldTileCache();
+    private final DarknessPainter spectateDark = new DarknessPainter();
+    /** 상대 화면 크기 = 내 화면의 이만큼 (가로·세로 같은 비율이라 상대가 보는 화면을 줄여 놓은 모양) */
+    static final double SPECTATE_SCALE = 0.36;
+    /** 밀려 나오고 들어가는 시간 (ms) */
+    static final int SPECTATE_SLIDE_MS = 160;
     private final Set<Integer> heldKeys = new HashSet<>();
     /** 키마다 마지막으로 뗀 시각 (KeyEvent.getWhen). 리눅스 자동 반복은 같은 시각에 뗌/누름이 붙어 온다 */
     private final Map<Integer, Long> releasedWhen = new HashMap<>();
@@ -289,6 +321,8 @@ public class GamePanel extends JPanel {
     public void stop() {
         if (!active) return;
         active = false;
+        spectateHeld = false;
+        spectateShown = 0;
         pausedAt = clock.getAsLong();
         frameTimer.stop();
         sound.stopMusic();
@@ -351,7 +385,7 @@ public class GamePanel extends JPanel {
                 sound.playGame("doll_spawn", 0.9);
                 // 인형이 아들 목소리로 "마미~" (sound/mommy.wav = 영상팀 3판의 mommy_cold, 없으면 합성 모티프)
                 sound.play(Sfx.MOMMY);
-                addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 위로 도망쳐!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
+                addNotice(targetIsMe ? "박사의 인형이 나를 쫓아온다! 멈칫하면 몸을 날려 피해!" : "박사의 인형이 " + name + "을(를) 쫓아간다!", targetIsMe);
             } else {
                 addNotice((targetIsMe ? "또 한 마리가 나를 쫓는다!" : "또 한 마리가 " + name + "을(를) 쫓는다!")
                         + " (" + wave + "마리)", targetIsMe);
@@ -361,12 +395,28 @@ public class GamePanel extends JPanel {
         repaint();
     }
 
-    /** 인형 사라짐 (PUSHED 튕겨 날아감 / ESCAPED 어둠으로 / RESET 바로) */
+    /** 인형 덤벼들기 상태 (서버 DOLL 덧붙임 값). 막 멈춰 떨기 시작하면 쫓기는 사람에게 경고음 */
+    public void setDollMode(int dollId, String mode) {
+        if (!active) return;
+        long now = clock.getAsLong();
+        if (chase.setMode(dollId, mode, now) && chase.targetsMe(dollId)) {
+            sound.playGame("stinger", 0.75); // 곧 덤벼든다 — 피할 때
+        }
+        repaint();
+    }
+
+    /** 인형 사라짐 (PUSHED 튕겨 날아감 / DODGED 빗나가 날아감 / ESCAPED 어둠으로 / RESET 바로) */
     public void removeDoll(int dollId, String reason) {
         PlayerState me = game != null ? game.getLocalState() : null;
         PlayerState opp = opponent != null ? opponent.sample() : null;
+        boolean mine = chase.targetsMe(dollId);
         chase.remove(dollId, reason, me != null ? me.x() : Double.NaN, opp != null ? opp.x() : Double.NaN, clock.getAsLong());
         if ("ESCAPED".equals(reason) && active) addNotice("인형을 따돌렸다", false);
+        if ("DODGED".equals(reason) && active) {
+            sound.playGame("giggle", 0.6); // 빗나가서 킥킥대며 물러감
+            String other = opponent != null ? opponent.nickname() : "상대";
+            addNotice(mine ? "피했다! 인형이 물러갔다" : other + "이(가) 인형을 피했다!", false);
+        }
         syncHeartbeat();
         repaint();
     }
@@ -740,6 +790,11 @@ public class GamePanel extends JPanel {
         if (e.getID() == KeyEvent.KEY_RELEASED) {
             heldKeys.remove(code);
             releasedWhen.put(code, e.getWhen());
+            if (code == KeyEvent.VK_TAB) { // Tab 을 떼면 상대 화면이 들어간다
+                spectateHeld = false;
+                repaint();
+                return true;
+            }
             return false;
         }
         if (e.getID() != KeyEvent.KEY_PRESSED) return false;
@@ -751,6 +806,12 @@ public class GamePanel extends JPanel {
                 return true;
             }
             return false;
+        }
+        if (code == KeyEvent.VK_TAB) { // 누르고 있는 동안만 오른쪽에 상대 화면
+            spectateHeld = true;
+            heldKeys.add(code);
+            repaint();
+            return true;
         }
         boolean repeat = !heldKeys.add(code); // 꾹 누르고 있을 때 반복되는 입력은 한 번만
         if (!repeat && e.getWhen() > 0) {
@@ -920,14 +981,54 @@ public class GamePanel extends JPanel {
     @Override
     protected void paintComponent(Graphics g0) {
         lastPaintNanos = System.nanoTime();
+        long perfStart = PERF_LOG ? System.nanoTime() : 0;
+        try {
+            paintFrame(g0);
+        } finally {
+            if (PERF_LOG) perfSample(perfStart);
+        }
+    }
+
+    /** 개발용: 그리기 한 번의 시간과 직전 그리기와의 간격을 모아 5초마다 찍는다 */
+    private void perfSample(long start) {
+        long end = System.nanoTime();
+        double paintMs = (end - start) / 1e6;
+        if (perfSince < 0) perfSince = end;
+        if (perfLastPaint > 0) {
+            double gap = (start - perfLastPaint) / 1e6;
+            perfGapMax = Math.max(perfGapMax, gap);
+            if (gap > 40) perfSlow++;
+        }
+        perfLastPaint = start;
+        perfFrames++;
+        perfPaintSum += paintMs;
+        perfPaintMax = Math.max(perfPaintMax, paintMs);
+        if (end - perfSince > 5_000_000_000L) {
+            System.err.printf(java.util.Locale.ROOT, "[perf] %.1f fps, 그리기 평균 %.1f ms 최대 %.1f ms, 간격 최대 %.0f ms, 40ms 넘은 간격 %d번%n",
+                    perfFrames / ((end - perfSince) / 1e9), perfPaintSum / perfFrames, perfPaintMax, perfGapMax, perfSlow);
+            StringBuilder sb = new StringBuilder("[perf] 단계 평균 ms:");
+            for (int i = 0; i < PERF_PHASES.length; i++) {
+                sb.append(String.format(java.util.Locale.ROOT, " %s %.1f", PERF_PHASES[i], perfPhaseMs[i] / perfFrames));
+                perfPhaseMs[i] = 0;
+            }
+            System.err.println(sb);
+            perfSince = end;
+            perfFrames = perfSlow = 0;
+            perfPaintSum = perfPaintMax = perfGapMax = 0;
+        }
+    }
+
+    private void paintFrame(Graphics g0) {
         Graphics2D g = (Graphics2D) g0.create();
         try {
             int w = getWidth(), h = getHeight();
             long now = clock.getAsLong();
             double ds = g.getTransform().getScaleX();
-            if (LOW_RES_WORLD && ds > 1.01 && w > 0 && h > 0) {
-                // 레티나(2배) 화면: 세상(배경·지형·캐릭터·어둠)은 1배 그림에 그려 늘려 붙이고, 글자·HUD 만 2배로 또렷하게.
-                // 2배로 다 그리면 칠할 픽셀이 4배라 한 장에 50 ms 넘게 걸려 끊겼다(잔랙). 1배면 약 1/4.
+            if (LOW_RES_WORLD && w > 0 && h > 0) {
+                // 세상(배경·지형·캐릭터·어둠)은 1배 그림(메모리)에 먼저 그려 한 번에 붙이고, 글자·HUD 만 화면에 바로 그린다.
+                //  - 레티나(2배) 화면: 2배로 다 그리면 칠할 픽셀이 4배라 한 장에 50 ms 넘게 걸려 끊겼다. 1배면 약 1/4.
+                //  - 1배 화면도: 화면에 바로 그리면 반투명 도형마다 화면 쪽으로 보내느라 한 장에 21~28 ms(초당 30장 남짓)였는데,
+                //    메모리 그림에 그려 붙이면 약 6 ms 로 초당 60장이 꾸준히 나온다(-Dmommy.perf=true 로 잼, 2026-12-09).
                 if (worldBuf == null || worldBuf.getWidth() != w || worldBuf.getHeight() != h) {
                     worldBuf = g.getDeviceConfiguration().createCompatibleImage(w, h, Transparency.OPAQUE);
                 }
@@ -942,8 +1043,11 @@ public class GamePanel extends JPanel {
                 boolean integral = Math.abs(ds - Math.rint(ds)) < 1e-6;
                 g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, integral
                         ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                perfMark(-1);
                 g.drawImage(worldBuf, 0, 0, w, h, null);
+                perfMark(6);
                 render(g, w, h, now, false, true);
+                perfMark(7);
             } else {
                 render(g, w, h, now);
             }
@@ -1005,7 +1109,9 @@ public class GamePanel extends JPanel {
         List<Rectangle2D> toastBoxes = ToastOverlay.toastRects(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
 
         // 1) 배경
+        perfMark(-1);
         BackdropPainter.paint(g, w, h, cam, map, now);
+        perfMark(0);
 
         if (cam != null) {
             // 2) 장식 → 지형 (모양만 월드→화면으로 바꿔 화면 좌표로 칠함) → 나머지는 월드 좌표로 그리기
@@ -1015,6 +1121,7 @@ public class GamePanel extends JPanel {
             g.setTransform(screen);
             if (USE_TILES) worldTiles.paint(g, map, cam, w, h); // 지형 + 움직이지 않는 장식 (미리 그린 조각)
             else TerrainPainter.paintTerrain(g, map, cam, w, h);
+            perfMark(1);
             g.transform(cam.worldToScreen(w, h));
             devices.paint(g, map, game, me, opp, TerrainPainter.viewRect(cam, w, h, 1.0), now);
             TerrainPainter.paintCheckpoints(g, map, reached, now);
@@ -1027,6 +1134,7 @@ public class GamePanel extends JPanel {
             }
             g.setTransform(screen);
 
+            perfMark(2);
             // 3) 내 등불의 따뜻한 빛 (반지름은 m → px)
             double ppm = cam.pixelsPerMeter();
             float flicker = (float) (1 + 0.025 * Math.sin(now / 130.0) + 0.015 * Math.sin(now / 47.0));
@@ -1066,7 +1174,9 @@ public class GamePanel extends JPanel {
             float dark = DARKNESS * (1 - DAWN_LIFT * (float) BackdropPainter.outsideAmount(cam, map));
             if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0)); // 동이 트듯 밝아짐
             if (bright) dark = 0f; // 테스트 모드: 불을 환하게 (맵 전체 확인용)
+            perfMark(3);
             darkness.paint(g, w, h, lights, dark);
+            perfMark(4);
 
             // 5) 어둠 위: 장치 표시등·연결선 빛, 인형 눈·표·화면 밖 경고·붉은 맥동·박사 안경
             devices.paintLamps(g, cam, w, h, now);
@@ -1077,6 +1187,7 @@ public class GamePanel extends JPanel {
 
             // 7) 인형 위협
             if (threat != null) threat.paint(g, cam, w, h, now);
+            perfMark(5);
         } else {
             g.setColor(new Color(3, 2, 8));
             g.fillRect(0, 0, w, h);
@@ -1131,6 +1242,7 @@ public class GamePanel extends JPanel {
                 opp != null ? (opp.y() - base) / range : Double.NaN, UiStyle.roleColor(oppRole), cps, reached);
         HudPainter.paintKeyGuide(g, w, h, sound.isMuted(), mash.accepting(now), now);
         if (isSummitActive()) paintSummitPrompt(g, w, h, me, now); // 대개편: 정상 안내 ([F] 큰 망치 줍기 …)
+        paintSpectate(g, w, h, now, map, cam, me, opp, oppRole, reached); // Tab: 오른쪽에 상대 화면
 
         // 9) 알림·채팅·손 내밀기·CLEAR
         ToastOverlay.paintToasts(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
@@ -1156,6 +1268,124 @@ public class GamePanel extends JPanel {
 
         // 11) 링 커서 (채팅 입력 중에는 글자 커서를 쓰므로 숨김)
         if (pointerInside && cam != null && !isChatOpen()) HudPainter.paintAimRing(g, pointerX, pointerY, now);
+    }
+
+    // ==================================================================
+    // Tab 관전: 상대 화면
+    // ==================================================================
+
+    /**
+     * Tab 을 누르고 있는 동안 화면 오른쪽에서 상대 화면(상대를 가운데 둔 작은 세상)이 밀려 나오고, 떼면 들어간다.
+     * 크기는 내 화면의 SPECTATE_SCALE 배, 같은 가로세로 비율이고 1 m 당 픽셀도 같은 비율로 줄여서
+     * 상대가 보고 있는 넓이를 그대로 줄여 보여 준다. 세상은 따로 1배 그림에 그려 붙인다(지형 조각·어둠도 따로).
+     */
+    private void paintSpectate(Graphics2D g, int w, int h, long now, MapData map, CameraView cam, PlayerState me,
+                               PlayerState opp, Role oppRole, int reached) {
+        double dt = spectateStepAt < 0 ? 0 : Math.max(0, now - spectateStepAt);
+        spectateStepAt = now;
+        double target = spectateHeld && active ? 1 : 0;
+        double stepK = dt / SPECTATE_SLIDE_MS;
+        spectateShown = target > spectateShown ? Math.min(target, spectateShown + stepK) : Math.max(target, spectateShown - stepK);
+        if (spectateShown <= 0.001 || w < 200 || h < 200) return;
+        if (spectateShown < 1) repaint(); // 밀려 나오는 동안 계속 다시 그린다
+
+        int pw = (int) Math.round(w * SPECTATE_SCALE), ph = (int) Math.round(h * SPECTATE_SCALE);
+        double ease = 1 - Math.pow(1 - spectateShown, 3);
+        int margin = 14;
+        int px = (int) Math.round(w - (pw + margin) * ease);
+        int py = Math.max(HudPainter.TOP_BAR_H + 50, (h - ph) / 2 - 10);
+
+        if (spectateBuf == null || spectateBuf.getWidth() != pw || spectateBuf.getHeight() != ph) {
+            spectateBuf = g.getDeviceConfiguration().createCompatibleImage(pw, ph, Transparency.OPAQUE);
+        }
+        Graphics2D sg = spectateBuf.createGraphics();
+        try {
+            UiStyle.smooth(sg);
+            renderSpectateWorld(sg, pw, ph, now, map, cam, me, opp, reached);
+        } finally {
+            sg.dispose();
+        }
+
+        Color edge = UiStyle.roleColor(oppRole);
+        Graphics2D g2 = (Graphics2D) g.create();
+        try {
+            g2.setColor(new Color(0, 0, 0, 150));
+            g2.fillRoundRect(px - 6, py - 30, pw + 12, ph + 36, 16, 16);
+            java.awt.Shape clip = new java.awt.geom.RoundRectangle2D.Double(px, py, pw, ph, 10, 10);
+            g2.clip(clip);
+            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+            g2.drawImage(spectateBuf, px, py, null);
+            g2.setClip(null);
+            g2.setStroke(new java.awt.BasicStroke(2.5f));
+            g2.setColor(UiStyle.alpha(edge, 0.9));
+            g2.draw(clip);
+            String name = opponent != null ? opponent.nickname() : "상대";
+            g2.setFont(UiFonts.bold(14));
+            g2.setColor(edge);
+            g2.drawString(name + " 화면", px + 4, py - 10);
+            g2.setFont(UiFonts.plain(12));
+            g2.setColor(UiStyle.TEXT_DIM);
+            String hint = opp == null ? "상대 위치를 아직 몰라요" : "[Tab] 떼면 닫힘";
+            FontMetrics fm = g2.getFontMetrics();
+            g2.drawString(hint, px + pw - fm.stringWidth(hint) - 4, py - 10);
+        } finally {
+            g2.dispose();
+        }
+    }
+
+    /** 상대 화면 속 세상: 배경 → 지형 → 장치·체크포인트·캐릭터 → 인형 → 어둠(상대 등불이 밝음) → 장치 불빛 */
+    private void renderSpectateWorld(Graphics2D g, int pw, int ph, long now, MapData map, CameraView myCam,
+                                     PlayerState me, PlayerState opp, int reached) {
+        if (map == null || myCam == null || opp == null) {
+            g.setColor(new Color(3, 2, 8));
+            g.fillRect(0, 0, pw, ph);
+            return;
+        }
+        double ppm = myCam.pixelsPerMeter() * SPECTATE_SCALE;
+        // 상대 카메라 = 상대를 가운데 (내 카메라처럼 몸보다 조금 위를 본다)
+        CameraView cam = new CameraView(opp.x(), opp.y() + (myCam.centerY() - (me != null ? me.y() : myCam.centerY())), ppm);
+        BackdropPainter.paint(g, pw, ph, cam, map, now);
+        AffineTransform screen = g.getTransform();
+        if (USE_TILES) spectateTiles.paint(g, map, cam, pw, ph);
+        else TerrainPainter.paintTerrain(g, map, cam, pw, ph);
+        g.transform(cam.worldToScreen(pw, ph));
+        devices.paint(g, map, game, me, opp, TerrainPainter.viewRect(cam, pw, ph, 1.0), now);
+        TerrainPainter.paintCheckpoints(g, map, reached, now);
+        mommy.client.api.SummitState sm = isSummitActive() ? summit : null;
+        if (sm != null) paintSummitGround(g, sm, me, opp, now);
+        if (me != null) CharacterPainter.paint(g, myAnim, 0.88f);
+        CharacterPainter.paint(g, oppAnim, 1f);
+        g.setTransform(screen);
+        chase.paintBodies(g, cam, pw, ph, now);
+        if (helpState != null) {
+            PlayerState helper = helpMeHelper ? me : opp, tgt = helpMeHelper ? opp : me;
+            HelpGrabArt.paint(g, cam, pw, ph, helpState, helper, tgt, helpMeHelper ? oppRole() : myRole, now);
+        }
+        // 어둠: 상대 등불이 밝고, 내 등불은 약하게
+        List<DarknessPainter.Light> lights = new ArrayList<>(TerrainPainter.lanternLights(map, cam, pw, ph, reached, now));
+        lights.addAll(DecorPainter.lights(map, cam, pw, ph, now));
+        lights.addAll(chase.lights(cam, pw, ph, now));
+        Point2D.Double op = cam.toScreen(opp.x(), opp.y() + 0.1, pw, ph);
+        lights.add(new DarknessPainter.Light(op.x, op.y, Math.max(50, LIGHT_RADIUS_M * ppm), 1f));
+        if (me != null) {
+            Point2D.Double mp = cam.toScreen(me.x(), me.y() + 0.1, pw, ph);
+            lights.add(DarknessPainter.Light.meters(mp.x, mp.y, OPP_LIGHT_RADIUS_M, ppm, 0.55f));
+        }
+        float dark = DARKNESS * (1 - DAWN_LIFT * (float) BackdropPainter.outsideAmount(cam, map));
+        if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0));
+        if (bright) dark = 0f;
+        spectateDark.paint(g, pw, ph, lights, dark);
+        devices.paintLamps(g, cam, pw, ph, now);
+    }
+
+    /** 테스트용: 상대 화면이 나와 있는 정도 (0 ~ 1) */
+    double spectateShown() {
+        return spectateShown;
+    }
+
+    /** 테스트용: Tab 을 누르고 있는지 */
+    boolean isSpectateHeld() {
+        return spectateHeld;
     }
 
     // ==================================================================

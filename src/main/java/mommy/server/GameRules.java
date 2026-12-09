@@ -210,7 +210,7 @@ public final class GameRules {
         return GameConfig.DOLL_SPEED_BASE + GameConfig.DOLL_SPEED_PER_SECTION * section;
     }
 
-    /** 밀어내는 데 필요한 연타 수 (두 사람 합) = MASH_REQUIRED_BY_SECTION: 30 · 45 · 60 · 75 */
+    /** 밀어내는 데 필요한 연타 수 (두 사람 합) = MASH_REQUIRED_BY_SECTION: 30 · 45 · 60 · 70 */
     public static int mashRequired(int section) {
         int[] m = GameConfig.MASH_REQUIRED_BY_SECTION;
         return m[clampIndex(section, m.length)];

@@ -131,7 +131,7 @@ final class HudPainter {
         g.fillRect(0, y0, w, BOTTOM_BAR_H);
         g.setColor(new Color(255, 255, 255, 25));
         g.drawLine(0, y0, w, y0);
-        String[][] keys = {{"[E]", "망치 내밀기"}, {"[F]", "잡기"}, {"[1]", "여기!"}, {"[2]", "기다려!"}, {"[Enter]", "채팅"},
+        String[][] keys = {{"[E]", "망치 내밀기"}, {"[F]", "잡기"}, {"[1]", "여기!"}, {"[2]", "기다려!"}, {"[Enter]", "채팅"}, {"[Tab]", "상대 화면"},
                 {"[M]", muted ? "소리 켜기" : "소리 끄기"}, {"마우스", "망치"}, {"[Space]", "연타"}};
         g.setFont(UiFonts.plain(14));
         FontMetrics fm = g.getFontMetrics();

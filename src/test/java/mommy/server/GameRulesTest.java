@@ -78,23 +78,23 @@ class GameRulesTest {
         assertEquals(30, GameRules.mashRequired(0));
         assertEquals(45, GameRules.mashRequired(1));
         assertEquals(60, GameRules.mashRequired(2));
-        assertEquals(75, GameRules.mashRequired(3));
-        assertEquals(75, GameRules.mashRequired(9), "표보다 크면 마지막 칸");
+        assertEquals(70, GameRules.mashRequired(3));
+        assertEquals(70, GameRules.mashRequired(9), "표보다 크면 마지막 칸");
     }
 
     /** 대개편: 올라갈수록 연타가 확 늘지만 두 사람이 5초에 칠 수 있는 범위 안 */
     @Test
     void mashGrowsEverySectionButStaysHumanlyPossible() {
-        int seconds = GameConfig.MASH_DURATION_MS / 1000;
+        double seconds = GameConfig.MASH_DURATION_MS / 1000.0;
         for (int sec = 1; sec <= 3; sec++) {
             assertTrue(GameRules.mashRequired(sec) >= GameRules.mashRequired(sec - 1) + 10, "구간마다 10번 넘게 늘어남");
         }
         // 서버가 받아 주는 한계(사람마다 초당 14번)의 절반 남짓: 사람 손(초당 6~8번)으로 둘이 채울 수 있다
-        int serverMax = 2 * GameConfig.MASH_MAX_PER_SECOND * seconds;
+        double serverMax = 2 * GameConfig.MASH_MAX_PER_SECOND * seconds;
         assertTrue(GameRules.mashRequired(3) <= serverMax * 0.6, "마지막 구간도 서버 한계의 60% 안");
         assertTrue(GameRules.mashRequired(3) <= 2 * 8 * seconds, "둘이 초당 8번씩이면 마지막 구간도 된다");
-        // 혼자서는 마지막 구간을 못 채운다 (한 사람 한계 14 × 5 = 70 < 75) = 둘이 같이 쳐야 한다
-        assertTrue(GameRules.mashRequired(3) > GameConfig.MASH_MAX_PER_SECOND * seconds);
+        // 사람 손 한 명(초당 8번 × 5.5초 = 44번)으로는 마지막 구간을 못 채운다 = 둘이 같이 쳐야 한다
+        assertTrue(GameRules.mashRequired(3) > 8 * seconds);
     }
 
     @Test

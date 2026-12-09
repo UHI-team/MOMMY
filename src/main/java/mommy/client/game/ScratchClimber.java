@@ -682,7 +682,7 @@ final class ScratchClimber {
     }
 
     /**
-     * x 에서 y 근처에 설 수 있는 높이 (정상 고정용, px). 끼어 있으면 1 px 씩 위로(최대 maxUp),
+     * x 에서 y 근처에 설 수 있는 높이 (정상 도착용, px). 끼어 있으면 1 px 씩 위로(최대 maxUp),
      * 그다음 바닥에 닿기 직전까지 1 px 씩 아래로(최대 maxDown). 못 찾으면 NaN.
      */
     double findStandY(double x, double y, int maxUp, int maxDown) {
@@ -698,7 +698,7 @@ final class ScratchClimber {
         return Double.NaN; // 아래에 바닥이 없음
     }
 
-    /** (x, y) 에 멈춰 세운다 (정상 고정용). 속도 0, 망치는 몸 앞 아래쪽(지형이면 몸 기준점) */
+    /** (x, y) 에 멈춰 세운다 (정상 도착용). 속도 0, 망치는 몸 앞 아래쪽(지형이면 몸 기준점) */
     void standAt(double x, double y) {
         teleport(x, y);
         hammerX = playerX + 30;

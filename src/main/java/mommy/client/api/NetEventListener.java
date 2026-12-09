@@ -99,7 +99,11 @@ public interface NetEventListener {
     default void onDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
     }
 
-    /** DOLL_GONE|인형id|이유 */
+    /** DOLL 의 덤벼들기 상태 (Protocol.DOLL_CHASE/WINDUP/LUNGE). onDoll 바로 뒤에 온다 */
+    default void onDollMode(int dollId, String mode) {
+    }
+
+    /** DOLL_GONE|인형id|이유 (덤벼든 인형을 피했으면 이유 = Protocol.GONE_DODGED) */
     default void onDollGone(int dollId, String reason) {
     }
 

@@ -567,8 +567,8 @@ public class Room {
         me.checkpoint = index;
         sendAll(Protocol.checkpointReached(me.id(), index));
 
-        // 정상에 닿으면 끌어올리기는 끝 (정상 도착자는 내밀지도 잡지도 않는다)
-        if (me.reachedSummit()) {
+        // 매달려 올라오던 사람이 정상에 닿으면 끌어올리기는 끝. 도와주는 사람이 정상에 닿은 것은 그대로 이어 간다
+        if (me.reachedSummit() && help != null && help.target == me) {
             endHelp("정상");
         }
         // 쫓기던 사람이 정상에 닿으면 그 사람을 쫓던 인형은 물러간다 (정상 도착자는 쫓지 않음)
@@ -864,7 +864,7 @@ public class Room {
             p.resetMash();
         }
         log("인형 " + d.id + " 이(가) " + d.target.nickname() + " 을(를) 붙잡음! "
-                + (GameConfig.MASH_DURATION_MS / 1000) + "초 안에 연타 " + mash.required + "번"
+                + (GameConfig.MASH_DURATION_MS / 1000.0) + "초 안에 연타 " + mash.required + "번"
                 + (dolls.size() > 1 ? " (다른 인형 " + (dolls.size() - 1) + "마리는 멈춰 기다림)" : ""));
         sendAll(Protocol.mashStart(d.id, d.target.id(), mash.required, GameConfig.MASH_DURATION_MS));
     }
@@ -886,7 +886,7 @@ public class Room {
                 sendAll(Protocol.dollGone(d.id, Protocol.GONE_PUSHED));
                 it.remove();
             } else {
-                d.lastMovedAt = now; // 멈춰 있던 동안의 시간만큼 한 번에 뛰지 않게
+                d.backToChase(now); // 다시 쫓는다 (멈춰 있던 동안의 시간만큼 한 번에 뛰지 않게)
             }
         }
         if (dolls.isEmpty()) {
@@ -962,7 +962,7 @@ public class Room {
      * HELP_REQ (E). 보낸 사람이 도와주는 사람(helper).
      *   - 내가 내밀고 있으면 → 거둠(NONE|거둠), 내가 잡아 주고 있으면 → 놓음(NONE|놓음)
      *   - 상대가 내밀고 있거나 잡아 주는 중이면 → ERROR|HELP_INVALID (둘이 동시에 내밀 수 없음)
-     *   - 아니면 조건(등반 중, 연타 중 아님, 둘 다 정상 전, 상대 있음)을 보고 OFFER 시작.
+     *   - 아니면 조건(등반 중, 연타 중 아님, 상대가 정상 전, 상대 있음)을 보고 OFFER 시작. 정상에 먼저 간 사람도 내밀 수 있다.
      *     높이·거리는 보지 않는다(망치를 내미는 건 언제든). 안 되면 ERROR|HELP_INVALID|이유.
      */
     public synchronized void helpRequest(UserService user) {
@@ -1039,8 +1039,8 @@ public class Room {
         if (mash != null) {
             return "인형에게 붙잡혀 있는 동안은 끌어올릴 수 없습니다";
         }
-        if (helper.reachedSummit() || target.reachedSummit()) {
-            return "정상에 도착한 뒤에는 끌어올릴 수 없습니다";
+        if (target.reachedSummit()) {
+            return "상대가 이미 정상에 있습니다"; // 정상에 먼저 간 사람이 아래 사람을 끌어올려 주는 건 된다
         }
         return null;
     }
@@ -1244,10 +1244,13 @@ public class Room {
     }
 
     /**
-     * 인형마다 쫓는 사람의 최신 위치로 한 걸음 다가가고 위치(DOLL)를 둘에게 보낸다.
-     *   - DOLL_CATCH_RADIUS(0.9m) 안이면 붙잡음 → MASH_START (그 tick 은 거기서 멈춤)
-     *   - DOLL_GIVE_UP_M(14m) 넘게 멀어졌으면 그 인형만 물러감 → DOLL_GONE|id|ESCAPED
-     * 모두 사라지면 그때부터 쉬는 시간.
+     * 인형마다 한 걸음 움직이고 위치·상태(DOLL)를 둘에게 보낸다. 쫓는 사람 위치 = 그 사람의 최신 STATE 몸 기준점.
+     *   - CHASE : 똑바로 다가감. DOLL_CATCH_RADIUS(0.9m) 안이면 붙잡음, DOLL_LUNGE_RANGE_M(2.6m) 안이면 멈춰 떨며 그 자리를 노림(WINDUP),
+     *             DOLL_GIVE_UP_M(14m) 넘게 멀어졌으면 물러감 → DOLL_GONE|id|ESCAPED
+     *   - WINDUP: 제자리. 그사이 몸이 닿으면 붙잡음. DOLL_WINDUP_MS 가 지나면 덤벼듦(LUNGE)
+     *   - LUNGE : 노린 자리를 지나 더 곧게 감. 0.1초 동안 지나간 선분이 몸에서 0.9m 안이면 붙잡음,
+     *             끝까지 못 잡으면 빗나감 → 물러감 DOLL_GONE|id|ESCAPED|DODGED (연타 없음)
+     * 붙잡으면 MASH_START (그 tick 은 거기서 멈춤). 모두 사라지면 그때부터 쉬는 시간.
      */
     private void moveDolls(long now) {
         for (java.util.Iterator<Doll> it = dolls.iterator(); it.hasNext(); ) {
@@ -1256,16 +1259,51 @@ public class Room {
             if (s == null) {
                 continue; // 위치를 모름 (RESPAWN 직후라면 인형은 이미 없어서 보통은 안 생김)
             }
-            double left = d.chase(s.x(), s.y(), now);
+            boolean caught = false;
+            boolean dodged = false;
+            switch (d.mode) {
+                case CHASE -> {
+                    double left = d.chase(s.x(), s.y(), now);
+                    if (left <= GameConfig.DOLL_CATCH_RADIUS) {
+                        caught = true;
+                    } else if (left <= GameConfig.DOLL_LUNGE_RANGE_M) {
+                        d.startWindup(s.x(), s.y(), now);
+                    } else if (left > GameConfig.DOLL_GIVE_UP_M) {
+                        log(d.target.nickname() + " 이(가) 인형 " + d.id + " 에게서 도망침");
+                        sendAllQuiet(dollMessage(d)); // 마지막 위치 → 물러감
+                        sendAll(Protocol.dollGone(d.id, Protocol.GONE_ESCAPED));
+                        it.remove();
+                        continue;
+                    }
+                }
+                case WINDUP -> {
+                    d.holdAt(d.x, d.y, now);
+                    if (Math.hypot(s.x() - d.x, s.y() - d.y) <= GameConfig.DOLL_CATCH_RADIUS) {
+                        caught = true;
+                    } else if (now >= d.windupEndsAt) {
+                        d.startLunge(now);
+                    }
+                }
+                case LUNGE -> {
+                    double ax = d.x, ay = d.y;
+                    boolean end = d.lungeStep(now);
+                    if (Doll.segmentDistance(ax, ay, d.x, d.y, s.x(), s.y()) <= GameConfig.DOLL_CATCH_RADIUS) {
+                        caught = true;
+                    } else if (end) {
+                        dodged = true;
+                    }
+                }
+            }
+            if (dodged) {
+                log(d.target.nickname() + " 이(가) 덤벼든 인형 " + d.id + " 을(를) 피함 → 물러감");
+                sendAll(Protocol.dollDodged(d.id));
+                it.remove();
+                continue;
+            }
             sendAllQuiet(dollMessage(d)); // 초당 10번이라 로그는 남기지 않는다
-            if (left <= GameConfig.DOLL_CATCH_RADIUS) {
+            if (caught) {
                 startMash(d, now);
                 return;
-            }
-            if (left > GameConfig.DOLL_GIVE_UP_M) {
-                log(d.target.nickname() + " 이(가) 인형 " + d.id + " 에게서 도망침");
-                sendAll(Protocol.dollGone(d.id, Protocol.GONE_ESCAPED));
-                it.remove();
             }
         }
         if (dolls.isEmpty()) {
@@ -1325,9 +1363,9 @@ public class Room {
         }
     }
 
-    /** DOLL|id|종류|x|y|쫓는사람 */
+    /** DOLL|id|종류|x|y|쫓는사람|상태 */
     private String dollMessage(Doll d) {
-        return Protocol.doll(d.id, d.kind, d.x, d.y, d.target.id());
+        return Protocol.doll(d.id, d.kind, d.x, d.y, d.target.id(), d.modeWire());
     }
 
     /** 몇 초마다 STATE 개수와 높이만 요약해서 찍는다 */

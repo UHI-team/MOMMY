@@ -48,11 +48,12 @@ import mommy.common.Role;
  *            누름/뗌이 바뀔 때만 onSwitchChanged(id, 누름). pause·shutdown·respawnAt·setup 때 누르던 것은 뗌으로 알린다.
  *   게임오버: 몸이 땅을 디딘 마지막 자리가 어려운 구간(HardZone) 안이고 그 세이브 포인트 y − 1.5 m 보다 위였는데,
  *            그 뒤 몸 기준점 y 가 세이브 포인트 y − 1.5 m 아래로 가면 onFellOut(세이브 포인트) 한 번. 다시 디디면 초기화.
- *   되돌리기: respawnAt(cp) → 그 체크포인트(0 = 시작) 위에 세우고 속도 0, 도착 기록 = cp, 정상 고정 풀기.
+ *   되돌리기: respawnAt(cp) → 그 체크포인트(0 = 시작) 위에 세우고 속도 0, 도착 기록 = cp, 정상 도착 표시 지움.
  *
  * ── 대개편: 정상의 큰 망치 ─────────────────────────────────────
- *   정상 단계 : setSummitPlay(true) (서버 SUMMIT_START) → 정상 고정을 풀고 정상 평지 위에서 다시 움직인다.
- *              평지보다 SUMMIT_FALL_M 넘게 아래로 떨어지면 정상 자리에 다시 세운다(떨어져서 다시 오르는 일 없게).
+ *   정상 도착 : 정상 평지 위에 세운 뒤에도 계속 움직인다(상대를 기다리는 동안·끌어올려 줄 때도).
+ *              평지보다 SUMMIT_FALL_M 넘게 아래로 떨어지면 정상 평지 위에 다시 세운다(떨어져서 다시 오르는 일 없게).
+ *   정상 단계 : setSummitPlay(true) (서버 SUMMIT_START) → 이때부터 큰 망치를 주울 수 있다.
  *   큰 망치   : setBigHammer(true) (서버 HAMMER_STATE) → 마우스를 늦게 따라오고(BIG_FOLLOW) 조금 처지게(BIG_SAG) 해서 무겁게.
  *              원본 프레임마다 PotSmash 로 "망치 머리가 항아리 구역에 세게 들어왔는지" 보고, 그러면 onPotSmash(세기).
  *   깨짐      : setPotBroken(true) (서버 POT_STATE) → 그 자리에 서서 계산을 멈춘다(항아리 밖으로 나온 모습은 화면이 그림).
@@ -400,8 +401,9 @@ public class PotClimbGame implements ClimbGame {
         List<Double> smashes = new ArrayList<>(1);
         int phase = (int) (loopTick % LOOP_TICKS_PER_FRAME);
         loopTick++;
-        // 정상에 도착하면 멈춰 상대를 기다린다. 정상 단계(summitPlay)에서는 다시 움직이고, 항아리가 깨지면 멈춘다
-        boolean frozen = (atSummit && !summitPlay) || potBroken;
+        // 정상에 먼저 도착해도 멈추지 않고 정상 평지 위에서 계속 움직인다(상대를 기다리는 동안에도, 끌어올려 줄 때도).
+        // 큰 망치를 줍는 것만 둘 다 도착한 뒤(서버 SUMMIT_START)에 된다. 항아리가 깨지면 멈춘다
+        boolean frozen = potBroken;
         if (phase == 0 && !frozen) {
             // ② 원본 프레임 하나
             prevSnap = curSnap;
@@ -421,7 +423,7 @@ public class PotClimbGame implements ClimbGame {
             tagMaterials(sounds, curSnap);
             checkCheckpointsLocked(checkpoints);
             if (!atSummit) checkFallOutLocked(fellOut);
-            if (summitPlay) summitSafetyLocked();
+            if (atSummit || summitPlay) summitSafetyLocked();
             if (bigHammer && !potBroken) checkSmashLocked(smashes);
             outOfBoundsCheckLocked();
         }
@@ -492,12 +494,12 @@ public class PotClimbGame implements ClimbGame {
         if (k > 0) out.add(k);
     }
 
-    /** 정상 단계: 정상 평지 아래로 떨어지면 정상 체크포인트 자리에 다시 세운다 (lock 안) */
+    /** 정상 도착 뒤(상대를 기다릴 때·정상 단계): 정상 평지 아래로 떨어지면 정상 평지 위에 다시 세운다 (lock 안) */
     private void summitSafetyLocked() {
         MapData.Checkpoint top = map.checkpoint(GameConfig.SUMMIT_INDEX);
         if (top == null) return;
         if (climber.playerY() / ScratchClimber.PX_PER_M < top.y() - SUMMIT_FALL_M) {
-            backOnSummitFloorLocked(top); // 정상 평지 위에 다시 세운다 (summitPlay 라 계속 움직일 수 있다)
+            backOnSummitFloorLocked(top); // 정상 평지 위에 다시 세운다 (그 뒤로도 계속 움직일 수 있다)
             climber.snapCamera();
             curSnap = climber.snapshot();
             prevSnap = curSnap;
@@ -657,15 +659,15 @@ public class PotClimbGame implements ClimbGame {
             if (next == null || y < next.y()) break;
             reached++;
             events.add(reached);
-            if (reached == GameConfig.SUMMIT_INDEX) freezeAtSummitLocked(next);
+            if (reached == GameConfig.SUMMIT_INDEX) arriveAtSummitLocked(next);
         }
     }
 
     /**
-     * 정상 고정: 지금 x 에서 정상 높이 근처에 설 수 있으면(몸이 1 m 안에서 빠지고 2 m 안에 바닥이 있으면) 그 자리,
-     * 아니면 체크포인트 자리에 세운다. 바닥 바로 위에 내려놓고 멈춘다.
+     * 정상 도착: 지금 x 에서 정상 높이 근처에 설 수 있으면(몸이 1 m 안에서 빠지고 2 m 안에 바닥이 있으면) 그 자리,
+     * 아니면 체크포인트 자리에 세운다. 바닥 바로 위에 내려놓고, 그 뒤로는 정상 평지 위에서 자유롭게 움직인다.
      */
-    private void freezeAtSummitLocked(MapData.Checkpoint cp) {
+    private void arriveAtSummitLocked(MapData.Checkpoint cp) {
         double px = ScratchClimber.PX_PER_M;
         double x = climber.playerX(), cy = cp.y() * px;
         double y = climber.findStandY(x, cy, 40, 80);
@@ -716,7 +718,7 @@ public class PotClimbGame implements ClimbGame {
      * 떨어짐 판정도 새로 시작한다(옮겨진 곳에서 다시 땅을 디딜 때부터).
      */
     private void teleportLocked(double x, double y) {
-        if (climber == null || (atSummit && !summitPlay)) return; // 정상에서는 상대를 기다리며 고정 (정상 단계에서는 움직임)
+        if (climber == null) return;
         double px = ScratchClimber.PX_PER_M;
         climber.teleport(x * px, y * px);
         curSnap = climber.snapshot();
@@ -769,7 +771,7 @@ public class PotClimbGame implements ClimbGame {
 
     /**
      * 세이브 포인트로 되돌리기. 체크포인트 cp(0 = 시작 위치) 단 위에 세우고 속도 0, 카메라도 바로 그곳으로.
-     * 도착 기록 = cp (그보다 높은 체크포인트는 다시 도착하면 다시 알린다), 정상 고정 풀기,
+     * 도착 기록 = cp (그보다 높은 체크포인트는 다시 도착하면 다시 알린다), 정상 도착 표시 지움,
      * 떨어짐 판정·버튼 누름 초기화(누르던 것은 뗌으로 알림).
      */
     private void respawnLocked(int cp) {
@@ -803,9 +805,9 @@ public class PotClimbGame implements ClimbGame {
         col.setDeviceOn(id, on);
     }
 
-    /** 장치 모양이 바뀐 뒤: 끼었으면 빼내고(정상 고정 중엔 그대로), 그림용 상태를 내놓는다 */
+    /** 장치 모양이 바뀐 뒤: 끼었으면 빼내고, 그림용 상태를 내놓는다 */
     private void afterDeviceChangeLocked() {
-        if (!atSummit && climber.unstick()) curSnap = climber.snapshot(); // 다음 보간이 빼낸 자리까지 이어지게
+        if (climber.unstick()) curSnap = climber.snapshot(); // 다음 보간이 빼낸 자리까지 이어지게
         Set<String> on = new LinkedHashSet<>();
         for (MapData.Device d : map.devices()) {
             if (d != null && climber.collider().isDeviceOn(d.id())) on.add(d.id());

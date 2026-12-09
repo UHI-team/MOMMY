@@ -301,6 +301,11 @@ public class SwingClientUi implements ClientUi {
     }
 
     @Override
+    public void setDollMode(int dollId, String mode) {
+        gamePanel.setDollMode(dollId, mode);
+    }
+
+    @Override
     public void removeDoll(int dollId, String reason) {
         gamePanel.removeDoll(dollId, reason);
     }

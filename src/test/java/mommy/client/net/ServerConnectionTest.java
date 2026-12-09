@@ -425,8 +425,8 @@ class ServerConnectionTest {
         assertEquals("SWITCH|gate2|1", left.get(0));
         assertEquals("SWITCH|gate2|0", left.get(left.size() - 1));
 
-        // 한도(서버가 한 판에 셀 수 있는 70번)까지는 들어가고, 그 뒤로 더 누른 것은 버린다
-        assertEquals(70, ServerConnection.MASH_PENDING_LIMIT);
+        // 한도(서버가 한 판에 셀 수 있는 14 × 5.5 = 77번)까지는 들어가고, 그 뒤로 더 누른 것은 버린다
+        assertEquals(77, ServerConnection.MASH_PENDING_LIMIT);
         for (int i = 40; i < ServerConnection.MASH_PENDING_LIMIT; i++) assertTrue(ServerConnection.putMash(queue));
         assertFalse(ServerConnection.putMash(queue), "한도를 넘었는데 MASH 가 들어감");
         assertEquals(ServerConnection.MASH_PENDING_LIMIT, count(new ArrayList<>(queue), Protocol.mash()));

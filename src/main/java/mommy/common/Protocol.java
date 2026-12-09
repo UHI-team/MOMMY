@@ -137,6 +137,13 @@ public final class Protocol {
 
     /** DOLL_GONE 이유 */
     public static final String GONE_PUSHED = "PUSHED", GONE_ESCAPED = "ESCAPED", GONE_RESET = "RESET";
+    /**
+     * DOLL_GONE 덧붙임: 덤벼든 인형을 몸으로 피함. 메시지는 DOLL_GONE|id|ESCAPED|DODGED 로 보내서
+     * 예전 클라이언트는 ESCAPED(따돌림)로 보고, 새 클라이언트는 이 값을 보고 "피했다" 연출을 한다.
+     */
+    public static final String GONE_DODGED = "DODGED";
+    /** DOLL 의 움직임 상태 (덧붙임 값): 쫓는 중 / 멈춰 떨며 덤벼들 준비 / 덤벼드는 중 */
+    public static final String DOLL_CHASE = "CHASE", DOLL_WINDUP = "WINDUP", DOLL_LUNGE = "LUNGE";
 
     // ======================= 공통 =======================
     /** S→C ERROR|코드|설명 */
@@ -407,9 +414,19 @@ public final class Protocol {
         return build(DOLL, dollId, kind, x, y, targetPlayerId);
     }
 
+    /** S→C DOLL|인형id|종류|x|y|쫓는playerId|상태 (상태 = DOLL_CHASE/WINDUP/LUNGE, 예전 클라이언트는 무시) */
+    public static String doll(int dollId, String kind, double x, double y, int targetPlayerId, String mode) {
+        return build(DOLL, dollId, kind, x, y, targetPlayerId, mode);
+    }
+
     /** S→C DOLL_GONE|인형id|이유 */
     public static String dollGone(int dollId, String reason) {
         return build(DOLL_GONE, dollId, reason);
+    }
+
+    /** S→C DOLL_GONE|인형id|ESCAPED|DODGED (덤벼든 인형을 피함) */
+    public static String dollDodged(int dollId) {
+        return build(DOLL_GONE, dollId, GONE_ESCAPED, GONE_DODGED);
     }
 
     /** S→C MASH_START|인형id|잡힌playerId|필요횟수|제한ms */

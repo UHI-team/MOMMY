@@ -108,7 +108,7 @@ C→S: 클라이언트가 서버로, S→C: 서버가 클라이언트로.
 
 | 판정 | 조건 |
 |---|---|
-| 끌어올려주기 (12주차 후반) | **내밀기(E)**: 등반 중, 연타 중 아님, 둘 다 정상 전, 상대 있음. 높이·거리 조건 없음. 한 번에 한 사람만(상대가 내밀거나 잡아 주는 중이면 `HELP_INVALID`). **잡기(F)**: 도움받는 사람 손 = (x, y + `HAMMER_PIVOT_DY` 0.5m) 과 helper 망치 머리(최신 STATE 의 `hammerHeadX/Y`) 거리 ≤ `HELP_GRAB_RADIUS` 0.8m + `HELP_GRAB_TOLERANCE` 0.5m. **저절로 끝(NONE 이유)**: OFFER 12초 지남 `시간 끝`, HOLD 15초 지남 `오래 매달림`, HOLD 중 손~망치 머리 > 2.5m `놓침`(STATE 받을 때·0.1초 타이머), 인형에게 붙잡힘 `인형`, 떨어짐 `게임오버`, RESPAWN `다시 시작`, 컷신 시작 `컷신`, 누가 정상 도착 `정상`, 상대 나감 `나감`. 직접 끝: helper E `거둠`(잡기 전)·`놓음`(잡힌 뒤), 도움받는 사람 F `놓음` |
+| 끌어올려주기 (12주차 후반) | **내밀기(E)**: 등반 중, 연타 중 아님, 상대가 정상 전(정상에 먼저 간 사람도 내밀 수 있음), 상대 있음. 높이·거리 조건 없음. 한 번에 한 사람만(상대가 내밀거나 잡아 주는 중이면 `HELP_INVALID`). **잡기(F)**: 도움받는 사람 손 = (x, y + `HAMMER_PIVOT_DY` 0.5m) 과 helper 망치 머리(최신 STATE 의 `hammerHeadX/Y`) 거리 ≤ `HELP_GRAB_RADIUS` 0.8m + `HELP_GRAB_TOLERANCE` 0.5m. **저절로 끝(NONE 이유)**: OFFER 12초 지남 `시간 끝`, HOLD 15초 지남 `오래 매달림`, HOLD 중 손~망치 머리 > 2.5m `놓침`(STATE 받을 때·0.1초 타이머), 인형에게 붙잡힘 `인형`, 떨어짐 `게임오버`, RESPAWN `다시 시작`, 컷신 시작 `컷신`, 매달린 사람이 정상 도착 `정상`, 상대 나감 `나감`. 직접 끝: helper E `거둠`(잡기 전)·`놓음`(잡힌 뒤), 도움받는 사람 F `놓음` |
 | 인형 위협 | 등반 중 45초 동안 두 사람 모두 최고 높이를 1.0m 이상 못 올리면 THREAT. 위치는 더 낮은 사람 위치에서 x+1.5m, y+1.0m. 한 번 나오면 20초 쉼. 정상에 도착한 사람은 계산에서 뺌 |
 
 전용 오류 코드가 없는 경우: 게임 중 ROLE·READY → `ROOM_PLAYING`, 방 안에서 ROOM_CREATE·ROOM_JOIN → `BAD_REQUEST`, 방 밖의 LEAVE·STATE → 조용히 무시.
@@ -152,9 +152,9 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 |---|---|---|---|---|
 | SWITCH | C→S | `SWITCH\|장치id\|1/0` | `SWITCH\|gate2\|1` | 내 망치(버튼)·몸(발판)이 그 장치를 누르기 시작/그만. 서버가 사람별로 기억 |
 | DEVICE | S→C | `DEVICE\|장치id\|1/0` | `DEVICE\|gate2\|1` | 두 사람 중 하나라도 누르고 있으면 1. 바뀔 때마다 둘에게. 등반 시작·재시작 때 전부 다시 보냄 |
-| DOLL | S→C | `DOLL\|인형id\|종류\|x\|y\|쫓는playerId` | `DOLL\|3\|RABBIT\|12.500\|20.100\|2` | 인형 나타남·위치 (초당 10번). 종류는 나올 때마다 RABBIT/PORCELAIN/SLICE/ROLYPOLY 중 무작위(바로 앞과 같은 것은 피함) |
-| DOLL_GONE | S→C | `DOLL_GONE\|인형id\|이유` | `DOLL_GONE\|3\|PUSHED` | PUSHED 밀어냄, ESCAPED 도망침(14 m 넘게 멀어짐), RESET 다시 시작 |
-| MASH_START | S→C | `MASH_START\|인형id\|잡힌playerId\|필요\|제한ms` | `MASH_START\|3\|2\|60\|5000` | 인형이 닿음 → 두 화면에 점프스케어(`CATCH_SCARE_MS` 1.6초, 이 동안 MASH 는 세지 않음) → 게이지. 제한 시간은 점프스케어 뒤부터. 필요 = 붙잡은 인형의 구간별 30 · 45 · 60 · 75 (대개편, `GameConfig.MASH_REQUIRED_BY_SECTION`) |
+| DOLL | S→C | `DOLL\|인형id\|종류\|x\|y\|쫓는playerId\|상태` | `DOLL\|3\|RABBIT\|12.500\|20.100\|2\|WINDUP` | 인형 나타남·위치 (초당 10번). 종류는 나올 때마다 RABBIT/PORCELAIN/SLICE/ROLYPOLY 중 무작위(바로 앞과 같은 것은 피함). 상태 = CHASE 쫓는 중 / WINDUP 멈춰 떪(곧 덤벼듦) / LUNGE 덤벼드는 중 (덧붙임 값, 없으면 CHASE) |
+| DOLL_GONE | S→C | `DOLL_GONE\|인형id\|이유[\|DODGED]` | `DOLL_GONE\|3\|ESCAPED\|DODGED` | PUSHED 밀어냄, ESCAPED 도망침(14 m 넘게 멀어짐), RESET 다시 시작. 덤벼든 인형을 몸으로 피하면 `ESCAPED\|DODGED`(예전 클라이언트는 ESCAPED 로 봄) |
+| MASH_START | S→C | `MASH_START\|인형id\|잡힌playerId\|필요\|제한ms` | `MASH_START\|3\|2\|60\|5000` | 인형이 닿음 → 두 화면에 점프스케어(`CATCH_SCARE_MS` 1.6초, 이 동안 MASH 는 세지 않음) → 게이지. 제한 시간은 점프스케어 뒤부터. 필요 = 붙잡은 인형의 구간별 30 · 45 · 60 · 70 (대개편, `GameConfig.MASH_REQUIRED_BY_SECTION`). 제한 5.5초 |
 | MASH | C→S | `MASH` | `MASH` | 스페이스 한 번. 서버는 사람마다 초당 14번까지만 센다 |
 | MASH_PROGRESS | S→C | `MASH_PROGRESS\|지금\|필요` | `MASH_PROGRESS\|17\|60` | 두 사람 합 |
 | MASH_RESULT | S→C | `MASH_RESULT\|1/0` | `MASH_RESULT\|0` | 성공: DOLL_GONE PUSHED. 실패: `SCENE_PLAY\|PUSHED` → 둘 다 다 보면 `RESPAWN\|체크포인트`(두 사람이 모두 도착한 마지막 체크포인트, 떨어졌을 때와 같음) → `CLIMB_START` |
@@ -181,7 +181,8 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
   - 같은 사람을 쫓는 두 번째 인형은 그 사람보다 **위로 6 m, 옆으로 5 m**(맵 가운데 쪽)에서 나타난다 — 위로 도망쳐도 마주친다. 한 사람만 남았으면(상대가 정상) 그 사람에게 모두.
   - 한 마리가 붙잡으면 연타 동안 **다른 인형은 제자리에서 기다린다**(위치 DOLL 은 계속 보냄). 연타 성공 → 잡힌 사람을 쫓던 인형만 `DOLL_GONE|id|PUSHED`, 다른 사람을 쫓던 인형은 다시 쫓는다. 연타 실패 → 모든 인형 `DOLL_GONE|id|RESET` → PUSHED.
   - 14 m 넘게 멀어진 인형은 그 인형만 `ESCAPED`. 모든 인형이 사라진 때부터 쉬는 시간을 잰다. 스토리 컷신·게임오버·나가기는 모든 인형을 치운다.
-- **연타**: 5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다(30 → 75). 마지막 구간 75번은 한 사람 한계(초당 14번 × 5초 = 70)보다 많아 **둘이 같이 쳐야** 한다. 실패하면 떨어졌을 때처럼 **둘 다 도착한 마지막 체크포인트로**(이야기 컷신은 다시 보여 주지 않음).
+- **피하기**: 인형이 2.6 m 앞까지 오면 멈춰 0.45초 떨며(머리 위 "!") 그 순간 쫓는 사람 자리를 노리고, 그 자리를 지나 1.5 m 더 초당 9 m 로 덤벼든다. 덤벼든 길이 몸에서 0.9 m 안을 지나면 붙잡힘(연타), 아니면 빗나가 물러간다(`DOLL_GONE|id|ESCAPED|DODGED`, 연타 없음). 떨 때 위로 뛰거나 옆으로 1 m 남짓 비키면 피해진다.
+- **연타**: 5.5초 안에 두 사람 합으로 필요 횟수를 채워야 한다. 구간이 높을수록 많이 필요하다(30 → 70). 마지막 구간 70번은 사람 손 한 명(초당 6~8번)으로는 못 채워서 **둘이 같이 쳐야** 한다. 실패하면 떨어졌을 때처럼 **둘 다 도착한 마지막 체크포인트로**(이야기 컷신은 다시 보여 주지 않음).
 - **협동 장치**: 문(GATE)은 버튼을 망치로 누르고 있는 동안 열린다. 승강판(LIFT)·다리(BRIDGE)는 발판에 올라서 있는 동안 내려오거나 펼쳐진다. 한 사람이 눌러 줘야 다른 사람이 지나가는 자리를 구간마다 둔다.
 - **끌어올려주기**(12주차 후반, 사용자 의견: 순간이동 대신 망치로 잡아 끌어올리기): 위 사람이 E 로 망치를 평소보다 길게(1.35배) 내밀면 둘에게 `HELP_STATE|위|아래|OFFER|`. 아래 사람이 손을 그 망치 머리에 대고 F 를 누르면 서버가 거리를 보고 `HOLD` → 아래 사람은 망치 머리에 매달려 따라가고, 위 사람이 마우스로 망치를 들어 자기 쪽으로 끌어온다. 놓기·시간 끝·벌어짐·인형·게임오버·컷신·정상이면 `NONE|이유`. `HELP_RESULT`(순간이동)와 S→C `HELP_REQ` 는 더 보내지 않는다. 메시지 순서(방 락 안에서 보내서 두 사람이 같은 순서로 받음): `NONE|인형` → `MASH_START`, `DOLL_GONE`(있으면) → `NONE|게임오버` → `FALL_GAMEOVER`, `NONE|컷신` → `SCENE_PLAY`, `CHECKPOINT|id|4` → `NONE|정상`, 상대의 `STATE` 중계 → `NONE|놓침`. 잡기에 실패한 F 는 누른 사람에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (1.9 m)`.
 
@@ -192,7 +193,7 @@ S→C*  SCENE_PLAY|ENDING  …  GAME_OVER
 
 | 명령 | 방향 | 형식 | 예 | 처리 |
 |---|---|---|---|---|
-| SUMMIT_START | S→C | `SUMMIT_START\|망치x\|망치y` | `SUMMIT_START\|22.000\|92.000` | 둘 다 정상(CHECKPOINT 4) → 정상 단계. 큰 망치가 놓인 자리(m, `GameConfig.SUMMIT_HAMMER_X/Y`). 클라이언트: 정상 고정을 풀고 정상 평지에서 다시 움직임. STATE 는 계속 보내고 서버도 계속 중계한다 |
+| SUMMIT_START | S→C | `SUMMIT_START\|망치x\|망치y` | `SUMMIT_START\|22.000\|92.000` | 둘 다 정상(CHECKPOINT 4) → 정상 단계. 큰 망치가 놓인 자리(m, `GameConfig.SUMMIT_HAMMER_X/Y`). 클라이언트: 이때부터 큰 망치를 주울 수 있다(정상 평지 위 움직임은 정상에 닿은 때부터 계속 됨). STATE 는 계속 보내고 서버도 계속 중계한다 |
 | HAMMER_PICK | C→S | `HAMMER_PICK` | `HAMMER_PICK` | F. 서버: 아무도 안 들었고, 내 항아리가 안 깨졌고, 항아리 바닥(마지막 STATE 의 x, y + `BODY_BOTTOM`)이 망치에서 1.2 m + 여유 0.4 m 안이면 줍는다. 안 되면 나에게만 `ERROR\|HAMMER_INVALID\|이유` (상대가 망치를 쓰는 중 / 망치가 너무 멉니다 (2.0 m) / 이미 항아리를 깼습니다 / 아직 위치 정보가 없습니다) |
 | HAMMER_DROP | C→S | `HAMMER_DROP\|x\|y` | `HAMMER_DROP\|22.500\|92.000` | F 다시(든 사람만). 클라이언트가 내 항아리 바닥에서 망치 머리 쪽 0.5 m(정상 평지 x 9.6~37.4 안)를 보낸다. 서버: 숫자가 아니거나 든 사람 항아리 바닥에서 3 m 넘게 멀면 항아리 바닥 자리로 고친다. 안 든 사람이 보내면 무시 |
 | HAMMER_STATE | S→C | `HAMMER_STATE\|들고있는playerId(0=바닥)\|x\|y` | `HAMMER_STATE\|1\|22.000\|92.000` / `HAMMER_STATE\|0\|22.500\|92.000` | 줍거나 내려놓을 때마다 둘에게. x, y 는 바닥에 놓인(놓였던) 자리. 든 사람 화면은 등반 망치 대신 큰 쇠망치를 그리고 무겁게 움직인다 |

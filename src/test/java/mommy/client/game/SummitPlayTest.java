@@ -45,11 +45,11 @@ class SummitPlayTest {
         });
         g.setViewportSize(960, 720);
         g.setup(Role.MOM);
-        // 정상 평지 위로 순간이동 → 체크포인트 1~4 를 차례로 지나 정상 고정
+        // 정상 평지 위로 순간이동 → 체크포인트 1~4 를 차례로 지나 정상 도착
         g.teleport(GameConfig.SUMMIT_HAMMER_X - 4, BasementCliffMap.SUMMIT_TOP + BasementCliffMap.STAND + 0.5);
         g.setStageMouse(60, -40);
         g.stepFrames(10);
-        assertTrue(g.isAtSummit(), "정상 고정");
+        assertTrue(g.isAtSummit(), "정상 도착");
         assertEquals(List.of(1, 2, 3, GameConfig.SUMMIT_INDEX), reached);
         return g;
     }
@@ -61,16 +61,33 @@ class SummitPlayTest {
     }
 
     @Test
-    void summitPlayUnfreezesAndKeepsYouOnTheSummit() {
+    void youKeepMovingOnTheSummitWhileWaitingForYourPartner() {
+        // 예전에는 정상에 먼저 닿으면 상대가 올 때까지 몸이 굳었다 (사용자: "정상쪽에 가면 멈춰버립니다")
         PotClimbGame g = summitGame();
         double[] h0 = head(g);
-        g.setStageMouse(-120, 120); // 마우스를 움직여도
+        g.setStageMouse(-120, 120); // 아직 SUMMIT_START 전
         g.stepFrames(20);
-        assertEquals(h0[0], head(g)[0], 1e-9, "정상 고정 중에는 망치도 그대로");
+        assertTrue(Math.abs(head(g)[0] - h0[0]) > 0.3, "상대를 기다리는 동안에도 망치가 움직인다");
 
+        // 기다리는 동안 정상 평지 아래로 떨어져도 정상 평지 위로 돌아온다 (다시 오를 일 없게)
+        g.teleport(5.0, 86.0);
+        g.stepFrames(4);
+        PlayerState s = g.getLocalState();
+        MapData.Checkpoint top = g.getMap().checkpoint(GameConfig.SUMMIT_INDEX);
+        assertTrue(s.y() > top.y() - 0.5, "정상 높이로 돌아옴: y=" + s.y());
+        assertTrue(g.isAtSummit());
+        assertEquals(List.of(1, 2, 3, GameConfig.SUMMIT_INDEX), reached, "정상 도착은 한 번만 알림");
+        g.shutdown();
+    }
+
+    @Test
+    void summitPlayKeepsYouMovingAndOnTheSummit() {
+        PotClimbGame g = summitGame();
+        double[] h0 = head(g);
         g.setSummitPlay(true);
+        g.setStageMouse(-120, 120);
         g.stepFrames(20);
-        assertTrue(Math.abs(head(g)[0] - h0[0]) > 0.3, "정상 단계에서는 다시 움직인다");
+        assertTrue(Math.abs(head(g)[0] - h0[0]) > 0.3, "정상 단계에서도 움직인다");
 
         // 정상 평지 아래(왼쪽 낭떠러지 쪽)로 떨어뜨림 → 정상으로 되돌아온다 (다시 오를 일 없게)
         g.teleport(5.0, 86.0);

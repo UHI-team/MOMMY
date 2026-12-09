@@ -1,6 +1,7 @@
 package mommy.client.game;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -168,25 +169,23 @@ class PotClimbGameTest {
     }
 
     @Test
-    void summitFreezesTheCharacterStandingOnThePlateau() {
+    void summitPutsYouOnThePlateauAndYouCanStillMove() {
         PotClimbGame g = newGame(Role.MOM);
         MapData.Checkpoint top = g.getMap().checkpoint(GameConfig.SUMMIT_INDEX);
         g.teleport(top.x() + 2, top.y() + 0.5); // 정상 평지 위 다른 자리
         g.stepOnce();
         assertTrue(g.isAtSummit());
         assertEquals(GameConfig.SUMMIT_INDEX, g.getReachedCheckpoint());
-        PlayerState frozen = g.getLocalState();
-        assertEquals(top.x() + 2, frozen.x(), 1e-9, "설 수 있는 자리면 그 x 그대로");
-        assertEquals(TestTerrain.standY(1060), frozen.y() * PX, 1.0, "정상 평지 바로 위에 내려놓는다");
+        PlayerState arrived = g.getLocalState();
+        assertEquals(top.x() + 2, arrived.x(), 1e-9, "설 수 있는 자리면 그 x 그대로");
+        assertEquals(TestTerrain.standY(1060), arrived.y() * PX, 1.0, "정상 평지 바로 위에 내려놓는다");
 
-        // 마우스를 마구 움직이고, 순간이동·디버그 키를 눌러도 그대로
+        // 상대를 기다리는 동안에도 마우스로 움직인다 (굳지 않음)
         g.setStageMouse(-200, -170);
         frames(g, 30);
-        g.teleport(3, 3);
-        g.keyPressed(KeyEvent.VK_F10);
-        frames(g, 15);
         PlayerState later = g.getLocalState();
-        assertEquals(frozen, later);
+        assertNotEquals(arrived.hammerAngle(), later.hammerAngle(), 1e-6, "망치가 움직인다");
+        assertTrue(g.isAtSummit(), "정상 도착은 그대로");
         assertEquals(List.of(1, 2, 3, GameConfig.SUMMIT_INDEX), reached);
     }
 

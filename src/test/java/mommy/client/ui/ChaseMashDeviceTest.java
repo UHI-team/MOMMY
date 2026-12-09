@@ -588,6 +588,69 @@ class ChaseMashDeviceTest {
         assertEquals(SceneArt.Art.PUSHED_BOTTOM, slides.get(slides.size() - 1).art(), "마지막은 다시 맨 아래");
     }
 
+    // ==================================================================
+    // 인형 피하기: 멈춰 떨기 → 덤벼들기 → 피함
+    // ==================================================================
+
+    @Test
+    void dollWindupShowsWarningAndDodgeFliesAway() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 1);
+            long t = T0;
+            s.panel.updateDoll(9, "RABBIT", 15.0, 2.2 + STAND, true);
+            for (int k = 0; k < 20; k++) s.draw(t += 16);
+            assertEquals("CHASE", s.panel.chase().modeOf(9));
+
+            // 멈춰 떪: 상태가 바뀌고 머리 위 "!" + "덤벼든다! 피해!"
+            s.panel.setDollMode(9, "WINDUP");
+            assertEquals("WINDUP", s.panel.chase().modeOf(9));
+            for (int k = 0; k < 10; k++) s.draw(t += 16);
+            save(s.draw(t += 16), "game_doll_windup");
+
+            // 덤벼듦 → 빗나가 물러감 (DODGED): 알림 + 날아가다 사라짐
+            s.panel.setDollMode(9, "LUNGE");
+            s.panel.updateDoll(9, "RABBIT", 16.0, 3.4 + STAND, true);
+            s.draw(t += 50);
+            s.panel.updateDoll(9, "RABBIT", 17.0, 4.6 + STAND, true);
+            s.draw(t += 50);
+            s.panel.removeDoll(9, "DODGED");
+            assertFalse(s.panel.chase().hasActive(), "물러가는 중");
+            save(s.draw(t += 120), "game_doll_dodged");
+            for (int k = 0; k < 80; k++) s.draw(t += 16);
+            assertEquals(0, s.panel.chase().count(), "다 날아가면 사라짐");
+            s.panel.stop();
+        });
+    }
+
+    // ==================================================================
+    // Tab: 상대 화면
+    // ==================================================================
+
+    @Test
+    void holdingTabSlidesInTheOpponentViewAndReleasingHidesIt() {
+        onEdt(() -> {
+            Scene s = new Scene(ME, OPP, 1);
+            long t = T0;
+            BufferedImage before = s.draw(t += 16);
+            assertTrue(s.panel.handleKey(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_TAB, t)), "Tab 은 등반 화면이 씀");
+            assertTrue(s.panel.isSpectateHeld());
+            for (int k = 0; k < 15; k++) s.draw(t += 16);
+            assertEquals(1.0, s.panel.spectateShown(), 1e-9, "다 나옴");
+            BufferedImage shown = s.draw(t += 16);
+            save(shown, "game_spectate");
+            // 오른쪽 가운데 쯤이 달라졌다 (상대 화면이 덮음)
+            int px = (int) (W - W * GamePanel.SPECTATE_SCALE / 2 - 14), py = H / 2;
+            assertTrue(Math.abs(brightness(shown, px - 30, py - 30, px + 30, py + 30)
+                    - brightness(before, px - 30, py - 30, px + 30, py + 30)) > 1, "오른쪽에 상대 화면이 그려짐");
+
+            assertTrue(s.panel.handleKey(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_TAB, t)));
+            assertFalse(s.panel.isSpectateHeld());
+            for (int k = 0; k < 15; k++) s.draw(t += 16);
+            assertEquals(0.0, s.panel.spectateShown(), 1e-9, "떼면 들어감");
+            s.panel.stop();
+        });
+    }
+
     private static KeyEvent key(int id, int code, long when) {
         return new KeyEvent(new JPanel(), id, when, 0, code, KeyEvent.CHAR_UNDEFINED);
     }

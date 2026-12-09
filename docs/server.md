@@ -158,7 +158,7 @@
 1. `HELP_REQ`(E, 보낸 사람 = helper)
    - 내가 OFFER 중 → `NONE|거둠`, 내가 helper 로 HOLD 중 → `NONE|놓음`.
    - 상대가 OFFER/HOLD 중 → `ERROR|HELP_INVALID|상대가 망치를 내밀고 있습니다` (둘이 동시에 내밀기 없음).
-   - 아니면 조건: 등반 중, 연타 중 아님, 둘 다 정상 전, 상대 있음. **높이·거리는 보지 않는다**(망치를 내미는 건 언제든). 맞으면 `OFFER`, 아니면 `ERROR|HELP_INVALID|이유`.
+   - 아니면 조건: 등반 중, 연타 중 아님, 상대가 정상 전(정상에 먼저 간 사람도 내밀 수 있음), 상대 있음. **높이·거리는 보지 않는다**(망치를 내미는 건 언제든). 맞으면 `OFFER`, 아니면 `ERROR|HELP_INVALID|이유`.
 2. `HELP_ACCEPT`(F, target 만)
    - OFFER 중 → target 손 (x, y + `HAMMER_PIVOT_DY`) 과 helper 망치 머리(최신 STATE 의 `hammerHeadX/Y`) 거리 ≤ 0.8 + 0.5 = 1.3m 면 `HOLD`. 멀면 target 에게만 `ERROR|HELP_INVALID|망치 머리에 손이 닿지 않습니다 (2.0 m)`, OFFER 는 그대로. 위치를 아직 모르면 `아직 위치 정보가 없습니다`.
    - HOLD 중 → `NONE|놓음`. 받은 OFFER 가 없으면 `ERROR|HELP_INVALID|잡을 망치가 없습니다`.
@@ -214,10 +214,10 @@
 | 0 (처음 ~ 체크포인트 1) | 1.0 | 30 |
 | 1 | 1.5 | 45 |
 | 2 | 2.0 | 60 |
-| 3 | 2.5 | 75 |
+| 3 | 2.5 | 70 |
 
 - **움직임**: 타이머(0.1초)마다 쫓는 사람의 **최신 STATE 위치**로 `빠르기 × 지난 시간`만큼 똑바로 간다. 지형을 모르니 벽을 뚫고 온다(유령처럼). 목표를 지나치지는 않는다(`Doll.chase`). 위치는 매번 `DOLL|id|종류|x|y|목표`로 둘에게(초당 10번). 서버가 위치를 정해서 보내니 두 화면의 인형이 같다.
-- 남은 거리 **≤ 0.9m → 붙잡힘**(5-3 연타, 그 tick 은 거기서 멈춤). **> 14m → 그 인형만 도망 성공** `DOLL_GONE|id|ESCAPED`. 모두 사라지면 그때부터 쉬는 시간.
+- 남은 거리 **≤ 2.6m → 멈춰 떪**(WINDUP, `DOLL_WINDUP_MS` 0.45초): 그 순간 쫓는 사람 자리를 노린다. 떨기가 끝나면 **덤벼듦**(LUNGE): 노린 자리를 지나 1.5m 더 초당 9m 로 곧게 간다. 0.1초마다 지나간 선분이 몸 기준점에서 **0.9m 안이면 붙잡힘**(5-3 연타, 그 tick 은 거기서 멈춤), 끝까지 못 잡으면 **빗나감** → `DOLL_GONE|id|ESCAPED|DODGED`로 그 인형만 물러간다(연타 없음). 떠는 동안 몸이 닿아도 붙잡힘. 쫓는 중에 0.9m 안이 되면(위에서 떨어져 부딪침) 바로 붙잡힘. **> 14m → 그 인형만 도망 성공** `DOLL_GONE|id|ESCAPED`. 모두 사라지면 그때부터 쉬는 시간. `DOLL` 끝에 상태(CHASE/WINDUP/LUNGE)를 붙여 보낸다.
 - 연타 중에는 붙잡은 인형(`Room.catcher`)은 잡힌 사람에게 붙고, **다른 인형은 제자리에서 기다린다**(위치는 계속 보냄). 성공하면 잡힌 사람을 쫓던 인형만 `PUSHED`, 남은 인형은 멈춰 있던 시간만큼 뛰지 않고 이어서 쫓는다.
 - 쫓기는 중에 스토리·엔딩 컷신이 시작되면 모든 인형 `DOLL_GONE|id|ESCAPED` 다음에 `SCENE_PLAY`. 쫓기던 사람이 정상에 닿으면 그 사람을 쫓던 인형만 `ESCAPED`(정상 도착자는 쫓지 않음).
 
@@ -227,19 +227,21 @@
 |---|---|---|---|
 | 인형 없음 | 정체 45초 + 쿨다운 20초 + 등반 중 | 쫓는 중 | `DOLL\|id\|종류\|x\|y−8\|목표` |
 | 쫓는 중 | 0.1초마다 | 쫓는 중 | `DOLL\|id\|…` (새 위치) |
-| 쫓는 중 | 남은 거리 ≤ 0.9m | 연타 중 | `DOLL`, `MASH_START\|id\|목표\|필요\|5000` |
+| 쫓는 중 | 남은 거리 ≤ 2.6m | 멈춰 떪 → 0.45초 뒤 덤벼듦 | `DOLL\|…\|WINDUP`, `DOLL\|…\|LUNGE` |
+| 덤벼드는 중 | 지나간 길이 몸에서 0.9m 안 | 연타 중 | `DOLL`, `MASH_START\|id\|목표\|필요\|5500` |
+| 덤벼드는 중 | 끝까지 못 잡음 (피함) | 그 인형 없음 | `DOLL_GONE\|id\|ESCAPED\|DODGED` |
 | 쫓는 중 | 남은 거리 > 14m, 컷신 시작, 목표가 정상 | 인형 없음 (쿨다운) | `DOLL_GONE\|id\|ESCAPED` |
 | 연타 중 | 0.1초마다 | 연타 중 | `DOLL\|id\|…` (붙잡은 사람 위치) |
 | 연타 중 | 두 사람 합이 필요 횟수 | 인형 없음 (쿨다운) | `MASH_RESULT\|1`, `DOLL_GONE\|id\|PUSHED` |
-| 연타 중 | 5초 지남 | 인형 없음 → PUSHED 컷신 | `MASH_RESULT\|0`, `DOLL_GONE\|id\|RESET`, `SCENE_PLAY\|PUSHED` |
+| 연타 중 | 5.5초 지남 | 인형 없음 → PUSHED 컷신 | `MASH_RESULT\|0`, `DOLL_GONE\|id\|RESET`, `SCENE_PLAY\|PUSHED` |
 | 쫓는 중·연타 중 | FALL_OUT, 나가기·끊김 | 인형 없음 | `DOLL_GONE\|id\|RESET` |
 
 ### 5-3. 스페이스 연타 (`Room.mash`, `MashLimiter`)
 
-1. 붙잡히면 `MASH_START|인형id|잡힌사람|필요|5000`을 둘에게. 연타 시작 시각을 기억한다.
+1. 붙잡히면 `MASH_START|인형id|잡힌사람|필요|5500`을 둘에게. 연타 시작 시각을 기억한다.
 2. `MASH`는 **연타 중에만** 센다. 사람마다 `MashLimiter`가 "최근 1초 안에 14번"까지만 세고 넘는 것은 버린다(매크로·키 반복 방지). 셀 때마다 두 사람 합을 `MASH_PROGRESS|지금|필요`로 둘에게 보낸다(많아야 초당 2×14 = 28번이라 묶지 않음).
-3. 5초 안에 필요 횟수를 채우면 바로 `MASH_RESULT|1`, `DOLL_GONE|id|PUSHED`, 쿨다운 시작. 연타 중에 미뤄 둔 스토리·CLEAR 판정을 이때 한다.
-4. 5초가 지나면(타이머) `MASH_RESULT|0`, `DOLL_GONE|id|RESET`, `SCENE_PLAY|PUSHED` → 둘 다 `SCENE_DONE|PUSHED` → `RESPAWN|cp` → `CLIMB_START`(+ DEVICE 전부). cp 는 떨어졌을 때와 같이 **두 사람이 모두 도착한 마지막 체크포인트**(처음엔 0). 본 스토리는 다시 안 틀고, 클리어 시간은 계속 센다.
+3. 5.5초 안에 필요 횟수를 채우면 바로 `MASH_RESULT|1`, `DOLL_GONE|id|PUSHED`, 쿨다운 시작. 연타 중에 미뤄 둔 스토리·CLEAR 판정을 이때 한다.
+4. 5.5초가 지나면(타이머) `MASH_RESULT|0`, `DOLL_GONE|id|RESET`, `SCENE_PLAY|PUSHED` → 둘 다 `SCENE_DONE|PUSHED` → `RESPAWN|cp` → `CLIMB_START`(+ DEVICE 전부). cp 는 떨어졌을 때와 같이 **두 사람이 모두 도착한 마지막 체크포인트**(처음엔 0). 본 스토리는 다시 안 틀고, 클리어 시간은 계속 센다.
 - 연타 중에도 STATE 중계는 계속된다(인형이 붙잡은 사람을 따라다님). 끌어올려주기는 `HELP_INVALID`.
 - 결과가 난 뒤 늦게 온 MASH, 연타가 아닐 때 온 MASH는 조용히 버린다. 로그에는 결과 때 `(24/24, 허윤 12번, 이성수 12번)`처럼 사람별 횟수와 버린 수를 남긴다.
 

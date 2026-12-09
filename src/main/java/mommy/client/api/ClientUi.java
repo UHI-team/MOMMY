@@ -96,7 +96,11 @@ public interface ClientUi {
     default void updateDoll(int dollId, String kind, double x, double y, int targetPlayerId) {
     }
 
-    /** 인형 사라짐. reason = Protocol.GONE_PUSHED(밀어냄)/GONE_ESCAPED(도망침)/GONE_RESET */
+    /** 인형 덤벼들기 상태. mode = Protocol.DOLL_CHASE(쫓는 중)/DOLL_WINDUP(멈춰 떪)/DOLL_LUNGE(덤벼듦) */
+    default void setDollMode(int dollId, String mode) {
+    }
+
+    /** 인형 사라짐. reason = Protocol.GONE_PUSHED(밀어냄)/GONE_ESCAPED(도망침)/GONE_DODGED(덤벼든 걸 피함)/GONE_RESET */
     default void removeDoll(int dollId, String reason) {
     }
 

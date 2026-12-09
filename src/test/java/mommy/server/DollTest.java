@@ -144,8 +144,13 @@ class DollTest extends ServerTestBase {
                 a.next().raw());
     }
 
-    @Test
-    void dollMovesStraightThroughTerrainAndCatches() throws Exception {
+    /** DOLL 의 덤벼들기 상태(덧붙임 값) 확인 */
+    static void assertMode(Message m, String mode) {
+        assertEquals(mode, m.argOr(5, ""), "인형 상태: " + m);
+    }
+
+    /** 인형이 (10, 3)의 b 에게 다가와 2.5m 앞에서 멈춰 떨기 시작할 때까지 (b 는 (4,3) → (10,3) 으로 옮김). 떨기 시작 시각 */
+    private long dollUpToWindup() throws Exception {
         climbWithPositions();
         long t = Room.now();
         room.tick(t);
@@ -156,14 +161,40 @@ class DollTest extends ServerTestBase {
         // b 가 옆으로 움직임 → 인형은 최신 위치(10, 3)로 똑바로: 방향 (6, 8)/10, 1초에 1.0m
         moveTo(b, a, 10.0, 3.0);
         room.tick(spawn + 1000);
-        assertDoll(a.next(), 1, "RABBIT", 4.0 + 0.6, -5.0 + 0.8, b.id);
+        Message m = a.next();
+        assertDoll(m, 1, "RABBIT", 4.0 + 0.6, -5.0 + 0.8, b.id);
+        assertMode(m, Protocol.DOLL_CHASE);
 
-        room.tick(spawn + 9_000); // 8초 더 → 8m 더 가서 남은 거리 1.0m (아직 0.9m 밖)
-        assertDoll(a.next(), 1, "RABBIT", 10.0 - 0.6, 3.0 - 0.8, b.id);
+        room.tick(spawn + 7_000); // 6m 더 → 남은 거리 3.0m (아직 쫓는 중)
+        m = a.next();
+        assertDoll(m, 1, "RABBIT", 10.0 - 1.8, 3.0 - 2.4, b.id);
+        assertMode(m, Protocol.DOLL_CHASE);
+
+        long windup = spawn + 7_500; // 0.5m 더 → 남은 거리 2.5m ≤ DOLL_LUNGE_RANGE_M → 멈춰 떪 (b 자리를 노림)
+        room.tick(windup);
+        m = a.next();
+        assertDoll(m, 1, "RABBIT", 10.0 - 1.5, 3.0 - 2.0, b.id);
+        assertMode(m, Protocol.DOLL_WINDUP);
+        room.tick(windup + GameConfig.DOLL_WINDUP_MS - 1); // 떠는 동안은 제자리
+        m = a.next();
+        assertDoll(m, 1, "RABBIT", 8.5, 1.0, b.id);
+        assertMode(m, Protocol.DOLL_WINDUP);
         expectNothing(a);
+        return windup;
+    }
 
-        room.tick(spawn + 9_200); // 0.2m 더 → 남은 거리 0.8m ≤ 0.9m → 붙잡힘
-        assertDoll(a.next(), 1, "RABBIT", 9.4 + 0.12, 2.2 + 0.16, b.id);
+    @Test
+    void dollStopsThenLungesAndCatchesWhenYouStayStill() throws Exception {
+        long windup = dollUpToWindup();
+        long lunge = windup + GameConfig.DOLL_WINDUP_MS;
+        room.tick(lunge); // 덤벼들기 시작
+        assertMode(a.next(), Protocol.DOLL_LUNGE);
+
+        // 그대로 있으면 0.3초 동안 2.7m 덤벼든 길이 b 를 지나감 → 붙잡힘
+        room.tick(lunge + 300);
+        Message m = a.next();
+        assertDoll(m, 1, "RABBIT", 8.5 + 0.6 * 2.7, 1.0 + 0.8 * 2.7, b.id);
+        assertMode(m, Protocol.DOLL_LUNGE);
         String mashStart = "MASH_START|1|" + b.id + "|" + GameRules.mashRequired(0) + "|"
                 + GameConfig.MASH_DURATION_MS; // 구간 0 → 30번
         assertEquals(mashStart, a.next().raw());
@@ -171,8 +202,40 @@ class DollTest extends ServerTestBase {
 
         // 연타 중에는 인형이 붙잡은 사람에게 붙어 다니고, 새 인형은 나오지 않는다
         moveTo(b, a, 11.0, 3.0);
-        room.tick(spawn + 9_300);
+        room.tick(lunge + 400);
         assertDoll(a.next(), 1, "RABBIT", 11.0, 3.0, b.id);
+    }
+
+    @Test
+    void dodgingTheLungeSendsTheDollAwayWithoutMash() throws Exception {
+        long windup = dollUpToWindup();
+        // 떠는 동안 옆으로 1.8m 비킴 (덤벼드는 방향 (0.6, 0.8) 에 수직)
+        moveTo(b, a, 11.5, 2.0);
+        long lunge = windup + GameConfig.DOLL_WINDUP_MS;
+        room.tick(lunge);
+        assertMode(a.next(), Protocol.DOLL_LUNGE);
+
+        // 노린 자리(10,3)를 지나 1.5m 더 = 4.0m 를 0.5초 안에 끝까지 → 빗나감 → 물러감 (연타 없음)
+        room.tick(lunge + 500);
+        String gone = "DOLL_GONE|1|" + Protocol.GONE_ESCAPED + "|" + Protocol.GONE_DODGED;
+        assertEquals(gone, a.next().raw());
+        assertEquals(gone, b.waitFor(Protocol.DOLL_GONE).raw());
+        expectNothing(a);
+
+        // 물러간 뒤 쉬는 시간 동안은 새 인형이 안 나온다
+        room.tick(lunge + 500 + COOLDOWN_MS - 100);
+        assertFalse(dollArrived(), "쉬는 시간에 인형이 나옴");
+    }
+
+    @Test
+    void jumpingUpDodgesToo() throws Exception {
+        long windup = dollUpToWindup();
+        moveTo(b, a, 9.0, 5.5); // 떠는 동안 위로 뛰어오름
+        long lunge = windup + GameConfig.DOLL_WINDUP_MS;
+        room.tick(lunge);
+        assertMode(a.next(), Protocol.DOLL_LUNGE);
+        room.tick(lunge + 500);
+        assertEquals("DOLL_GONE|1|" + Protocol.GONE_ESCAPED + "|" + Protocol.GONE_DODGED, a.next().raw());
     }
 
     @Test
