@@ -127,6 +127,21 @@ public class AutoPilot {
         return this;
     }
 
+    /** 경쟁 모드 맵 (null 이면 스토리 방) — --race 맵 */
+    private mommy.common.RaceMap raceMap;
+
+    /** 경쟁 방을 만들거나(CREATE) 경쟁 방에 들어간다(JOIN) */
+    public AutoPilot race(mommy.common.RaceMap map) {
+        this.raceMap = map;
+        return this;
+    }
+
+    /** 경쟁 방에 들어감: 스냅샷·채팅, --auto-climb 이면 체크포인트마다 순간이동해 정상까지 (기록 확인용) */
+    void onRaceStart() {
+        gameStarted = true;
+        onClimbStart();
+    }
+
     /** 첫 등반이 시작되면 이 채팅을 한 번 보낸다 (null 이면 안 함) */
     public AutoPilot chatOnClimb(String text) {
         this.chatText = text;
@@ -162,7 +177,8 @@ public class AutoPilot {
     void onLobby() {
         later(300, () -> snapshot("lobby"));
         if (mode == Mode.CREATE) {
-            later(500, () -> c.createRoom(roomName));
+            if (raceMap != null) later(500, () -> c.createRaceRoom(roomName, "", raceMap, GameConfig.RACE_MAX_PLAYERS));
+            else later(500, () -> c.createRoom(roomName));
         }
         // JOIN 은 LOGIN 직후 서버가 보내 주는 ROOM_LIST 를 보고 onRoomList 에서 처리한다
     }
@@ -170,6 +186,7 @@ public class AutoPilot {
     void onRoomList(List<RoomSummary> rooms) {
         if (mode != Mode.JOIN || joinRequested) return;
         for (RoomSummary r : rooms) {
+            if (raceMap != null && !r.race()) continue;
             if (r.joinable() && (roomName == null || roomName.isBlank() || r.name().equals(roomName))) {
                 joinRequested = true;
                 log("방 입장 시도: " + r.roomId() + " " + r.name());

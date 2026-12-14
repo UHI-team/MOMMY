@@ -72,4 +72,13 @@ public interface UserActions {
     /** 대개편: 정상 단계에서 [F] (큰 망치 줍기 / 내려놓기. 무엇을 할지는 컨트롤러가 SummitState 로 정한다) */
     default void summitKey() {
     }
+
+    // ===== 경쟁 모드 (RACE) =====
+    /** 경쟁 방 만들기 (맵, 최대 인원 2~8) */
+    default void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+    }
+
+    /** 경쟁: 맨 아래에서 다시 (R) */
+    default void restartRace() {
+    }
 }

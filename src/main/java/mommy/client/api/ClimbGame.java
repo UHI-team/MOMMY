@@ -1,5 +1,6 @@
 package mommy.client.api;
 
+import mommy.common.PlayerState;
 import mommy.common.Role;
 
 /**
@@ -103,5 +104,23 @@ public interface ClimbGame extends ClimbView {
 
     /** 내 항아리가 깨졌는지 (서버 POT_STATE). 깨지면 그 자리에 서서 더는 움직이지 않는다. 아무 스레드에서 불러도 된다 */
     default void setPotBroken(boolean broken) {
+    }
+
+    // ---------------- 경쟁 모드 (RACE) ----------------
+    /**
+     * 경쟁 모드로 쓸지. map 이 null 이 아니면 다음 setup() 부터 그 맵에서, 자리 번호(slot)만큼 옆으로 비켜 출발하고,
+     * 떨어져도 게임오버가 없고(어려운 구간 무시), 정상에 닿아도 정상 고정·되돌리기를 하지 않으며, F9·F10 순간이동을 막는다.
+     * null 이면 스토리 모드 (GameMaps.current).
+     */
+    default void setRace(MapData map, int slot) {
+    }
+
+    /** 경쟁 모드: 다른 사람들 모습 (playerId → 상태). 그 망치 머리가 내 항아리에 닿으면 밀린다. null 이면 안 밀림 */
+    default void setPushSource(java.util.function.Supplier<java.util.Map<Integer, PlayerState>> source) {
+    }
+
+    /** 경쟁 모드: 맨 아래 출발 자리에서 다시 (R) */
+    default void restartRace() {
+        respawnAt(0);
     }
 }

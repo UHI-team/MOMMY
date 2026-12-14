@@ -96,6 +96,16 @@ final class UiTestSupport {
     static class RecordingActions implements UserActions {
         // 대개편: 정상 단계의 [F]
         @Override
+        public void restartRace() {
+            calls.add("restartRace");
+        }
+
+        @Override
+        public void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+            calls.add("createRace " + roomName + " " + map + " " + maxPlayers);
+        }
+
+        @Override
         public void summitKey() {
             calls.add("summitKey");
         }

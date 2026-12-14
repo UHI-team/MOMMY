@@ -54,10 +54,21 @@ public class LobbyPanel extends JPanel {
     private final DarkButton refreshButton = new DarkButton("새로고침", 19);
     private final DarkButton createButton = new DarkButton("방 만들기", 19);
     private final DarkButton joinButton = new DarkButton("입장", 19);
+    // ---- 방 종류 (스토리 2인 / 경쟁 최대 8명) ----
+    private final DarkButton storyModeButton = new DarkButton("스토리 · 2인", 15);
+    private final DarkButton raceModeButton = new DarkButton("경쟁 · 최대 8명", 15);
+    private final DarkButton mapButton = new DarkButton("", 15);
+    private final DarkButton maxButton = new DarkButton("", 15);
+    /** 지금 고른 방 종류 */
+    private boolean raceMode;
+    private mommy.common.RaceMap raceMap = mommy.common.RaceMap.CLIFF;
+    private int raceMax = GameConfig.RACE_MAX_PLAYERS;
     private final ScreenArt.Cover background = new ScreenArt.Cover("lobby", 0.25, 0.45f);
 
     /** doLayout 이 정한 판 자리 */
     private int listX, listY, listW, listH, sideX, sideY, sideW, sideH, logoW;
+    /** 방 만들기 칸 아래 끝 (안내 글은 그 아래부터) */
+    private int formBottom;
 
     public LobbyPanel(UserActions actions) {
         super(null);
@@ -105,7 +116,7 @@ public class LobbyPanel extends JPanel {
         table.setShowGrid(false);
         table.setIntercellSpacing(new java.awt.Dimension(0, 0));
         table.setDefaultRenderer(Object.class, new RoomRenderer());
-        int[] widths = {56, 300, 64, 104}; // 번호, 방 이름, 인원, 상태 (남는 폭은 방 이름이 가져감)
+        int[] widths = {56, 300, 64, 132}; // 번호, 방 이름, 인원, 상태 (남는 폭은 방 이름이 가져감)
         for (int i = 0; i < widths.length; i++) {
             table.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
             if (i != 1) {
@@ -136,6 +147,22 @@ public class LobbyPanel extends JPanel {
         add(roomNameField);
         add(createPwField);
         add(createButton);
+        for (DarkButton b : new DarkButton[] {storyModeButton, raceModeButton, mapButton, maxButton}) {
+            b.setForeground(ScreenArt.BONE);
+            add(b);
+        }
+        storyModeButton.addActionListener(e -> setRaceMode(false));
+        raceModeButton.addActionListener(e -> setRaceMode(true));
+        mapButton.addActionListener(e -> {
+            mommy.common.RaceMap[] all = mommy.common.RaceMap.values();
+            raceMap = all[(raceMap.ordinal() + 1) % all.length];
+            updateModeButtons();
+        });
+        maxButton.addActionListener(e -> {
+            raceMax = raceMax >= GameConfig.RACE_MAX_PLAYERS ? GameConfig.RACE_MIN_PLAYERS : raceMax + 1;
+            updateModeButtons();
+        });
+        updateModeButtons();
         joinPwField.setVisible(false);
         add(joinPwField);
 
@@ -186,9 +213,20 @@ public class LobbyPanel extends JPanel {
         refreshButton.setBounds(listX + pad + bw + 16, by, bw, buttonH);
 
         int fy = sideY + 150;
-        roomNameField.setBounds(sideX + pad, fy, sideW - pad * 2, 44);
-        createPwField.setBounds(sideX + pad, fy + 52, sideW - pad * 2, 44);
-        createButton.setBounds(sideX + pad, fy + 108, sideW - pad * 2, 50);
+        int half = (sideW - pad * 2 - 10) / 2;
+        // 방 종류: [스토리 · 2인] [경쟁 · 최대 8명], 경쟁이면 그 아래 [맵] [인원]
+        storyModeButton.setBounds(sideX + pad, fy - 6, half, 40);
+        raceModeButton.setBounds(sideX + pad + half + 10, fy - 6, half, 40);
+        int oy = fy + 42;
+        mapButton.setBounds(sideX + pad, oy, half, 38);
+        maxButton.setBounds(sideX + pad + half + 10, oy, half, 38);
+        mapButton.setVisible(raceMode);
+        maxButton.setVisible(raceMode);
+        int ry = raceMode ? oy + 46 : fy + 42;
+        roomNameField.setBounds(sideX + pad, ry, sideW - pad * 2, 44);
+        createPwField.setBounds(sideX + pad, ry + 52, sideW - pad * 2, 44);
+        createButton.setBounds(sideX + pad, ry + 108, sideW - pad * 2, 50);
+        formBottom = ry + 108 + 50;
     }
 
     /** 배경 + 로고 + 두 판 + 글자 (부품은 그 위에 그려진다) */
@@ -231,10 +269,15 @@ public class LobbyPanel extends JPanel {
         ScreenArt.text(g, who, sideX + pad, sideY + 92, nameFont, new Color(0xd98b8b));
         ScreenArt.text(g, "함께할 방을 고르거나 새로 만드세요.", sideX + pad, sideY + 120, UiFonts.plain(14), ScreenArt.BONE_DIM);
 
-        int ty = sideY + 150 + 108 + 50 + 36;
+        int ty = formBottom + 36;
         g.setColor(new Color(ScreenArt.FRAME.getRed(), ScreenArt.FRAME.getGreen(), ScreenArt.FRAME.getBlue(), 120));
         g.draw(new Line2D.Double(sideX + 12, ty - 18, sideX + sideW - 12, ty - 18));
-        String[] tips = {
+        String[] tips = raceMode ? new String[] {
+                "경쟁: 들어가자마자 맨 아래에서 출발해요.",
+                "정상에 제일 빨리 닿으면 기록이 남아요.",
+                "하고 있는 방에도 중간에 들어갈 수 있어요.",
+                "망치로 남의 항아리를 밀어낼 수 있어요.",
+                "[R] 처음부터 · [Tab] 순위 · [Enter] 채팅"} : new String[] {
                 "방을 두 번 누르면 바로 들어가요.",
                 "한 방에 두 사람: 엄마와 아빠.",
                 "꽉 찼거나 게임 중인 방은 못 들어가요.",
@@ -315,10 +358,47 @@ public class LobbyPanel extends JPanel {
         String pw = createPwField.getText().trim();
         if (pw.length() > GameConfig.ROOM_PASSWORD_MAX) pw = pw.substring(0, GameConfig.ROOM_PASSWORD_MAX);
         // 이름이 비어 있으면 컨트롤러가 "닉네임의 방" 으로 만든다
-        if (pw.isEmpty()) actions.createRoom(name);
+        if (raceMode) actions.createRaceRoom(name, pw, raceMap, raceMax);
+        else if (pw.isEmpty()) actions.createRoom(name);
         else actions.createRoom(name, pw);
         roomNameField.setText("");
         createPwField.setText("");
+    }
+
+    /** 방 종류 고르기 (스토리 / 경쟁) */
+    void setRaceMode(boolean race) {
+        raceMode = race;
+        updateModeButtons();
+        doLayout();
+        repaint();
+    }
+
+    private void updateModeButtons() {
+        storyModeButton.setBaseFill(raceMode ? new Color(0x2a201c) : ScreenArt.ROSE);
+        raceModeButton.setBaseFill(raceMode ? ScreenArt.ROSE : new Color(0x2a201c));
+        mapButton.setBaseFill(new Color(0x3a2a24));
+        maxButton.setBaseFill(new Color(0x3a2a24));
+        mapButton.setText("맵: " + raceMap.label());
+        maxButton.setText("인원: 최대 " + raceMax + "명");
+        createButton.setText(raceMode ? "경쟁 방 만들기" : "방 만들기");
+        repaint();
+    }
+
+    /** 테스트용 */
+    boolean isRaceMode() {
+        return raceMode;
+    }
+
+    /** 테스트용 */
+    void setRaceOptions(mommy.common.RaceMap map, int max) {
+        raceMap = map;
+        raceMax = max;
+        updateModeButtons();
+    }
+
+    /** 테스트용: [방 만들기] 누르기 */
+    void clickCreate() {
+        createRoom();
     }
 
     /** 테스트용 */
@@ -347,6 +427,10 @@ public class LobbyPanel extends JPanel {
 
     /** 상태 글자 */
     static String statusText(RoomSummary r) {
+        if (r.race()) {
+            if (r.playerCount() >= r.maxPlayers()) return "꽉 참";
+            return r.playing() ? "경쟁 중 · 입장" : "경쟁 · 입장";
+        }
         if (r.playing()) return "게임 중";
         if (r.playerCount() >= GameConfig.MAX_PLAYERS) return "꽉 참";
         return "입장 가능";
@@ -382,8 +466,8 @@ public class LobbyPanel extends JPanel {
             RoomSummary r = rooms.get(row);
             return switch (col) {
                 case 0 -> "#" + r.roomId();
-                case 1 -> r.name();
-                case 2 -> r.playerCount() + "/" + GameConfig.MAX_PLAYERS;
+                case 1 -> r.race() ? "[경쟁 · " + (r.raceMap() != null ? r.raceMap().label() : "?") + "] " + r.name() : r.name();
+                case 2 -> r.playerCount() + "/" + r.maxPlayers();
                 default -> statusText(r);
             };
         }
@@ -415,7 +499,8 @@ public class LobbyPanel extends JPanel {
             int w = getWidth(), h = getHeight();
             boolean ok = room.joinable();
             if (col == 3) {
-                Color base = room.playing() ? new Color(0xa8323c) : ok ? new Color(0x6f8a4f) : new Color(0x6a625a);
+                Color base = room.race() && ok ? new Color(0x8a6a2f)
+                        : room.playing() ? new Color(0xa8323c) : ok ? new Color(0x6f8a4f) : new Color(0x6a625a);
                 ScreenArt.pill(g, text, 6, (h - 28) / 2.0, w - 12, 28, base, UiFonts.bold(14));
             } else {
                 Font f = col == 1 ? UiFonts.bold(17) : col == 2 ? UiFonts.plain(17) : UiFonts.plain(14);

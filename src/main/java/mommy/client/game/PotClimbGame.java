@@ -3,6 +3,7 @@ package mommy.client.game;
 import java.awt.event.KeyEvent;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -159,6 +160,38 @@ public class PotClimbGame implements ClimbGame {
     private volatile Runnable repaintHook;
     private volatile BiConsumer<String, Double> soundHook;
 
+    // ---- 경쟁 모드 (RACE) ----
+    /** 경쟁 맵. null 이면 스토리 (mapSource) */
+    private volatile MapData raceMap;
+    /** 경쟁 방 자리 번호 (출발 자리를 옆으로 비킨다) */
+    private volatile int raceSlot;
+    /** 다른 사람들 모습 (망치에 밀리기). null 이면 안 밀림 */
+    private volatile Supplier<Map<Integer, PlayerState>> pushSource;
+    /** 사람마다 지난 원본 프레임의 망치 머리 (m) — 휘두르는 빠르기 계산 (lock) */
+    private final Map<Integer, double[]> lastHeads = new HashMap<>();
+    /** 사람마다 마지막으로 세게 맞은 원본 프레임 번호 (한 번 휘두른 것이 여러 번 세게 들어가지 않게, lock) */
+    private final Map<Integer, Long> lastHardPush = new HashMap<>();
+    /** 원본 프레임 번호 (밀림 간격용, lock) */
+    private long frameCount;
+    /** 이 원본 프레임 전까지는 안 밀린다 (출발·다시 시작 직후 — 출발 자리에 놓인 남의 망치에 바로 밀려나지 않게, lock) */
+    private long pushGraceUntil;
+    /** 출발·다시 시작 뒤 안 밀리는 원본 프레임 수 (30 = 1초) */
+    static final int PUSH_GRACE_FRAMES = 60;
+
+    /** 망치에 밀림: 내 항아리 판정 타원 가운데 (몸 기준점에서, m)와 반지름 */
+    static final double PUSH_CX = (GameConfig.BODY_LEFT + GameConfig.BODY_RIGHT) / 2, PUSH_CY = -0.35;
+    static final double PUSH_RX = 0.5, PUSH_RY = 0.8;
+    /** 망치 머리가 판정 타원 안에 있기만 해도 바깥으로 미는 세기 (가장 깊을 때, m/원본 프레임) */
+    static final double PUSH_BASE = 0.03;
+    /** 망치 머리가 나를 향해 움직인 빠르기에 곱하는 값 */
+    static final double PUSH_SWING = 0.55;
+    /** 한 번에 받는 밀림 최대 (m/원본 프레임 = 30배 하면 m/s) */
+    static final double PUSH_MAX = 0.45;
+    /** 세게 맞은 뒤 다음 세게 맞을 때까지 원본 프레임 수 */
+    static final int PUSH_HARD_GAP = 6;
+    /** 경쟁 출발 자리: 같은 모습(엄마/아빠)끼리 자리 번호 2 칸마다 이만큼 오른쪽으로 (m) */
+    static final double RACE_SPAWN_STEP = 0.9;
+
     /** 손맛 값 (F8 슬라이더 창이 바꾼다) */
     private final Tuning tuning;
     /** 맵을 어디서 받을지 (게임은 GameMaps.current, 테스트는 작은 시험 지형) */
@@ -203,11 +236,24 @@ public class PotClimbGame implements ClimbGame {
         synchronized (lock) {
             releaseSwitchesLocked(); // 이전 판에서 누르던 것은 뗀 것으로
             role = (myRole != null) ? myRole : Role.MOM;
-            MapData m = mapSource.get();
+            MapData rm = raceMap;
+            MapData m = rm != null ? rm : mapSource.get();
             double px = ScratchClimber.PX_PER_M;
             // 지형 + 협동 장치(처음엔 모두 꺼짐). 서버가 등반 시작 때 DEVICE 로 상태를 다시 보내 준다
             climber = new ScratchClimber(new TerrainCollider(m.terrain(), m.devices()), tuning,
                     m.spawnX(role) * px, m.spawnY() * px, m.width() * px);
+            lastHeads.clear();
+            lastHardPush.clear();
+            frameCount = 0;
+            pushGraceUntil = PUSH_GRACE_FRAMES;
+            if (rm != null) {
+                // 경쟁 모드: 협동 장치는 모두 켠 채로(문 열림·다리 펼침·승강판 위) → 혼자서도 오를 수 있다
+                for (MapData.Device d : m.devices()) climber.collider().setDeviceOn(d.id(), true);
+                double[] sp = raceSpawnLocked(m);
+                climber.standAt(sp[0] * px, sp[1] * px);
+                climber.snapCamera();
+                devicesOnView = deviceIds(m);
+            }
             reached = 0;
             atSummit = false;
             pendingTeleport = null;
@@ -220,7 +266,7 @@ public class PotClimbGame implements ClimbGame {
             curSnap = climber.snapshot();
             prevSnap = curSnap;
             map = m;
-            devicesOnView = Set.of();
+            if (rm == null) devicesOnView = Set.of();
             summitPlay = false;
             bigHammer = false;
             potBroken = false;
@@ -414,16 +460,19 @@ public class PotClimbGame implements ClimbGame {
                 // 12주차 후반: 상대 망치 머리에 매달려 끌려감 (내 마우스는 망치를 못 움직임)
                 climber.hang(a[0] * ScratchClimber.PX_PER_M, a[1] * ScratchClimber.PX_PER_M);
             } else {
+                if (raceMap != null) applyPushesLocked(sounds); // 경쟁 모드: 남의 망치에 밀림
                 double[] m = currentStageMouse();
                 if (bigHammer) m = heavyMouse(m); // 대개편: 큰 쇠망치는 무겁게
                 climber.frame(m[0], m[1]);
             }
+            frameCount++;
             climber.drainEvents((name, s) -> sounds.add(new SoundEvent(name, s)));
             curSnap = climber.snapshot();
             tagMaterials(sounds, curSnap);
             checkCheckpointsLocked(checkpoints);
-            if (!atSummit) checkFallOutLocked(fellOut);
-            if (atSummit || summitPlay) summitSafetyLocked();
+            boolean race = raceMap != null;
+            if (!atSummit && !race) checkFallOutLocked(fellOut); // 경쟁 모드는 떨어져도 게임오버 없음 (원작처럼 그냥 떨어짐)
+            if (!race && (atSummit || summitPlay)) summitSafetyLocked();
             if (bigHammer && !potBroken) checkSmashLocked(smashes);
             outOfBoundsCheckLocked();
         }
@@ -709,7 +758,8 @@ public class PotClimbGame implements ClimbGame {
     /** 맵 아래로 빠지면(원본: PLAYER Y < -180) 시작 위치로 */
     private void outOfBoundsCheckLocked() {
         if (climber.playerY() < OUT_OF_BOUNDS_Y) {
-            teleportLocked(map.spawnX(role), map.spawnY());
+            double[] sp = spawnLocked();
+            teleportLocked(sp[0], sp[1]);
         }
     }
 
@@ -780,8 +830,9 @@ public class PotClimbGame implements ClimbGame {
         MapData.Checkpoint c = idx > 0 ? map.checkpoint(idx) : null;
         if (c == null) idx = 0; // 맵에 그 체크포인트가 없으면 시작 위치로
         double px = ScratchClimber.PX_PER_M;
-        double x = (c != null ? c.x() : map.spawnX(role)) * px;
-        double y0 = (c != null ? c.y() : map.spawnY()) * px;
+        double[] sp = c == null ? spawnLocked() : null;
+        double x = (c != null ? c.x() : sp[0]) * px;
+        double y0 = (c != null ? c.y() : sp[1]) * px;
         // 단 위 설 자리: 끼어 있으면 1 px 씩 위로(최대 1 m), 그다음 바닥 바로 위까지 내려 본다(최대 2 m)
         double y = climber.findStandY(x, y0, 40, 80);
         if (Double.isNaN(y)) y = y0 + 0.5 * px; // 못 찾으면 순간이동처럼 0.5 m 위에서 내려앉게
@@ -793,6 +844,7 @@ public class PotClimbGame implements ClimbGame {
         reached = idx;
         resetFallLocked();
         releaseSwitchesLocked();
+        pushGraceUntil = frameCount + PUSH_GRACE_FRAMES;
     }
 
     /** 장치 상태 하나를 충돌 검사기에 넣는다 (모르는 id 는 한 번만 로그) */
@@ -882,8 +934,130 @@ public class PotClimbGame implements ClimbGame {
         }
     }
 
+    // ==================================================================
+    // 경쟁 모드 (RACE)
+    // ==================================================================
+
+    @Override
+    public void setRace(MapData map, int slot) {
+        raceMap = map;
+        raceSlot = Math.max(0, slot);
+    }
+
+    /** 경쟁 모드인지 */
+    public boolean isRace() {
+        return raceMap != null;
+    }
+
+    @Override
+    public void setPushSource(Supplier<Map<Integer, PlayerState>> source) {
+        pushSource = source;
+    }
+
+    @Override
+    public void restartRace() {
+        respawnAt(0);
+    }
+
+    /** 출발 자리 (m). 경쟁 모드면 자리 번호만큼 비킨 자리 */
+    private double[] spawnLocked() {
+        if (raceMap != null) return raceSpawnLocked(map != null ? map : raceMap);
+        return new double[] {map.spawnX(role), map.spawnY()};
+    }
+
+    /**
+     * 경쟁 출발 자리: 자리 번호 0, 2, 4, 6 은 엄마 자리에서, 1, 3, 5, 7 은 아빠 자리에서 RACE_SPAWN_STEP 씩 오른쪽.
+     * 그 자리에 설 수 없으면(벽·계단 속) 맵의 기본 자리.
+     */
+    private double[] raceSpawnLocked(MapData m) {
+        Role look = raceSlot % 2 == 0 ? Role.MOM : Role.DAD;
+        double base = m.spawnX(look);
+        double x = base + (raceSlot / 2) * RACE_SPAWN_STEP;
+        double px = ScratchClimber.PX_PER_M;
+        if (climber != null && x > 0.5 && x < m.width() - 0.5) {
+            double y = climber.findStandY(x * px, m.spawnY() * px, 20, 80);
+            if (!Double.isNaN(y) && Math.abs(y / px - m.spawnY()) < 0.6) return new double[] {x, y / px};
+        }
+        return new double[] {base, m.spawnY()};
+    }
+
+    private static Set<String> deviceIds(MapData m) {
+        Set<String> ids = new LinkedHashSet<>();
+        for (MapData.Device d : m.devices()) ids.add(d.id());
+        return Set.copyOf(ids);
+    }
+
+    /**
+     * 남의 망치에 밀림 (원본 프레임마다, climber.frame 직전). 서버를 거치지 않고 받은 STATE(100 ms 보간)의 망치 머리로 판단한다.
+     *   ① 망치 머리가 내 항아리 판정 타원 안이면 머리 → 내 몸 방향으로 민다 (깊을수록 세게, PUSH_BASE)
+     *   ② 그 망치가 나를 향해 빠르게 움직이고 있었으면 더 세게 (PUSH_SWING × 빠르기). 세게 맞는 건 PUSH_HARD_GAP 프레임에 한 번
+     *   한 번에 PUSH_MAX 까지. 세게 맞으면 "쾅" 소리.
+     */
+    private void applyPushesLocked(List<SoundEvent> sounds) {
+        Supplier<Map<Integer, PlayerState>> src = pushSource;
+        if (src == null || climber == null) return;
+        Map<Integer, PlayerState> others;
+        try {
+            others = src.get();
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (others == null) return;
+        lastHeads.keySet().retainAll(others.keySet());
+        double px = ScratchClimber.PX_PER_M;
+        double cx = climber.playerX() / px + PUSH_CX, cy = climber.playerY() / px + PUSH_CY;
+        double totalX = 0, totalY = 0;
+        boolean grace = frameCount < pushGraceUntil;
+        for (Map.Entry<Integer, PlayerState> e : others.entrySet()) {
+            PlayerState o = e.getValue();
+            if (o == null) continue;
+            double hx = o.hammerHeadX(), hy = o.hammerHeadY();
+            if (!Double.isFinite(hx) || !Double.isFinite(hy)) continue;
+            double[] prev = lastHeads.put(e.getKey(), new double[] {hx, hy});
+            double vx = prev == null ? 0 : hx - prev[0], vy = prev == null ? 0 : hy - prev[1];
+            if (Math.hypot(vx, vy) > 1.5) vx = vy = 0; // 순간이동·다시 시작은 휘두름이 아니다
+            if (grace) continue; // 머리 자리만 기억해 둔다
+            double ex = (cx - hx) / PUSH_RX, ey = (cy - hy) / PUSH_RY;
+            double d = Math.sqrt(ex * ex + ey * ey);
+            if (d >= 1) continue;
+            double nx = cx - hx, ny = cy - hy, nl = Math.hypot(nx, ny);
+            if (nl < 1e-6) {
+                nx = vx;
+                ny = vy;
+                nl = Math.hypot(nx, ny);
+                if (nl < 1e-6) {
+                    nx = 0;
+                    ny = 1;
+                    nl = 1;
+                }
+            }
+            nx /= nl;
+            ny /= nl;
+            double strength = PUSH_BASE * (1 - d);
+            double toward = vx * nx + vy * ny; // 머리가 나를 향해 움직인 거리 (m/원본 프레임)
+            Long last = lastHardPush.get(e.getKey());
+            boolean hard = toward > 0.04 && (last == null || frameCount - last >= PUSH_HARD_GAP);
+            if (hard) {
+                strength += PUSH_SWING * toward;
+                lastHardPush.put(e.getKey(), frameCount);
+                sounds.add(new SoundEvent(ClimbSounds.HARDHIT, Math.min(1, 0.35 + toward * 2.5)));
+            }
+            strength = Math.min(PUSH_MAX, strength);
+            totalX += nx * strength;
+            totalY += ny * strength;
+        }
+        double t = Math.hypot(totalX, totalY);
+        if (t <= 0) return;
+        if (t > PUSH_MAX) {
+            totalX *= PUSH_MAX / t;
+            totalY *= PUSH_MAX / t;
+        }
+        climber.push(totalX * px, totalY * px);
+    }
+
     private void handleKeyLocked(int keyCode) {
         if (climber == null) return;
+        if (raceMap != null) return; // 경쟁 모드: 순간이동 디버그 키는 막는다 (기록이 공정하게)
         if (keyCode == KeyEvent.VK_F9) {
             // 다음 체크포인트 위로 (시연·테스트용)
             int next = Math.min(reached + 1, GameConfig.SUMMIT_INDEX);

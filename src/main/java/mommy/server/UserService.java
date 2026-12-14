@@ -41,6 +41,10 @@ public class UserService extends Thread {
     private volatile String nickname = "";
     /** 들어가 있는 방. null 이면 로비 */
     private volatile Room room;
+    /** 들어가 있는 경쟁 방. null 이면 경쟁 방에 없음 (room 과 둘 중 하나만) */
+    private volatile RaceRoom race;
+    /** 클라이언트 프로토콜 판 (LOGIN 세 번째 값, 없으면 1). 2 부터 경쟁 모드를 안다 */
+    private volatile int protocolVersion = 1;
 
     private volatile boolean closed;
 
@@ -80,6 +84,11 @@ public class UserService extends Thread {
     /** 들어가 있는 방 (로비면 null) */
     public Room room() {
         return room;
+    }
+
+    /** 들어가 있는 경쟁 방 (없으면 null) */
+    public RaceRoom race() {
+        return race;
     }
 
     /** 로그에 쓸 이름. 예) "#1 허윤", 로그인 전이면 접속 주소 */
@@ -169,6 +178,14 @@ public class UserService extends Thread {
             case Protocol.FALL_OUT -> onFallOut(m);
             // 대개편: 정상의 큰 망치 (흐름 팀), 3D 탈출 (3D 팀 메시지, 이름은 명세 3장)
             case Protocol.HAMMER_PICK, Protocol.HAMMER_DROP, Protocol.POT_HIT -> onSummit(m);
+            case Protocol.RACE_FINISH -> {
+                RaceRoom rr = race;
+                if (rr != null) rr.finish(this);
+            }
+            case Protocol.RACE_RESTART -> {
+                RaceRoom rr = race;
+                if (rr != null) rr.restart(this);
+            }
             case "FSTATE", "KEY_PICK", "DOOR_OPEN", "FSWING" -> onEscape(m);
             default -> sendError(Protocol.ERR_BAD_REQUEST, "모르는 명령: " + cmd);
         }
@@ -183,6 +200,11 @@ public class UserService extends Thread {
             return;
         }
         String nick = Protocol.clean(m.argOr(0, ""));
+        try {
+            protocolVersion = Math.max(1, Integer.parseInt(m.argOr(1, "1").trim()));
+        } catch (NumberFormatException e) {
+            protocolVersion = 1;
+        }
         String problem = GameRules.nicknameProblem(nick);
         if (problem == null && !server.login(this, nick)) {
             problem = "이미 쓰는 닉네임";
@@ -195,7 +217,7 @@ public class UserService extends Thread {
 
     /** ROOM_CREATE|방이름|비밀번호 → 방을 만들고 바로 들어간다 (ROOM_STATE 는 Room.join 이 보냄) */
     private void onRoomCreate(Message m) {
-        if (room != null) {
+        if (room != null || race != null) {
             sendError(Protocol.ERR_BAD_REQUEST, "이미 방에 있습니다. 먼저 나가세요");
             return;
         }
@@ -203,19 +225,51 @@ public class UserService extends Thread {
         if (name.isEmpty()) {
             name = Protocol.clean(nickname + "의 방", GameConfig.ROOM_NAME_MAX);
         }
-        room = server.createRoom(this, name, Protocol.cleanPassword(m.argOr(1, "")));
+        String password = Protocol.cleanPassword(m.argOr(1, ""));
+        if (Protocol.MODE_RACE.equalsIgnoreCase(m.argOr(2, "").trim())) {
+            // 경쟁 방: ROOM_CREATE|이름|비번|RACE|맵|최대인원
+            mommy.common.RaceMap map = mommy.common.RaceMap.parse(m.argOr(3, ""));
+            if (map == null) map = mommy.common.RaceMap.CLIFF;
+            int max;
+            try {
+                max = Integer.parseInt(m.argOr(4, String.valueOf(GameConfig.RACE_MAX_PLAYERS)).trim());
+            } catch (NumberFormatException e) {
+                max = GameConfig.RACE_MAX_PLAYERS;
+            }
+            race = server.createRace(this, name, password, map, max);
+        } else {
+            room = server.createRoom(this, name, password);
+        }
         server.sendRoomListToLobby();
     }
 
     /** ROOM_JOIN|방번호|비밀번호 */
     private void onRoomJoin(Message m) {
-        if (room != null) {
+        if (room != null || race != null) {
             sendError(Protocol.ERR_BAD_REQUEST, "이미 방에 있습니다. 먼저 나가세요");
             return;
         }
         int roomId = m.intArg(0);
         Room target = server.findRoom(roomId);
         String given = Protocol.cleanPassword(m.argOr(1, ""));
+        if (target == null) {
+            RaceRoom rr = server.findRace(roomId);
+            if (rr != null) {
+                if (protocolVersion < 2) {
+                    // 예전 판 클라이언트는 경쟁 화면이 없다
+                    sendError(Protocol.ERR_ROOM_PLAYING, "경쟁 방은 새 판(1.5.0 이상)으로 업데이트해야 들어갈 수 있습니다");
+                    return;
+                }
+                String error = rr.join(this, given);
+                if (error != null) {
+                    sendError(error, joinErrorText(error));
+                    return;
+                }
+                race = rr;
+                server.sendRoomListToLobby();
+                return;
+            }
+        }
         String error = (target == null) ? Protocol.ERR_ROOM_NOT_FOUND : target.join(this, given);
         if (error != null) {
             sendError(error, joinErrorText(error));
@@ -263,6 +317,16 @@ public class UserService extends Thread {
 
     /** 방에서 나간다. LEAVE 와 연결 끊김이 같이 쓴다. */
     private void leaveRoom() {
+        RaceRoom rr = race;
+        if (rr != null) {
+            boolean empty = rr.leave(this);
+            race = null;
+            if (empty) {
+                server.removeRace(rr);
+            }
+            server.sendRoomListToLobby();
+            return;
+        }
         Room r = room;
         if (r == null) {
             return;
@@ -320,13 +384,15 @@ public class UserService extends Thread {
     /** STATE|x|y|... (초당 30번). 방에 없거나 등반 중이 아니면 조용히 버린다. */
     private void onState(Message m) {
         Room r = room;
-        if (r == null) return;
+        RaceRoom rr = race;
+        if (r == null && rr == null) return;
         PlayerState s = Protocol.parseClientState(m);
         if (!GameRules.isFinite(s)) {
             sendError(Protocol.ERR_BAD_REQUEST, "STATE 값이 숫자가 아닙니다");
             return;
         }
-        r.state(this, s);
+        if (rr != null) rr.state(this, s);
+        else r.state(this, s);
     }
 
     /** CHECKPOINT|번호 */
@@ -352,6 +418,11 @@ public class UserService extends Thread {
 
     /** CHAT|내용 */
     private void onChat(Message m) {
+        RaceRoom rr = race;
+        if (rr != null) {
+            rr.chat(this, m.argOr(0, ""));
+            return;
+        }
         Room r = myRoomOrError();
         if (r == null) return;
         r.chat(this, m.argOr(0, ""));

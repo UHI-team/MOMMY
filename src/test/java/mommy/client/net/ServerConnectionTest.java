@@ -86,7 +86,7 @@ class ServerConnectionTest {
         net.selectRole(Role.DAD);
         net.sendChat("여기 | 위로!");
 
-        assertEquals("LOGIN|허윤", server.next());
+        assertEquals("LOGIN|허윤|" + mommy.common.GameConfig.PROTOCOL_VERSION, server.next());
         assertEquals("ROLE|DAD", server.next());
         assertEquals("CHAT|여기 / 위로!", server.next()); // Protocol 이 구분자를 바꿔 준다
     }
@@ -213,7 +213,7 @@ class ServerConnectionTest {
         assertEquals(9, dropped);
         List<String> left = new ArrayList<>(queue);
         assertEquals(3, left.size(), "대기 중인 STATE 는 1개여야 함: " + left);
-        assertEquals("LOGIN|허윤", left.get(0));
+        assertEquals("LOGIN|허윤|" + mommy.common.GameConfig.PROTOCOL_VERSION, left.get(0));
         assertEquals("CHECKPOINT|1", left.get(1));    // STATE 가 아닌 메시지는 순서대로 남는다
         assertEquals(10.0, Protocol.parseClientState(Message.parse(left.get(2))).x(), 1e-9); // 최신 것만
     }
@@ -255,6 +255,39 @@ class ServerConnectionTest {
         assertNull(net.sampleOpponent(System.nanoTime()));
     }
 
+    /** 경쟁 모드: 여러 사람 STATE 를 사람마다 따로 보간하고, 경쟁 메시지는 EDT 에서 알린다 */
+    @Test
+    void raceMessagesAndEveryRacersStateArrive() throws Exception {
+        FakeServer server = connectToFakeServer();
+        net.createRaceRoom("빨리", "", mommy.common.RaceMap.PIZZERIA, 6);
+        assertEquals("ROOM_CREATE|빨리||RACE|PIZZERIA|6", server.next());
+        net.sendRaceFinish();
+        net.sendRaceRestart();
+        assertEquals(Protocol.raceFinish(), server.next());
+        assertEquals(Protocol.raceRestart(), server.next());
+
+        server.send(Protocol.relayState(2, new PlayerState(1, 2, 0, 0, 1, 0, 0)));
+        server.send(Protocol.relayState(3, new PlayerState(5, 6, 0, 0, 1, 0, 0)));
+        server.send(Protocol.raceJoined(4, "새손님"));
+        Event ev = recorder.next();
+        assertNotNull(ev);
+        assertEquals("RACE_JOINED 4 새손님", ev.text());
+        assertTrue(ev.onEdt());
+        java.util.Map<Integer, PlayerState> racers = net.sampleRacers(System.nanoTime());
+        assertEquals(2, racers.size());
+        assertEquals(1, racers.get(2).x(), 1e-3);
+        assertEquals(6, racers.get(3).y(), 1e-3);
+
+        server.send(Protocol.raceFinished(3, "셋", 65_430, 2, true));
+        ev = recorder.next();
+        assertEquals("RACE_FINISH 3 셋 65430 2 true", ev.text());
+
+        net.removeRacer(2);
+        assertEquals(java.util.Set.of(3), net.sampleRacers(System.nanoTime()).keySet());
+        net.clearRacers();
+        assertTrue(net.sampleRacers(System.nanoTime()).isEmpty());
+    }
+
     @Test
     void serverCloseCallsOnDisconnectedOnceOnEdt() throws Exception {
         FakeServer server = connectToFakeServer();
@@ -278,7 +311,7 @@ class ServerConnectionTest {
         // 같은 객체로 다시 접속할 수 있다
         FakeServer again = connectToFakeServer();
         net.login("다시");
-        assertEquals("LOGIN|다시", again.next());
+        assertEquals("LOGIN|다시|" + mommy.common.GameConfig.PROTOCOL_VERSION, again.next());
     }
 
     @Test
@@ -594,6 +627,16 @@ class ServerConnectionTest {
             List<Event> list = new ArrayList<>();
             events.drainTo(list);
             return list;
+        }
+
+        @Override
+        public void onRaceJoined(int playerId, String nickname) {
+            add("RACE_JOINED " + playerId + " " + nickname);
+        }
+
+        @Override
+        public void onRaceFinish(int playerId, String nickname, long ms, int rank, boolean personalBest) {
+            add("RACE_FINISH " + playerId + " " + nickname + " " + ms + " " + rank + " " + personalBest);
         }
 
         @Override

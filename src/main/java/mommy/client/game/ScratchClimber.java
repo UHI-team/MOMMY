@@ -663,6 +663,14 @@ final class ScratchClimber {
      * 순간이동 (원본에는 없음: 끌어올려주기·디버그 키용). 속도 0, 망치는 지금 모양 그대로 옮기되
      * 그 자리가 지형이면 몸 기준점에 둔다(첫 프레임에 Extent 가 밖으로 민다). 떨어짐 기록도 새로 시작.
      */
+    /**
+     * 경쟁 모드: 남의 망치에 맞아 밀림. 몸 속도(px/프레임)에 더한다. 다음 프레임 move 가 원본처럼 충돌을 보며 옮긴다.
+     */
+    void push(double sx, double sy) {
+        playerSX += sx;
+        playerSY += sy;
+    }
+
     void teleport(double x, double y) {
         double offX = hammerX - playerX, offY = hammerY - playerY;
         playerX = x;

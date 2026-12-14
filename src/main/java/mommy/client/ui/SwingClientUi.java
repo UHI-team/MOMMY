@@ -231,6 +231,18 @@ public class SwingClientUi implements ClientUi {
     }
 
     @Override
+    public void showRace(ClimbGame game, mommy.client.api.RaceView race, String myNickname, Role look) {
+        showCard(CLIMB, "경쟁");
+        gamePanel.startRace(game, race, myNickname, look);
+    }
+
+    @Override
+    public void showRaceLine(String text) {
+        if (CLIMB.equals(current)) gamePanel.addSystemLine(text);
+        else toast.show(text, false);
+    }
+
+    @Override
     public void showNotice(String text) {
         if (ESCAPE.equals(current) && escapePanel != null) escapePanel.addNotice(text);
         else if (CLIMB.equals(current)) gamePanel.addNotice(text, false);

@@ -34,6 +34,8 @@ public class ServerMain {
         int port = GameConfig.DEFAULT_PORT;
         int threatSeconds = GameConfig.THREAT_IDLE_SECONDS;
         boolean gui = true;
+        // 경쟁 모드 최고 기록 파일 (서버를 다시 켜도 남게). 기본은 홈 폴더
+        String recordsFile = java.nio.file.Paths.get(System.getProperty("user.home"), "mommy-records.txt").toString();
 
         // ---- 옵션 읽기 ----
         try {
@@ -42,6 +44,10 @@ public class ServerMain {
                     case "--port" -> port = intOption(args, ++i, "--port");
                     case "--nogui" -> gui = false;
                     case "--threat-seconds" -> threatSeconds = intOption(args, ++i, "--threat-seconds");
+                    case "--records" -> {
+                        if (++i >= args.length) throw new IllegalArgumentException("--records 뒤에 파일 경로");
+                        recordsFile = args[i];
+                    }
                     case "--help", "-h" -> {
                         printUsage();
                         return;
@@ -64,6 +70,7 @@ public class ServerMain {
 
         ServerLog log = new ServerLog(); // 콘솔에는 항상 찍는다
         GameServer server = new GameServer(port, threatSeconds, log);
+        server.setRecordsFile(recordsFile.equals("-") ? null : java.nio.file.Paths.get(recordsFile));
 
         if (gui) {
             ServerWindow window = createWindow(server);
@@ -154,10 +161,11 @@ public class ServerMain {
 
     private static void printUsage() {
         System.out.println("""
-                사용법: ServerMain [--port N] [--nogui] [--threat-seconds N]
+                사용법: ServerMain [--port N] [--nogui] [--threat-seconds N] [--records 파일]
                   --port N             포트 (기본 %d)
                   --nogui              로그 창 없이 콘솔만
                   --threat-seconds N   박사의 인형 정체 시간(초) (기본 %d)
+                  --records 파일       경쟁 모드 최고 기록 파일 (기본 ~/mommy-records.txt, - 면 저장 안 함)
                 """.formatted(GameConfig.DEFAULT_PORT, GameConfig.THREAT_IDLE_SECONDS));
     }
 }

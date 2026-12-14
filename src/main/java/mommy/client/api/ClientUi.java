@@ -141,4 +141,14 @@ public interface ClientUi {
      */
     default void showEscape(mommy.client.fps.EscapeGame game, String myNickname, Role myRole) {
     }
+
+    // ===== 경쟁 모드 (RACE) =====
+    /** 경쟁 등반 화면 (방 안 여러 사람·내 시간·순위표) */
+    default void showRace(ClimbGame game, RaceView race, String myNickname, Role look) {
+    }
+
+    /** 경쟁 알림 줄 ("○○님이 들어왔습니다" — 채팅 기록에 노란 글씨) */
+    default void showRaceLine(String text) {
+        showNotice(text);
+    }
 }

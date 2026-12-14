@@ -184,4 +184,25 @@ public interface NetEventListener {
     /** FSWING|playerId|분류|x|y|z (상대가 팔을 휘두름, 소리용) */
     default void onEscapeSwing(int playerId, String kind, double x, double y, double z) {
     }
+
+    // ===== 경쟁 모드 (RACE): 최대 8명, 정상까지 누가 빨리. 모두 EDT =====
+    /** RACE_START: 경쟁 방에 들어감 → 바로 맨 아래에서 시작 */
+    default void onRaceStart(mommy.common.Protocol.RaceStart start) {
+    }
+
+    /** RACE_PLAYERS: 방 안 사람 목록 (들어오고 나가고 완주할 때마다) */
+    default void onRacePlayers(List<mommy.common.Protocol.RacePlayer> players) {
+    }
+
+    /** RACE_JOINED: 누가 들어왔다 */
+    default void onRaceJoined(int playerId, String nickname) {
+    }
+
+    /** RACE_FINISH: 누가 정상에 닿았다 (rank 0 = 순위 밖) */
+    default void onRaceFinish(int playerId, String nickname, long ms, int rank, boolean personalBest) {
+    }
+
+    /** RACE_RECORDS: 그 맵 최고 기록 */
+    default void onRaceRecords(mommy.common.RaceMap map, List<mommy.common.Protocol.RaceRecord> records) {
+    }
 }

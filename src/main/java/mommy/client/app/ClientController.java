@@ -62,6 +62,8 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     /** 3D 탈출 (ESCAPE) 내 쪽 상태와 진행 중인지 */
     private final mommy.client.fps.EscapeGame escape = new mommy.client.fps.EscapeGame();
     private boolean escaping;
+    /** 경쟁 모드(RACE) 방에 있으면 그 상태, 아니면 null */
+    private volatile RaceSession race;
 
     /** UI 가 매 프레임 부르는 상대 정보 */
     private final OpponentView opponentView = new OpponentView() {
@@ -190,6 +192,25 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     @Override
+    public void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+        String pw = Protocol.cleanPassword(password);
+        uiLog("경쟁 방 만들기 " + roomName + " " + map + " 최대 " + maxPlayers + (pw.isEmpty() ? "" : " (비밀번호)"));
+        String name = (roomName == null || roomName.isBlank()) ? myNickname + "의 경쟁" : roomName;
+        net.createRaceRoom(name, pw, map, maxPlayers);
+    }
+
+    @Override
+    public void restartRace() {
+        RaceSession r = race;
+        if (r == null) return;
+        uiLog("경쟁 처음부터");
+        r.restart();
+        net.sendRaceRestart();
+        game.restartRace();
+        ui.playGameSound("swing", 0.6);
+    }
+
+    @Override
     public void joinRoom(int roomId) {
         joinRoom(roomId, "");
     }
@@ -297,7 +318,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     public void quit() {
         try {
             if (net.isConnected()) {
-                if (room != null) net.leaveRoom();
+                if (room != null || race != null) net.leaveRoom();
                 net.disconnect();
             }
             game.shutdown();
@@ -469,11 +490,80 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void onPlayerLeft(int playerId, String nickname) {
         if (playerId == myId) return;
+        if (race != null) { // 경쟁: 한 사람이 나가도 게임은 계속
+            net.removeRacer(playerId);
+            ui.showRaceLine(nickname + "님이 나갔습니다");
+            return;
+        }
         boolean wasInGame = inGame;
         endGameLocally();
         opponent = null;
         ui.showPlayerLeft(nickname);
         if (wasInGame && room != null) ui.showRoom(room, myId); // 곧 서버가 새 ROOM_STATE 를 보낸다
+    }
+
+    // ---------------- 경쟁 모드 (RACE) ----------------
+
+    /** RACE_START: 경쟁 방에 들어감 → 바로 맨 아래에서 출발 (컷신·3D 없음) */
+    @Override
+    public void onRaceStart(Protocol.RaceStart start) {
+        if (start == null) return;
+        endGameLocally();
+        room = null;
+        opponent = null;
+        myRole = start.look() != null ? start.look() : Role.MOM;
+        net.clearRacers();
+        RaceSession r = new RaceSession(myId, start, net::sampleRacers);
+        race = r;
+        inGame = true;
+        climbing = true;
+        game.setRace(mommy.client.game.GameMaps.race(start.map()), start.slot());
+        game.setPushSource(() -> net.sampleRacers(System.nanoTime()));
+        game.setup(myRole);
+        ui.showRace(game, r, myNickname, myRole);
+        game.resume();
+        net.startStateStream(game::getLocalState);
+        ui.showRaceLine("'" + start.roomName() + "' 경쟁에 들어왔습니다 · " + start.map().label() + " · 정상까지 달려라!");
+        if (auto != null) auto.onRaceStart();
+    }
+
+    @Override
+    public void onRacePlayers(List<Protocol.RacePlayer> players) {
+        RaceSession r = race;
+        if (r != null) r.setPlayers(players);
+    }
+
+    @Override
+    public void onRaceJoined(int playerId, String nickname) {
+        if (race == null || playerId == myId) return;
+        ui.showRaceLine(nickname + "님이 들어왔습니다");
+        ui.playGameSound("btn_press", 0.5);
+    }
+
+    @Override
+    public void onRaceFinish(int playerId, String nickname, long ms, int rank, boolean personalBest) {
+        RaceSession r = race;
+        if (r == null) return;
+        String time = Protocol.formatRaceTime(ms);
+        String tail = rank > 0 ? " · 최고 기록 " + rank + "위" : personalBest ? " · 개인 최고" : "";
+        if (playerId == myId) {
+            r.confirmFinish(ms, rank, personalBest);
+            ui.showRaceLine("내가 정상 도착! " + time + tail);
+        } else {
+            ui.showRaceLine(nickname + "님 정상 도착! " + time + tail);
+            ui.playGameSound("btn_release", 0.6);
+        }
+    }
+
+    @Override
+    public void onRaceRecords(mommy.common.RaceMap map, List<Protocol.RaceRecord> records) {
+        RaceSession r = race;
+        if (r != null && (map == null || map == r.map())) r.setRecords(records);
+    }
+
+    /** 테스트용 */
+    RaceSession raceSession() {
+        return race;
     }
 
     // ---------------- 12주차: 협동 장치·박사의 인형·게임오버 ----------------
@@ -555,6 +645,8 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void onError(String code, String description) {
+        RaceSession r = race;
+        if (r != null && Protocol.ERR_RACE_FINISH.equals(code)) r.rejectFinish();
         ui.showError(description + " (" + code + ")");
         if (auto != null) auto.onError(code);
     }
@@ -710,17 +802,27 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void onCheckpointReached(int index) {
+        RaceSession r = race;
+        if (r != null) { // 경쟁: 체크포인트는 서버에 알리지 않고, 정상만 RACE_FINISH
+            if (index == GameConfig.SUMMIT_INDEX && r.markFinished()) {
+                net.sendRaceFinish();
+                ui.playGameSound("gate_open", 1.0);
+            }
+            return;
+        }
         net.reachCheckpoint(index); // 송신 메서드는 스레드 안전
     }
 
     @Override
     public void onSwitchChanged(String deviceId, boolean pressed) {
+        if (race != null) return; // 경쟁: 장치는 늘 켜져 있다
         net.sendSwitch(deviceId, pressed); // 내 망치·몸이 버튼·발판을 누름/뗌 → 서버가 장치 상태를 정해 둘에게 알린다
         ui.playGameSound(pressed ? "btn_press" : "btn_release", pressed ? 0.85 : 0.5); // 딸깍 (내 화면에서 바로)
     }
 
     @Override
     public void onFellOut(int savePoint) {
+        if (race != null) return;
         net.sendFallOut(savePoint); // 어려운 구간에서 세이브 포인트 아래로 떨어짐 → 서버가 게임오버를 정한다
     }
 
@@ -752,6 +854,12 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         net.stopStateStream();
         net.clearOpponent();
         game.shutdown();
+        if (race != null) { // 경쟁 모드 정리 → 다음 판은 스토리 맵
+            race = null;
+            net.clearRacers();
+        }
+        game.setRace(null, 0);
+        game.setPushSource(null);
     }
 
     private String checkpointLabel(int index) {

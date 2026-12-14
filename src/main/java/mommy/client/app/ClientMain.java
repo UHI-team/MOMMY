@@ -59,6 +59,7 @@ public class ClientMain {
         File snap = null;
         int snapEvery = 0;
         String chat = null;
+        mommy.common.RaceMap raceMap = null;
         boolean noMash = false;
         boolean testMode = false;
         boolean escapeTest = false;
@@ -81,6 +82,7 @@ public class ClientMain {
                 case "--snap" -> { snap = new File(v); i++; }
                 case "--snap-every" -> { snapEvery = Integer.parseInt(v); i++; }
                 case "--chat" -> { chat = v; i++; }
+                case "--race" -> { raceMap = mommy.common.RaceMap.parse(v) != null ? mommy.common.RaceMap.parse(v) : mommy.common.RaceMap.CLIFF; i++; }
                 case "--no-mash" -> noMash = true;
                 case "--start-at" -> { startAt = mommy.common.StartPoint.parse(v); i++; }
                 case "--test" -> testMode = true;
@@ -105,7 +107,7 @@ public class ClientMain {
         final int fPort = port;
         final AutoPilot auto = (autoMode == null) ? null
                 : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
-                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash).startAt(startAt);
+                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash).startAt(startAt).race(raceMap);
 
         installInputLog(nick);
         SwingUtilities.invokeLater(() -> {

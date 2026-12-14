@@ -210,8 +210,9 @@ public final class Protocol {
     // C→S 메시지 만들기
     // =================================================================
 
+    /** C→S LOGIN|닉네임|판. 판(PROTOCOL_VERSION 2)은 경쟁 모드를 아는지 서버에 알린다. 예전 서버는 읽지 않고 넘긴다 */
     public static String login(String nickname) {
-        return build(LOGIN, clean(nickname, GameConfig.NICKNAME_MAX));
+        return build(LOGIN, clean(nickname, GameConfig.NICKNAME_MAX), GameConfig.PROTOCOL_VERSION);
     }
 
     public static String roomListRequest() {
@@ -225,6 +226,12 @@ public final class Protocol {
     /** 비밀번호가 비거나 null 이면 누구나 들어올 수 있는 방 */
     public static String roomCreate(String roomName, String password) {
         return build(ROOM_CREATE, clean(roomName, GameConfig.ROOM_NAME_MAX), cleanPassword(password));
+    }
+
+    /** C→S ROOM_CREATE|방이름|비밀번호|RACE|맵|최대인원 (경쟁 방 만들기) */
+    public static String roomCreateRace(String roomName, String password, RaceMap map, int maxPlayers) {
+        return build(ROOM_CREATE, clean(roomName, GameConfig.ROOM_NAME_MAX), cleanPassword(password), MODE_RACE,
+                map.toWire(), maxPlayers);
     }
 
     public static String roomJoin(int roomId) {
@@ -322,6 +329,12 @@ public final class Protocol {
               .append(SEPARATOR).append(r.playerCount())
               .append(SEPARATOR).append(r.playing() ? "1" : "0")
               .append(SEPARATOR).append(r.locked() ? "1" : "0");
+        }
+        // 경쟁 모드(판 2): 방마다 {모드|맵|최대인원} 을 맨 뒤에 덧붙인다. 예전 클라이언트는 앞 5칸씩만 읽고 넘긴다
+        for (RoomSummary r : rooms) {
+            sb.append(SEPARATOR).append(r.race() ? MODE_RACE : MODE_STORY)
+              .append(SEPARATOR).append(r.raceMap() != null ? r.raceMap().toWire() : "-")
+              .append(SEPARATOR).append(r.maxPlayers());
         }
         return sb.toString();
     }
@@ -483,10 +496,20 @@ public final class Protocol {
     public static List<RoomSummary> parseRoomList(Message m) {
         int n = m.intArg(0);
         List<RoomSummary> list = new ArrayList<>(n);
+        boolean extras = m.argCount() >= 1 + n * 8; // 경쟁 모드를 아는 서버면 뒤에 {모드|맵|최대} 가 붙어 있다
         for (int i = 0; i < n; i++) {
             int base = 1 + i * 5;
+            boolean race = false;
+            RaceMap map = null;
+            int max = GameConfig.MAX_PLAYERS;
+            if (extras) {
+                int e = 1 + n * 5 + i * 3;
+                race = MODE_RACE.equals(m.arg(e));
+                map = RaceMap.parse(m.arg(e + 1));
+                max = m.intArg(e + 2);
+            }
             list.add(new RoomSummary(m.intArg(base), m.arg(base + 1), m.intArg(base + 2), m.boolArg(base + 3),
-                    m.boolArg(base + 4)));
+                    m.boolArg(base + 4), race, map, max));
         }
         return list;
     }
@@ -525,6 +548,8 @@ public final class Protocol {
     public static final String POT_STATE = "POT_STATE";
     /** ERROR 코드: 큰 망치를 주울 수 없음 (상대가 들고 있음, 멂, 이미 깸 …) */
     public static final String ERR_HAMMER_INVALID = "HAMMER_INVALID";
+    /** 경쟁: 정상 도착 기록을 인정하지 않음 (너무 빠름·높이가 안 맞음) */
+    public static final String ERR_RACE_FINISH = "RACE_FINISH_REJECTED";
 
     /** C→S HAMMER_PICK */
     public static String hammerPick() {
@@ -684,5 +709,121 @@ public final class Protocol {
     private static mommy.common.escape.FpsState readFstate(Message m, int from) {
         return new mommy.common.escape.FpsState(m.doubleArg(from), m.doubleArg(from + 1), m.doubleArg(from + 2),
                 m.doubleArg(from + 3), m.doubleArg(from + 4));
+    }
+
+    // =================================================================
+    // 경쟁 모드 (RACE): 최대 8명이 각자 정상까지 누가 빨리 오르나. 하는 중에도 들어오고 나간다. 자세한 표는 docs/protocol.md 9장
+    //   ROOM_CREATE|이름|비번|RACE|맵|최대 → RACE_START(나) + RACE_RECORDS(나) + RACE_JOINED(남) + RACE_PLAYERS(모두)
+    //   STATE 는 스토리처럼 나를 뺀 모두에게 중계, 정상에 닿으면 RACE_FINISH, R 키로 RACE_RESTART
+    // =================================================================
+    /** ROOM_CREATE 네 번째 값: 경쟁 방 / 스토리 방 (ROOM_LIST 덧붙임 값에도 씀) */
+    public static final String MODE_RACE = "RACE";
+    public static final String MODE_STORY = "STORY";
+    /** S→C RACE_START|방번호|방이름|맵|최대인원|내모습(MOM/DAD)|자리번호|비밀번호  (경쟁 방에 들어감 → 바로 맨 아래에서 시작) */
+    public static final String RACE_START = "RACE_START";
+    /** S→C RACE_PLAYERS|n|{id|닉네임|모습|최고기록ms(-1=없음)|완주횟수}…  (들어오고 나가고 완주할 때마다 모두에게) */
+    public static final String RACE_PLAYERS = "RACE_PLAYERS";
+    /** S→C RACE_JOINED|id|닉네임  (누가 들어왔다. 들어온 사람 빼고 모두에게) */
+    public static final String RACE_JOINED = "RACE_JOINED";
+    /** C→S RACE_FINISH (정상 도착) / S→C RACE_FINISH|id|닉네임|걸린ms|순위(1~10, 0=순위 밖)|개인최고(1/0) (모두에게) */
+    public static final String RACE_FINISH = "RACE_FINISH";
+    /** C→S RACE_RESTART (R: 맨 아래에서 다시, 시간도 0부터) */
+    public static final String RACE_RESTART = "RACE_RESTART";
+    /** S→C RACE_RECORDS|맵|n|{닉네임|ms}…  (그 맵 최고 기록, 들어갈 때와 순위가 바뀔 때) */
+    public static final String RACE_RECORDS = "RACE_RECORDS";
+
+    /** 경쟁 방 안 한 사람 (RACE_PLAYERS) */
+    public record RacePlayer(int playerId, String nickname, Role look, long bestMs, int finishes) {
+    }
+
+    /** 최고 기록 한 줄 (RACE_RECORDS) */
+    public record RaceRecord(String nickname, long ms) {
+    }
+
+    /** RACE_START 내용 */
+    public record RaceStart(int roomId, String roomName, RaceMap map, int maxPlayers, Role look, int slot,
+                            String password) {
+    }
+
+    public static String raceStart(int roomId, String roomName, RaceMap map, int maxPlayers, Role look, int slot,
+                                   String password) {
+        return build(RACE_START, roomId, clean(roomName), map.toWire(), maxPlayers, Role.toWire(look), slot,
+                cleanPassword(password));
+    }
+
+    public static RaceStart parseRaceStart(Message m) {
+        RaceMap map = RaceMap.parse(m.arg(2));
+        Role look = Role.parse(m.arg(4));
+        return new RaceStart(m.intArg(0), m.arg(1), map != null ? map : RaceMap.CLIFF, m.intArg(3),
+                look != null ? look : Role.MOM, m.intArg(5), m.argOr(6, ""));
+    }
+
+    public static String racePlayers(List<RacePlayer> players) {
+        StringBuilder sb = new StringBuilder(RACE_PLAYERS).append(SEPARATOR).append(players.size());
+        for (RacePlayer p : players) {
+            sb.append(SEPARATOR).append(p.playerId())
+              .append(SEPARATOR).append(clean(p.nickname()))
+              .append(SEPARATOR).append(Role.toWire(p.look()))
+              .append(SEPARATOR).append(p.bestMs())
+              .append(SEPARATOR).append(p.finishes());
+        }
+        return sb.toString();
+    }
+
+    public static List<RacePlayer> parseRacePlayers(Message m) {
+        int n = m.intArg(0);
+        List<RacePlayer> list = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            int b = 1 + i * 5;
+            Role look = Role.parse(m.arg(b + 2));
+            list.add(new RacePlayer(m.intArg(b), m.arg(b + 1), look != null ? look : Role.MOM, m.longArg(b + 3),
+                    m.intArg(b + 4)));
+        }
+        return list;
+    }
+
+    public static String raceJoined(int playerId, String nickname) {
+        return build(RACE_JOINED, playerId, clean(nickname));
+    }
+
+    /** C→S RACE_FINISH */
+    public static String raceFinish() {
+        return RACE_FINISH;
+    }
+
+    /** S→C RACE_FINISH|id|닉네임|ms|순위|개인최고 */
+    public static String raceFinished(int playerId, String nickname, long ms, int rank, boolean personalBest) {
+        return build(RACE_FINISH, playerId, clean(nickname), ms, rank, personalBest ? "1" : "0");
+    }
+
+    /** C→S RACE_RESTART */
+    public static String raceRestart() {
+        return RACE_RESTART;
+    }
+
+    public static String raceRecords(RaceMap map, List<RaceRecord> records) {
+        StringBuilder sb = new StringBuilder(RACE_RECORDS).append(SEPARATOR).append(map.toWire())
+                .append(SEPARATOR).append(records.size());
+        for (RaceRecord r : records) {
+            sb.append(SEPARATOR).append(clean(r.nickname())).append(SEPARATOR).append(r.ms());
+        }
+        return sb.toString();
+    }
+
+    public static List<RaceRecord> parseRaceRecords(Message m) {
+        int n = m.intArg(1);
+        List<RaceRecord> list = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            list.add(new RaceRecord(m.arg(2 + i * 2), m.longArg(3 + i * 2)));
+        }
+        return list;
+    }
+
+    /** 기록(ms)을 "1:02.35" 모양으로 */
+    public static String formatRaceTime(long ms) {
+        if (ms < 0) return "-";
+        long cs = ms / 10;
+        long minutes = cs / 6000, seconds = (cs / 100) % 60, hundredths = cs % 100;
+        return String.format(java.util.Locale.ROOT, "%d:%02d.%02d", minutes, seconds, hundredths);
     }
 }

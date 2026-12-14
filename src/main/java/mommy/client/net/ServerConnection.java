@@ -130,6 +130,9 @@ public class ServerConnection implements NetworkClient {
 
     /** 상대 STATE 보간 버퍼 (수신 스레드가 넣고 EDT 가 꺼냄) */
     private final OpponentInterpolator opponent = new OpponentInterpolator();
+    /** 경쟁 모드: 사람마다 STATE 보간 버퍼 (playerId → 버퍼). 수신 스레드가 넣고 EDT·게임 루프가 꺼냄 */
+    private final java.util.concurrent.ConcurrentHashMap<Integer, OpponentInterpolator> racers =
+            new java.util.concurrent.ConcurrentHashMap<>();
     /** 3D 탈출: 상대 FSTATE 보간 버퍼 */
     private final mommy.client.fps.FpsInterpolator escapeOpponent = new mommy.client.fps.FpsInterpolator();
     private final NetStats stats = new NetStats(System.nanoTime());
@@ -204,6 +207,7 @@ public class ServerConnection implements NetworkClient {
         closeQuietly(s.socket);
         s.sendThread.interrupt();
         opponent.clear();
+        racers.clear();
         escapeOpponent.clear();
         log("접속 끊음 (사용자 요청)");
     }
@@ -217,6 +221,7 @@ public class ServerConnection implements NetworkClient {
         closeQuietly(s.socket);    // 다른 쪽 스레드(수신 또는 송신)도 예외로 빠져나오게
         s.sendThread.interrupt();  // take() 에서 기다리는 송신 스레드 깨우기
         opponent.clear();
+        racers.clear();
         escapeOpponent.clear();
         log("연결 끊김: " + reason);
         // 예약해 둔 알림이 EDT 에서 실행되기 전에 사용자가 disconnect() 를 불렀다면 post 가 알아서 건너뛴다
@@ -253,6 +258,8 @@ public class ServerConnection implements NetworkClient {
                 PlayerState state = Protocol.parseRelayedState(m);
                 long now = System.nanoTime();
                 opponent.add(now, state);
+                // 경쟁 모드는 여러 사람이 보내므로 보낸 사람(playerId)마다 따로 보간한다
+                racers.computeIfAbsent(m.intArg(0), k -> new OpponentInterpolator()).add(now, state);
                 stats.stateReceived(now);
             } else {
                 dispatch(s, m);
@@ -272,6 +279,32 @@ public class ServerConnection implements NetworkClient {
                 int id = m.intArg(0);
                 String nickname = m.arg(1);
                 post(s, l -> l.onLoginOk(id, nickname));
+            }
+            case Protocol.RACE_START -> {
+                Protocol.RaceStart rs = Protocol.parseRaceStart(m);
+                post(s, l -> l.onRaceStart(rs));
+            }
+            case Protocol.RACE_PLAYERS -> {
+                List<Protocol.RacePlayer> players = Protocol.parseRacePlayers(m);
+                post(s, l -> l.onRacePlayers(players));
+            }
+            case Protocol.RACE_JOINED -> {
+                int id = m.intArg(0);
+                String nick = m.arg(1);
+                post(s, l -> l.onRaceJoined(id, nick));
+            }
+            case Protocol.RACE_FINISH -> {
+                int id = m.intArg(0);
+                String nick = m.arg(1);
+                long ms = m.longArg(2);
+                int rank = m.intArg(3);
+                boolean pb = m.boolArg(4);
+                post(s, l -> l.onRaceFinish(id, nick, ms, rank, pb));
+            }
+            case Protocol.RACE_RECORDS -> {
+                mommy.common.RaceMap map = mommy.common.RaceMap.parse(m.arg(0));
+                List<Protocol.RaceRecord> recs = Protocol.parseRaceRecords(m);
+                post(s, l -> l.onRaceRecords(map, recs));
             }
             case Protocol.LOGIN_FAIL -> {
                 String reason = m.argOr(0, "");
@@ -630,6 +663,41 @@ public class ServerConnection implements NetworkClient {
     @Override
     public void clearOpponent() {
         opponent.clear();
+    }
+
+    @Override
+    public java.util.Map<Integer, PlayerState> sampleRacers(long nowNanos) {
+        java.util.Map<Integer, PlayerState> out = new java.util.HashMap<>();
+        for (java.util.Map.Entry<Integer, OpponentInterpolator> e : racers.entrySet()) {
+            PlayerState p = e.getValue().sample(nowNanos);
+            if (p != null) out.put(e.getKey(), p);
+        }
+        return out;
+    }
+
+    @Override
+    public void clearRacers() {
+        racers.clear();
+    }
+
+    @Override
+    public void removeRacer(int playerId) {
+        racers.remove(playerId);
+    }
+
+    @Override
+    public void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+        send(Protocol.roomCreateRace(roomName, password, map, maxPlayers));
+    }
+
+    @Override
+    public void sendRaceFinish() {
+        send(Protocol.raceFinish());
+    }
+
+    @Override
+    public void sendRaceRestart() {
+        send(Protocol.raceRestart());
     }
 
     // ==================================================================

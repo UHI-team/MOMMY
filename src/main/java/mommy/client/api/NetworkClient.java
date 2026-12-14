@@ -157,4 +157,30 @@ public interface NetworkClient {
     /** FSWING|분류|x|y|z (좌클릭 팔 휘두르기) */
     default void sendEscapeSwing(String kind, double x, double y, double z) {
     }
+
+    // ===== 경쟁 모드 (RACE) =====
+    /** ROOM_CREATE|이름|비번|RACE|맵|최대인원 */
+    default void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+    }
+
+    /** RACE_FINISH (정상 도착) */
+    default void sendRaceFinish() {
+    }
+
+    /** RACE_RESTART (맨 아래에서 다시) */
+    default void sendRaceRestart() {
+    }
+
+    /** 경쟁 방 다른 사람들의 지금 모습 (playerId → 보간한 상태). STATE 는 보간 버퍼로만 간다 */
+    default java.util.Map<Integer, PlayerState> sampleRacers(long nowNanos) {
+        return java.util.Map.of();
+    }
+
+    /** 경쟁 방 보간 버퍼 비우기 (나갈 때) */
+    default void clearRacers() {
+    }
+
+    /** 한 사람 보간 버퍼만 비우기 (그 사람이 나감) */
+    default void removeRacer(int playerId) {
+    }
 }

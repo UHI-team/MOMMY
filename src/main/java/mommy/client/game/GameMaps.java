@@ -20,4 +20,16 @@ public final class GameMaps {
     public static MapData current() {
         return mommy.client.game.map.BasementCliffMap.create();
     }
+
+    /**
+     * 경쟁 모드 맵. 지하 낭떠러지는 협동 장치를 모두 켠 채로(PotClimbGame.setRace 가 켠다) 혼자서도 오를 수 있고,
+     * 피자가게 계단은 장치가 없는 예전 연습 맵이다. 정상 높이는 RaceMap.finishY() 와 같아야 한다 (GameMapsTest).
+     */
+    public static MapData race(mommy.common.RaceMap map) {
+        if (map == null) return current();
+        return switch (map) {
+            case CLIFF -> mommy.client.game.map.BasementCliffMap.create();
+            case PIZZERIA -> PizzeriaMap.create();
+        };
+    }
 }

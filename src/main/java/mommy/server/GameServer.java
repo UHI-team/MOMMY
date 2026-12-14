@@ -59,6 +59,10 @@ public class GameServer {
     private final List<UserService> players = new ArrayList<>();
     /** 방 번호 → 방 (만든 순서) */
     private final Map<Integer, Room> rooms = new LinkedHashMap<>();
+    /** 방 번호 → 경쟁 방 (방 번호는 스토리 방과 같이 하나로 센다) */
+    private final Map<Integer, RaceRoom> races = new LinkedHashMap<>();
+    /** 경쟁 모드 최고 기록 (setRecordsFile 로 파일을 정하지 않으면 메모리에만) */
+    private RaceRecords records;
     private int nextPlayerId = 1;
     private int nextRoomId = 1;
     /** stop() 이 불렸는지 */
@@ -79,6 +83,12 @@ public class GameServer {
         this.threatIdleSeconds = threatIdleSeconds;
         this.log = log;
         this.runTimer = runTimer;
+        this.records = new RaceRecords(null, log);
+    }
+
+    /** 경쟁 기록을 이 파일에 남긴다 (ServerMain 이 start 전에 부름). null 이면 메모리에만 */
+    public synchronized void setRecordsFile(java.nio.file.Path file) {
+        this.records = new RaceRecords(file, log);
     }
 
     // ==================================================================
@@ -207,6 +217,33 @@ public class GameServer {
         rooms.remove(room.id(), room);
     }
 
+    // ---- 경쟁 방 ----
+
+    /**
+     * 경쟁 방을 만들고 만든 사람을 넣는다 (들어가자마자 RACE_START).
+     * @return 만든 방. 만든 사람이 못 들어가는 일은 없다(빈 방, 같은 비밀번호)
+     */
+    public synchronized RaceRoom createRace(UserService creator, String name, String password,
+                                            mommy.common.RaceMap map, int maxPlayers) {
+        RaceRoom room = new RaceRoom(nextRoomId++, name, password, map, maxPlayers, records, log);
+        room.join(creator, Protocol.cleanPassword(password));
+        races.put(room.id(), room);
+        log("경쟁 방 만들기: " + room.id() + "번 \"" + name + "\" " + room.map().label() + " 최대 "
+                + RaceRoom.clampMax(maxPlayers) + "명 (" + creator.label() + ")"
+                + (Protocol.cleanPassword(password).isEmpty() ? "" : " 비밀번호 있음"));
+        return room;
+    }
+
+    /** 경쟁 방 번호로 찾기. 없으면 null */
+    public synchronized RaceRoom findRace(int roomId) {
+        return races.get(roomId);
+    }
+
+    /** 빈 경쟁 방을 목록에서 지운다 */
+    public synchronized void removeRace(RaceRoom room) {
+        races.remove(room.id(), room);
+    }
+
     /** 한 사람에게 방 목록 (ROOM_LIST 요청의 답) */
     public synchronized void sendRoomListTo(UserService user) {
         user.send(roomListMessage());
@@ -220,7 +257,7 @@ public class GameServer {
     public synchronized void sendRoomListToLobby() {
         String msg = roomListMessage();
         for (UserService p : players) {
-            if (p.room() == null) {
+            if (p.room() == null && p.race() == null) {
                 p.send(msg);
             }
         }
@@ -239,6 +276,13 @@ public class GameServer {
                 list.add(s);
             }
         }
+        for (RaceRoom r : races.values()) {
+            RoomSummary s = r.summary();
+            if (s.playerCount() > 0) {
+                list.add(s);
+            }
+        }
+        list.sort((a, b) -> Integer.compare(a.roomId(), b.roomId())); // 만든 순서
         return list;
     }
 
@@ -255,6 +299,13 @@ public class GameServer {
             } catch (RuntimeException e) {
                 // 예외가 밖으로 나가면 ScheduledExecutorService 가 이후 실행을 조용히 멈추므로 여기서 잡는다
                 log("방 " + r.id() + " 타이머 오류: " + e);
+            }
+        }
+        for (RaceRoom r : racesCopy()) {
+            try {
+                r.tick(now);
+            } catch (RuntimeException e) {
+                log("경쟁 방 " + r.id() + " 타이머 오류: " + e);
             }
         }
     }
@@ -280,6 +331,10 @@ public class GameServer {
 
     private synchronized List<Room> roomsCopy() {
         return new ArrayList<>(rooms.values());
+    }
+
+    private synchronized List<RaceRoom> racesCopy() {
+        return new ArrayList<>(races.values());
     }
 
     public void log(String message) {

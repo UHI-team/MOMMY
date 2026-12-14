@@ -94,6 +94,8 @@ public class GamePanel extends JPanel {
     static final double LANTERN_DIM_M = 0.8;
     /** 빛이 없는 곳의 어둠 (0~1) */
     static final float DARKNESS = 0.94f;
+    /** 경쟁 모드 어둠 배율 (스토리보다 조금 밝게) */
+    static final float RACE_DARKNESS = 0.72f;
     /** 정상 근처 새벽에 어둠을 얼마나 걷어 낼지 (0~1) */
     static final float DAWN_LIFT = 0.4f;
     /** 최고 높이가 이만큼 올라야 "올랐다"로 본다 (정체 시간 초기화) */
@@ -104,6 +106,11 @@ public class GamePanel extends JPanel {
 
     private ClimbGame game;
     private OpponentView opponent;
+    /** 경쟁 모드(RACE)면 방 안 사람들·내 시간·기록. 스토리면 null */
+    private mommy.client.api.RaceView race;
+    private final RaceOverlay raceOverlay = new RaceOverlay();
+    /** 이번 프레임의 다른 사람들 (render 처음에 한 번 읽어 세상·HUD 가 같은 값을 쓴다) */
+    private List<mommy.client.api.RaceView.Racer> raceOthers = List.of();
     private String myNickname = "";
     private Role myRole = Role.MOM;
     private boolean active;
@@ -298,6 +305,8 @@ public class GamePanel extends JPanel {
         pausedAt = -1;
         game = newGame;
         opponent = opp;
+        race = null; // 경쟁 모드면 startRace 가 바로 다시 넣는다
+        raceOthers = List.of();
         myNickname = nickname != null ? nickname : "";
         myBubble = null;
         oppBubble = null;
@@ -314,6 +323,30 @@ public class GamePanel extends JPanel {
         musicWant = null;
         syncMusic();
         requestFocusInWindow();
+        repaint();
+    }
+
+    /**
+     * 경쟁 모드 시작 (RACE_START). 상대 한 명 대신 방 안 여러 사람을 그리고, 위쪽 띠에 내 시간,
+     * [Tab] 은 순위표, [R] 은 처음부터 다시.
+     */
+    public void startRace(ClimbGame newGame, mommy.client.api.RaceView view, String nickname, Role look) {
+        needsReset = true;
+        start(newGame, null, nickname, look);
+        race = view;
+        raceOverlay.reset();
+        chatLog.clear();
+        repaint();
+    }
+
+    /** 경쟁 모드인지 (테스트·컨트롤러용) */
+    public boolean isRace() {
+        return race != null;
+    }
+
+    /** 경쟁 모드 알림 줄 (마인크래프트처럼 채팅 기록에 노란 글씨: "○○님이 들어왔습니다") */
+    public void addSystemLine(String text) {
+        chatLog.add(text, FadingMessages.Kind.INFO, clock.getAsLong());
         repaint();
     }
 
@@ -563,6 +596,7 @@ public class GamePanel extends JPanel {
         // 말풍선: 친 사람 캐릭터 머리 위에 (방에는 두 사람뿐이라 내가 아니면 상대)
         Bubble b = new Bubble(text == null ? "" : text, now);
         if (mine) myBubble = b;
+        else if (race != null) raceOverlay.bubble(nickname, text == null ? "" : text, now); // 경쟁: 친 사람 머리 위에
         else oppBubble = b;
         repaint();
     }
@@ -819,6 +853,10 @@ public class GamePanel extends JPanel {
             Long rel = releasedWhen.get(code);
             if (rel != null && e.getWhen() - rel >= 0 && e.getWhen() - rel <= 1) repeat = true;
         }
+        if (race != null && code == KeyEvent.VK_R) { // 경쟁: 맨 아래에서 다시 (시간도 0부터)
+            if (!repeat) actions.restartRace();
+            return true;
+        }
         if (code == KeyEvent.VK_SPACE) {
             // 연타: 눌렀다 뗄 때마다 한 번만 (보낼지는 컨트롤러가 연타 중인지 보고 정한다)
             boolean mashing = mash.accepting(now);
@@ -1072,6 +1110,7 @@ public class GamePanel extends JPanel {
         PlayerState me = game != null ? game.getLocalState() : null;
         PlayerState opp = opponent != null ? opponent.sample() : null;
         Role oppRole = opponent != null && opponent.role() != null ? opponent.role() : myRole.other();
+        if (world) raceOthers = race != null ? race.others() : List.of(); // 경쟁: 이번 프레임 다른 사람들
         int reached = game != null ? game.getReachedCheckpoint() : 0;
         if (world) renderWorld(g, w, h, now, map, cam, me, opp, oppRole, reached);
         if (hud) renderHud(g, w, h, now, map, cam, me, opp, oppRole, reached);
@@ -1127,6 +1166,7 @@ public class GamePanel extends JPanel {
             TerrainPainter.paintCheckpoints(g, map, reached, now);
             if (sm != null) paintSummitGround(g, sm, me, opp, now); // 대개편: 바닥의 큰 망치·깨진 옹기 조각
             if (opp != null) CharacterPainter.paint(g, oppAnim, 0.88f);
+            if (race != null) raceOverlay.paintOthers(g, raceOthers, dt);
             if (me != null) CharacterPainter.paint(g, myAnim, 1f);
             if (sm != null) {
                 if (me != null) SummitArt.paintHitPuff(g, me.x(), me.y(), now - sm.myHitAt());
@@ -1171,7 +1211,9 @@ public class GamePanel extends JPanel {
             if (me != null) lights.add(new DarknessPainter.Light(mp.x, mp.y, myR, 1f));
             Point2D.Double op = opp != null ? cam.toScreen(opp.x(), opp.y() + 0.1, w, h) : null;
             if (op != null) lights.add(DarknessPainter.Light.meters(op.x, op.y, OPP_LIGHT_RADIUS_M, ppm, 0.55f));
+            if (race != null) raceOverlay.addLights(lights, raceOthers, cam, w, h);
             float dark = DARKNESS * (1 - DAWN_LIFT * (float) BackdropPainter.outsideAmount(cam, map));
+            if (race != null) dark *= RACE_DARKNESS; // 경쟁: 공포보다 길 찾기가 중요해서 조금 밝게
             if (clearElapsedMs >= 0) dark *= (float) (1 - 0.65 * Math.min(1, (now - clearShownAt) / 2500.0)); // 동이 트듯 밝아짐
             if (bright) dark = 0f; // 테스트 모드: 불을 환하게 (맵 전체 확인용)
             perfMark(3);
@@ -1215,6 +1257,7 @@ public class GamePanel extends JPanel {
                     oppOnScreen = true;
                 }
             }
+            if (race != null) raceOverlay.paintNameTags(g, raceOthers, cam, w, h, now);
             if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
             if (oppOnScreen) paintBubble(g, cam, w, h, opp, oppBubble, UiStyle.roleColor(oppRole), now);
             if (me != null) paintBubble(g, cam, w, h, me, myBubble, UiStyle.roleColor(myRole), now);
@@ -1233,18 +1276,25 @@ public class GamePanel extends JPanel {
         double oppH = opp != null ? opp.y() - base : Double.NaN;
         long stall = (pausedAt >= 0 ? pausedAt : now) - lastRiseAt;
         if (clearElapsedMs >= 0 || (game != null && game.isAtSummit())) stall = 0;
-        HudPainter.paintTopBar(g, w, myH, oppRole.label(), oppH, stall, sound.isMuted());
+        if (race != null) RaceOverlay.paintTopBar(g, w, race, myH, sound.isMuted());
+        else HudPainter.paintTopBar(g, w, myH, oppRole.label(), oppH, stall, sound.isMuted());
         double range = Math.max(1, summitY - base);
         double[] cps = new double[map != null ? map.checkpoints().size() : 0];
         for (int i = 0; i < cps.length; i++) cps[i] = (map.checkpoints().get(i).y() - base) / range;
         HudPainter.paintProgressBar(g, w, h,
                 me != null ? (me.y() - base) / range : 0, UiStyle.roleColor(myRole),
                 opp != null ? (opp.y() - base) / range : Double.NaN, UiStyle.roleColor(oppRole), cps, reached);
-        HudPainter.paintKeyGuide(g, w, h, sound.isMuted(), mash.accepting(now), now);
+        if (race != null) {
+            RaceOverlay.paintProgressDots(g, w, h, raceOthers, base, range);
+            RaceOverlay.paintKeyGuide(g, w, h, sound.isMuted());
+        } else {
+            HudPainter.paintKeyGuide(g, w, h, sound.isMuted(), mash.accepting(now), now);
+        }
         if (isSummitActive()) paintSummitPrompt(g, w, h, me, now); // 대개편: 정상 안내 ([F] 큰 망치 줍기 …)
         paintSpectate(g, w, h, now, map, cam, me, opp, oppRole, reached); // Tab: 오른쪽에 상대 화면
 
         // 9) 알림·채팅·손 내밀기·CLEAR
+        if (race != null) RaceOverlay.paintFinish(g, w, h, race, now); // 정상 도착 알림판
         ToastOverlay.paintToasts(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
         paintChatLog(g, w, h, now);
         if (helpFrom != null) paintHelpBox(g, w, now);
@@ -1288,6 +1338,11 @@ public class GamePanel extends JPanel {
         spectateShown = target > spectateShown ? Math.min(target, spectateShown + stepK) : Math.max(target, spectateShown - stepK);
         if (spectateShown <= 0.001 || w < 200 || h < 200) return;
         if (spectateShown < 1) repaint(); // 밀려 나오는 동안 계속 다시 그린다
+        if (race != null) { // 경쟁: Tab = 순위표
+            RaceOverlay.paintScoreboard(g, w, h, race, myNickname, me, map != null ? map.spawnY() : 0,
+                    1 - Math.pow(1 - spectateShown, 3));
+            return;
+        }
 
         int pw = (int) Math.round(w * SPECTATE_SCALE), ph = (int) Math.round(h * SPECTATE_SCALE);
         double ease = 1 - Math.pow(1 - spectateShown, 3);
@@ -1531,7 +1586,15 @@ public class GamePanel extends JPanel {
             g2.setComposite(AlphaComposite.SrcOver.derive(a));
             g2.setColor(new Color(0, 0, 0, 150));
             g2.fillRoundRect(12, y - fm.getAscent() - 3, tw + 16, fm.getHeight() + 4, 8, 8);
+            if (e.kind() == FadingMessages.Kind.INFO) { // 경쟁 모드 알림 줄 (들어옴·나감·정상 도착)
+                g2.setColor(UiStyle.GOLD);
+                g2.drawString(text, 20, y);
+                g2.dispose();
+                y -= lineH;
+                continue;
+            }
             g2.setColor(e.kind() == FadingMessages.Kind.CHAT_ME ? UiStyle.roleColor(myRole)
+                    : race != null ? UiStyle.TEXT_DIM
                     : UiStyle.roleColor(opponent != null ? opponent.role() : myRole.other()));
             g2.drawString(nick, 20, y);
             g2.setColor(UiStyle.TEXT);

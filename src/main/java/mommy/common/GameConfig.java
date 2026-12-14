@@ -18,8 +18,23 @@ public final class GameConfig {
     public static final String PUBLIC_HOST = "54.116.78.201";
     /** 기본 포트 (수업 예제와 같은 30000) */
     public static final int DEFAULT_PORT = 30000;
-    /** 한 방의 최대 인원 */
+    /** 한 방의 최대 인원 (스토리 모드) */
     public static final int MAX_PLAYERS = 2;
+
+    // ---------------- 경쟁 모드 (RACE) ----------------
+    // 각자 맨 아래에서 시작해 정상까지 누가 빨리 오르나. 하는 중에도 들어오고 나갈 수 있다(docs/protocol.md 9장)
+    /** 경쟁 방 최대 인원 (방장이 2 ~ 이 값 중에 고름) */
+    public static final int RACE_MAX_PLAYERS = 8;
+    /** 경쟁 방 최소 인원 설정값 */
+    public static final int RACE_MIN_PLAYERS = 2;
+    /** 이보다 빨리 정상에 닿았다는 RACE_FINISH 는 서버가 믿지 않는다 (ms) */
+    public static final long RACE_MIN_FINISH_MS = 20_000;
+    /** RACE_FINISH 때 마지막 STATE 높이가 정상(RaceMap.finishY)에서 이만큼 안이어야 한다 (m) */
+    public static final double RACE_FINISH_TOLERANCE_M = 3.0;
+    /** 맵마다 남기는 최고 기록 수 (닉네임마다 가장 좋은 기록 하나) */
+    public static final int RACE_RECORDS_KEEP = 10;
+    /** 이 클라이언트·서버가 쓰는 프로토콜 판 (LOGIN 세 번째 값). 2 = 경쟁 모드를 안다 */
+    public static final int PROTOCOL_VERSION = 2;
 
     // ---------------- 글자 수 제한 ----------------
     public static final int NICKNAME_MAX = 12;
