@@ -22,16 +22,26 @@ public final class GameConfig {
     public static final int MAX_PLAYERS = 2;
 
     // ---------------- 경쟁 모드 (RACE) ----------------
-    // 각자 맨 아래에서 시작해 정상까지 누가 빨리 오르나. 하는 중에도 들어오고 나갈 수 있다(docs/protocol.md 9장)
+    // 제한 시간(5·10·15분) 동안 5분마다 맵이 바뀌는 스테이지를 오른다. 스테이지가 끝나는 순간의 "지금 높이"가 점수,
+    // 마지막에 총점이 가장 높은 사람이 우승. 하는 중에도 들어오고 나갈 수 있다(docs/protocol.md 9장)
     /** 경쟁 방 최대 인원 (방장이 2 ~ 이 값 중에 고름) */
     public static final int RACE_MAX_PLAYERS = 8;
     /** 경쟁 방 최소 인원 설정값 */
     public static final int RACE_MIN_PLAYERS = 2;
-    /** 이보다 빨리 정상에 닿았다는 RACE_FINISH 는 서버가 믿지 않는다 (ms) */
-    public static final long RACE_MIN_FINISH_MS = 20_000;
-    /** RACE_FINISH 때 마지막 STATE 높이가 정상(RaceMap.finishY)에서 이만큼 안이어야 한다 (m) */
-    public static final double RACE_FINISH_TOLERANCE_M = 3.0;
-    /** 맵마다 남기는 최고 기록 수 (닉네임마다 가장 좋은 기록 하나) */
+    /** 방장이 고를 수 있는 제한 시간 (분). 스테이지 하나가 RACE_STAGE_MS 라 5분 = 1개, 10분 = 2개, 15분 = 3개 */
+    public static final int[] RACE_MINUTES = {5, 10, 15};
+    public static final int RACE_DEFAULT_MINUTES = 10;
+    /** 스테이지 하나 길이 (ms). 서버 --race-stage-seconds 로 바꿀 수 있다(시연·시험용) */
+    public static final long RACE_STAGE_MS = 5 * 60_000;
+    /** 방장이 시작한 뒤 3·2·1 세는 시간 (ms) */
+    public static final long RACE_COUNTDOWN_MS = 4_000;
+    /** 스테이지 사이 쉬는 시간: 스테이지 결과를 보여 주고 다음 맵으로 (ms) */
+    public static final long RACE_BREAK_MS = 8_000;
+    /** 마지막 우승 화면 시간, 끝나면 대기(연습)로 돌아간다 (ms) */
+    public static final long RACE_RESULT_MS = 25_000;
+    /** 점수: 출발 바닥에서 1 m 오를 때마다 이만큼 */
+    public static final int RACE_POINTS_PER_M = 10;
+    /** 제한 시간마다 남기는 최고 총점 수 (닉네임마다 가장 좋은 점수 하나) */
     public static final int RACE_RECORDS_KEEP = 10;
     /** 이 클라이언트·서버가 쓰는 프로토콜 판 (LOGIN 세 번째 값). 2 = 경쟁 모드를 안다 */
     public static final int PROTOCOL_VERSION = 2;

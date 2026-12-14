@@ -127,19 +127,34 @@ public class AutoPilot {
         return this;
     }
 
-    /** 경쟁 모드 맵 (null 이면 스토리 방) — --race 맵 */
-    private mommy.common.RaceMap raceMap;
+    /** 경쟁 모드 제한 시간(분, 0 이면 스토리 방) — --race 분 */
+    private int raceMinutes;
+    /** 방장이면 대기실에 들어가고 이만큼 뒤 판을 시작 (ms, 0 이면 안 함) — --race-go 초 */
+    private int raceGoMs;
+    private boolean raceGoSent;
 
-    /** 경쟁 방을 만들거나(CREATE) 경쟁 방에 들어간다(JOIN) */
-    public AutoPilot race(mommy.common.RaceMap map) {
-        this.raceMap = map;
+    /** 경쟁 방을 만들거나(CREATE) 경쟁 방에 들어간다(JOIN). minutes = 제한 시간, goMs = 방장 자동 시작 */
+    public AutoPilot race(int minutes, int goMs) {
+        this.raceMinutes = minutes;
+        this.raceGoMs = goMs;
         return this;
     }
 
-    /** 경쟁 방에 들어감: 스냅샷·채팅, --auto-climb 이면 체크포인트마다 순간이동해 정상까지 (기록 확인용) */
+    /** 경쟁 방에 들어감: 스냅샷·채팅, --auto-climb 이면 체크포인트마다 순간이동 (점수 확인용) */
     void onRaceStart() {
         gameStarted = true;
         onClimbStart();
+    }
+
+    /** 경쟁 단계가 바뀜: 스냅샷, 방장이면 대기실에서 자동 시작, 스테이지마다 다시 자동 등반 */
+    void onRacePhase(mommy.common.Protocol.RacePhaseInfo ph) {
+        String tag = "race_" + ph.phase().name().toLowerCase() + (ph.stage() + 1);
+        later(ph.phase() == mommy.common.Protocol.RacePhase.RESULT ? 2500 : 1500, () -> snapshot(tag));
+        if (ph.phase() == mommy.common.Protocol.RacePhase.WAIT && raceGoMs > 0 && !raceGoSent) {
+            raceGoSent = true;
+            later(raceGoMs, () -> c.startRaceMatch());
+        }
+        if (ph.phase() == mommy.common.Protocol.RacePhase.PLAY && autoClimb) later(500, this::onClimbStart);
     }
 
     /** 첫 등반이 시작되면 이 채팅을 한 번 보낸다 (null 이면 안 함) */
@@ -177,7 +192,7 @@ public class AutoPilot {
     void onLobby() {
         later(300, () -> snapshot("lobby"));
         if (mode == Mode.CREATE) {
-            if (raceMap != null) later(500, () -> c.createRaceRoom(roomName, "", raceMap, GameConfig.RACE_MAX_PLAYERS));
+            if (raceMinutes > 0) later(500, () -> c.createRaceRoom(roomName, "", raceMinutes, GameConfig.RACE_MAX_PLAYERS));
             else later(500, () -> c.createRoom(roomName));
         }
         // JOIN 은 LOGIN 직후 서버가 보내 주는 ROOM_LIST 를 보고 onRoomList 에서 처리한다
@@ -186,7 +201,7 @@ public class AutoPilot {
     void onRoomList(List<RoomSummary> rooms) {
         if (mode != Mode.JOIN || joinRequested) return;
         for (RoomSummary r : rooms) {
-            if (raceMap != null && !r.race()) continue;
+            if (raceMinutes > 0 && !r.race()) continue;
             if (r.joinable() && (roomName == null || roomName.isBlank() || r.name().equals(roomName))) {
                 joinRequested = true;
                 log("방 입장 시도: " + r.roomId() + " " + r.name());

@@ -259,12 +259,10 @@ class ServerConnectionTest {
     @Test
     void raceMessagesAndEveryRacersStateArrive() throws Exception {
         FakeServer server = connectToFakeServer();
-        net.createRaceRoom("빨리", "", mommy.common.RaceMap.PIZZERIA, 6);
-        assertEquals("ROOM_CREATE|빨리||RACE|PIZZERIA|6", server.next());
-        net.sendRaceFinish();
-        net.sendRaceRestart();
-        assertEquals(Protocol.raceFinish(), server.next());
-        assertEquals(Protocol.raceRestart(), server.next());
+        net.createRaceRoom("빨리", "", 15, 6);
+        assertEquals("ROOM_CREATE|빨리||RACE|15|6", server.next());
+        net.sendRaceGo();
+        assertEquals(Protocol.raceGo(), server.next());
 
         server.send(Protocol.relayState(2, new PlayerState(1, 2, 0, 0, 1, 0, 0)));
         server.send(Protocol.relayState(3, new PlayerState(5, 6, 0, 0, 1, 0, 0)));
@@ -278,9 +276,19 @@ class ServerConnectionTest {
         assertEquals(1, racers.get(2).x(), 1e-3);
         assertEquals(6, racers.get(3).y(), 1e-3);
 
-        server.send(Protocol.raceFinished(3, "셋", 65_430, 2, true));
+        server.send(Protocol.racePhase(new Protocol.RacePhaseInfo(Protocol.RacePhase.BREAK, 0, 3,
+                mommy.common.RaceMap.TOWER, 7_500, 3, mommy.common.RaceMap.CLIFF)));
         ev = recorder.next();
-        assertEquals("RACE_FINISH 3 셋 65430 2 true", ev.text());
+        assertEquals("RACE_PHASE BREAK 0/3 TOWER 7500 3 CLIFF", ev.text());
+        assertTrue(ev.onEdt());
+        server.send(Protocol.racePlayers(List.of(
+                new Protocol.RacePlayer(2, "둘", mommy.common.Role.DAD, 120, List.of(120)),
+                new Protocol.RacePlayer(3, "셋", mommy.common.Role.MOM, 0, List.of()),
+                new Protocol.RacePlayer(4, "넷", mommy.common.Role.MOM, 30, List.of(-1, 30)))));
+        ev = recorder.next();
+        assertEquals("RACE_PLAYERS 둘=120[120] 셋=0[] 넷=30[-1, 30]", ev.text());
+        server.send(Protocol.raceRecords(15, List.of(new Protocol.RaceRecord("셋", 900))));
+        assertEquals("RACE_RECORDS 15 셋=900", recorder.next().text());
 
         net.removeRacer(2);
         assertEquals(java.util.Set.of(3), net.sampleRacers(System.nanoTime()).keySet());
@@ -635,8 +643,23 @@ class ServerConnectionTest {
         }
 
         @Override
-        public void onRaceFinish(int playerId, String nickname, long ms, int rank, boolean personalBest) {
-            add("RACE_FINISH " + playerId + " " + nickname + " " + ms + " " + rank + " " + personalBest);
+        public void onRacePhase(Protocol.RacePhaseInfo p) {
+            add("RACE_PHASE " + p.phase() + " " + p.stage() + "/" + p.stageCount() + " " + p.map() + " "
+                    + p.remainingMs() + " " + p.ownerId() + " " + p.nextMap());
+        }
+
+        @Override
+        public void onRacePlayers(List<Protocol.RacePlayer> players) {
+            StringBuilder sb = new StringBuilder("RACE_PLAYERS");
+            for (Protocol.RacePlayer p : players) sb.append(' ').append(p.nickname()).append('=').append(p.total()).append(p.stages());
+            add(sb.toString());
+        }
+
+        @Override
+        public void onRaceRecords(int minutes, List<Protocol.RaceRecord> records) {
+            StringBuilder sb = new StringBuilder("RACE_RECORDS " + minutes);
+            for (Protocol.RaceRecord r : records) sb.append(' ').append(r.nickname()).append('=').append(r.points());
+            add(sb.toString());
         }
 
         @Override

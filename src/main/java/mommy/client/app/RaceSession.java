@@ -1,6 +1,7 @@
 package mommy.client.app;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongFunction;
@@ -8,14 +9,15 @@ import java.util.function.LongFunction;
 import mommy.client.api.RaceView;
 import mommy.common.PlayerState;
 import mommy.common.Protocol;
+import mommy.common.Protocol.RacePhase;
 import mommy.common.RaceMap;
 import mommy.common.Role;
 
 /**
  * 경쟁 방 하나에 들어가 있는 동안의 내 쪽 상태 (RACE_START 부터 나갈 때까지).
- * 컨트롤러(EDT)가 서버 메시지로 바꾸고, 등반 화면(EDT)과 게임 루프 스레드(정상 도착)가 읽는다 → 값은 모두 volatile·불변 목록.
+ * 컨트롤러(EDT)가 서버 메시지로 바꾸고, 등반 화면(EDT)과 게임 루프 스레드(장애물 시간)가 읽는다 → 값은 모두 volatile·불변 목록.
  *
- * 시간은 System.nanoTime 으로 잰다. 화면에 보여 주는 시간은 내 쪽 시계이고, 기록은 서버가 잰 시간(RACE_FINISH)으로 남는다.
+ * 남은 시간은 RACE_PHASE 를 받은 시각(nanoTime)부터 빼서 센다(서버 시계와 몇십 ms 다를 수 있음).
  *
  * 담당: 팀장(경쟁 모드)
  */
@@ -28,25 +30,24 @@ final class RaceSession implements RaceView {
 
     private volatile List<Protocol.RacePlayer> players = List.of();
     private volatile List<Protocol.RaceRecord> records = List.of();
-    private volatile long startedNanos;
-    /** 내 쪽에서 정상에 닿은 시각 (nanoTime), 아직이면 0 */
-    private volatile long finishedNanos;
-    /** 정상에 닿은 화면 시각 (ms), 아직이면 -1 */
-    private volatile long finishedAtMs = -1;
-    private volatile long finishMs = -1;
-    private volatile int finishRank = -1;
-    private volatile boolean finishPb;
-    private volatile boolean finishRejected;
+    private volatile Protocol.RacePhaseInfo phase;
+    private volatile long phaseAtNanos;
 
     RaceSession(int myId, Protocol.RaceStart start, LongFunction<Map<Integer, PlayerState>> sampler) {
         this.myId = myId;
         this.start = start;
         this.sampler = sampler;
-        this.startedNanos = System.nanoTime();
+        this.phase = new Protocol.RacePhaseInfo(RacePhase.WAIT, 0, Math.max(1, start.minutes() / 5), RaceMap.CLIFF, 0,
+                myId, null);
+        this.phaseAtNanos = System.nanoTime();
     }
 
     Protocol.RaceStart start() {
         return start;
+    }
+
+    Protocol.RacePhaseInfo phaseInfo() {
+        return phase;
     }
 
     // ---------------- 컨트롤러가 바꿈 ----------------
@@ -59,50 +60,25 @@ final class RaceSession implements RaceView {
         records = List.copyOf(list);
     }
 
-    /** R: 처음부터 다시 (시간 0) */
-    void restart() {
-        startedNanos = System.nanoTime();
-        finishedNanos = 0;
-        finishedAtMs = -1;
-        finishMs = -1;
-        finishRank = -1;
-        finishPb = false;
-        finishRejected = false;
-    }
-
-    /** 서버가 이번 정상 도착을 인정하지 않음 */
-    void rejectFinish() {
-        finishRejected = true;
-    }
-
-    @Override
-    public boolean myFinishRejected() {
-        return finishRejected;
-    }
-
-    /** 내 쪽에서 정상에 닿음 (게임 루프 스레드). 이번 도전에서 처음이면 true */
-    synchronized boolean markFinished() {
-        if (finishedNanos != 0) return false;
-        finishedNanos = System.nanoTime();
-        finishedAtMs = System.currentTimeMillis();
-        return true;
-    }
-
-    /** 서버가 내 기록을 확인함 (RACE_FINISH 가 나에게) */
-    void confirmFinish(long ms, int rank, boolean pb) {
-        if (finishedNanos == 0) { // 내 쪽보다 서버가 먼저 (보통은 없음)
-            finishedNanos = System.nanoTime();
-            finishedAtMs = System.currentTimeMillis();
-        }
-        finishMs = ms;
-        finishRank = rank;
-        finishPb = pb;
+    void setPhase(Protocol.RacePhaseInfo p) {
+        phase = p;
+        phaseAtNanos = System.nanoTime();
     }
 
     /** 방 안 사람 닉네임 (모르면 "누군가") */
     String nicknameOf(int playerId) {
         for (Protocol.RacePlayer p : players) if (p.playerId() == playerId) return p.nickname();
         return "누군가";
+    }
+
+    /**
+     * 장애물 시계 (ms). 모두가 같은 장애물을 보도록 "단계가 끝날 때까지 남은 시간"으로 센다:
+     * 진행 중에는 큰 수 − 남은 시간(모두 같은 값), 대기 중에는 받은 뒤 지난 시간.
+     */
+    long hazardClockMs() {
+        Protocol.RacePhaseInfo p = phase;
+        if (p.phase() == RacePhase.WAIT) return phaseAgeMs();
+        return 100_000_000L - remainingMs();
     }
 
     // ---------------- RaceView (화면이 매 프레임 읽음) ----------------
@@ -114,8 +90,25 @@ final class RaceSession implements RaceView {
         for (Protocol.RacePlayer p : players) {
             if (p.playerId() == myId) continue;
             out.add(new Racer(p.playerId(), p.nickname(), p.look() != null ? p.look() : Role.MOM,
-                    states.get(p.playerId()), p.bestMs(), p.finishes()));
+                    states.get(p.playerId()), p.total(), p.stages()));
         }
+        return out;
+    }
+
+    @Override
+    public List<Standing> standings(PlayerState me) {
+        Protocol.RacePhaseInfo ph = phase;
+        boolean live = ph.phase() == RacePhase.PLAY;
+        RaceMap map = ph.map();
+        Map<Integer, PlayerState> states = live ? sampler.apply(System.nanoTime()) : Map.of();
+        List<Standing> out = new ArrayList<>();
+        for (Protocol.RacePlayer p : players) {
+            boolean mine = p.playerId() == myId;
+            PlayerState s = mine ? me : states.get(p.playerId());
+            int cur = live && s != null ? map.points(s.y()) : 0;
+            out.add(new Standing(p.playerId(), p.nickname(), p.look(), mine, cur, p.total(), p.stages()));
+        }
+        out.sort(Comparator.comparingInt(Standing::live).reversed().thenComparing(Standing::nickname));
         return out;
     }
 
@@ -130,8 +123,8 @@ final class RaceSession implements RaceView {
     }
 
     @Override
-    public RaceMap map() {
-        return start.map();
+    public int minutes() {
+        return start.minutes();
     }
 
     @Override
@@ -145,40 +138,50 @@ final class RaceSession implements RaceView {
     }
 
     @Override
-    public long myElapsedMs() {
-        long end = finishedNanos != 0 ? finishedNanos : System.nanoTime();
-        return Math.max(0, (end - startedNanos) / 1_000_000);
+    public RacePhase phase() {
+        return phase.phase();
     }
 
     @Override
-    public boolean myFinished() {
-        return finishedNanos != 0;
+    public int stage() {
+        return phase.stage();
     }
 
     @Override
-    public long myFinishMs() {
-        return finishMs;
+    public int stageCount() {
+        return phase.stageCount();
     }
 
     @Override
-    public int myFinishRank() {
-        return finishRank;
+    public RaceMap map() {
+        return phase.map();
     }
 
     @Override
-    public boolean myFinishPersonalBest() {
-        return finishPb;
+    public RaceMap nextMap() {
+        return phase.nextMap();
     }
 
     @Override
-    public long myFinishedAt() {
-        return finishedAtMs;
+    public long remainingMs() {
+        Protocol.RacePhaseInfo p = phase;
+        if (p.phase() == RacePhase.WAIT) return 0;
+        return Math.max(0, p.remainingMs() - phaseAgeMs());
     }
 
     @Override
-    public long myBestMs() {
-        for (Protocol.RacePlayer p : players) if (p.playerId() == myId) return p.bestMs();
-        return -1;
+    public long phaseAgeMs() {
+        return Math.max(0, (System.nanoTime() - phaseAtNanos) / 1_000_000);
+    }
+
+    @Override
+    public boolean amOwner() {
+        return phase.ownerId() == myId;
+    }
+
+    @Override
+    public String ownerName() {
+        return nicknameOf(phase.ownerId());
     }
 
     @Override

@@ -178,13 +178,9 @@ public class UserService extends Thread {
             case Protocol.FALL_OUT -> onFallOut(m);
             // 대개편: 정상의 큰 망치 (흐름 팀), 3D 탈출 (3D 팀 메시지, 이름은 명세 3장)
             case Protocol.HAMMER_PICK, Protocol.HAMMER_DROP, Protocol.POT_HIT -> onSummit(m);
-            case Protocol.RACE_FINISH -> {
+            case Protocol.RACE_GO -> {
                 RaceRoom rr = race;
-                if (rr != null) rr.finish(this);
-            }
-            case Protocol.RACE_RESTART -> {
-                RaceRoom rr = race;
-                if (rr != null) rr.restart(this);
+                if (rr != null) rr.go(this);
             }
             case "FSTATE", "KEY_PICK", "DOOR_OPEN", "FSWING" -> onEscape(m);
             default -> sendError(Protocol.ERR_BAD_REQUEST, "모르는 명령: " + cmd);
@@ -227,16 +223,20 @@ public class UserService extends Thread {
         }
         String password = Protocol.cleanPassword(m.argOr(1, ""));
         if (Protocol.MODE_RACE.equalsIgnoreCase(m.argOr(2, "").trim())) {
-            // 경쟁 방: ROOM_CREATE|이름|비번|RACE|맵|최대인원
-            mommy.common.RaceMap map = mommy.common.RaceMap.parse(m.argOr(3, ""));
-            if (map == null) map = mommy.common.RaceMap.CLIFF;
+            // 경쟁 방: ROOM_CREATE|이름|비번|RACE|제한시간(분)|최대인원
+            int minutes;
+            try {
+                minutes = Integer.parseInt(m.argOr(3, String.valueOf(GameConfig.RACE_DEFAULT_MINUTES)).trim());
+            } catch (NumberFormatException e) {
+                minutes = GameConfig.RACE_DEFAULT_MINUTES;
+            }
             int max;
             try {
                 max = Integer.parseInt(m.argOr(4, String.valueOf(GameConfig.RACE_MAX_PLAYERS)).trim());
             } catch (NumberFormatException e) {
                 max = GameConfig.RACE_MAX_PLAYERS;
             }
-            race = server.createRace(this, name, password, map, max);
+            race = server.createRace(this, name, password, minutes, max);
         } else {
             room = server.createRoom(this, name, password);
         }

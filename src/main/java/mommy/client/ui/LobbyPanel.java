@@ -57,11 +57,11 @@ public class LobbyPanel extends JPanel {
     // ---- 방 종류 (스토리 2인 / 경쟁 최대 8명) ----
     private final DarkButton storyModeButton = new DarkButton("스토리 · 2인", 15);
     private final DarkButton raceModeButton = new DarkButton("경쟁 · 최대 8명", 15);
-    private final DarkButton mapButton = new DarkButton("", 15);
+    private final DarkButton timeButton = new DarkButton("", 15);
     private final DarkButton maxButton = new DarkButton("", 15);
     /** 지금 고른 방 종류 */
     private boolean raceMode;
-    private mommy.common.RaceMap raceMap = mommy.common.RaceMap.CLIFF;
+    private int raceMinutes = GameConfig.RACE_DEFAULT_MINUTES;
     private int raceMax = GameConfig.RACE_MAX_PLAYERS;
     private final ScreenArt.Cover background = new ScreenArt.Cover("lobby", 0.25, 0.45f);
 
@@ -147,15 +147,17 @@ public class LobbyPanel extends JPanel {
         add(roomNameField);
         add(createPwField);
         add(createButton);
-        for (DarkButton b : new DarkButton[] {storyModeButton, raceModeButton, mapButton, maxButton}) {
+        for (DarkButton b : new DarkButton[] {storyModeButton, raceModeButton, timeButton, maxButton}) {
             b.setForeground(ScreenArt.BONE);
             add(b);
         }
         storyModeButton.addActionListener(e -> setRaceMode(false));
         raceModeButton.addActionListener(e -> setRaceMode(true));
-        mapButton.addActionListener(e -> {
-            mommy.common.RaceMap[] all = mommy.common.RaceMap.values();
-            raceMap = all[(raceMap.ordinal() + 1) % all.length];
+        timeButton.addActionListener(e -> {
+            int[] all = GameConfig.RACE_MINUTES;
+            int k = 0;
+            for (int i = 0; i < all.length; i++) if (all[i] == raceMinutes) k = i;
+            raceMinutes = all[(k + 1) % all.length];
             updateModeButtons();
         });
         maxButton.addActionListener(e -> {
@@ -218,9 +220,9 @@ public class LobbyPanel extends JPanel {
         storyModeButton.setBounds(sideX + pad, fy - 6, half, 40);
         raceModeButton.setBounds(sideX + pad + half + 10, fy - 6, half, 40);
         int oy = fy + 42;
-        mapButton.setBounds(sideX + pad, oy, half, 38);
+        timeButton.setBounds(sideX + pad, oy, half, 38);
         maxButton.setBounds(sideX + pad + half + 10, oy, half, 38);
-        mapButton.setVisible(raceMode);
+        timeButton.setVisible(raceMode);
         maxButton.setVisible(raceMode);
         int ry = raceMode ? oy + 46 : fy + 42;
         roomNameField.setBounds(sideX + pad, ry, sideW - pad * 2, 44);
@@ -273,11 +275,9 @@ public class LobbyPanel extends JPanel {
         g.setColor(new Color(ScreenArt.FRAME.getRed(), ScreenArt.FRAME.getGreen(), ScreenArt.FRAME.getBlue(), 120));
         g.draw(new Line2D.Double(sideX + 12, ty - 18, sideX + sideW - 12, ty - 18));
         String[] tips = raceMode ? new String[] {
-                "경쟁: 들어가자마자 맨 아래에서 출발해요.",
-                "정상에 제일 빨리 닿으면 기록이 남아요.",
-                "하고 있는 방에도 중간에 들어갈 수 있어요.",
-                "망치로 남의 항아리를 밀어낼 수 있어요.",
-                "[R] 처음부터 · [Tab] 순위 · [Enter] 채팅"} : new String[] {
+                "끝날 때 높이가 점수 · 5분마다 새 맵!",
+                "총점 1등이 우승, 방장이 [G] 로 시작해요.",
+                "벽돌·나무통·쇠공, 남의 망치를 조심하세요."} : new String[] {
                 "방을 두 번 누르면 바로 들어가요.",
                 "한 방에 두 사람: 엄마와 아빠.",
                 "꽉 찼거나 게임 중인 방은 못 들어가요.",
@@ -287,7 +287,7 @@ public class LobbyPanel extends JPanel {
         g.setFont(tipFont);
         fm = g.getFontMetrics();
         for (int i = 0; i < tips.length; i++) {
-            int y = ty + 8 + i * 26;
+            int y = ty + 8 + i * (raceMode ? 23 : 26);
             if (y > sideY + sideH - 14) break;
             g.setColor(i == tips.length - 1 ? new Color(0xc0565e) : ScreenArt.FRAME);
             g.fillOval(sideX + pad, y - 9, 6, 6);
@@ -358,7 +358,7 @@ public class LobbyPanel extends JPanel {
         String pw = createPwField.getText().trim();
         if (pw.length() > GameConfig.ROOM_PASSWORD_MAX) pw = pw.substring(0, GameConfig.ROOM_PASSWORD_MAX);
         // 이름이 비어 있으면 컨트롤러가 "닉네임의 방" 으로 만든다
-        if (raceMode) actions.createRaceRoom(name, pw, raceMap, raceMax);
+        if (raceMode) actions.createRaceRoom(name, pw, raceMinutes, raceMax);
         else if (pw.isEmpty()) actions.createRoom(name);
         else actions.createRoom(name, pw);
         roomNameField.setText("");
@@ -376,9 +376,9 @@ public class LobbyPanel extends JPanel {
     private void updateModeButtons() {
         storyModeButton.setBaseFill(raceMode ? new Color(0x2a201c) : ScreenArt.ROSE);
         raceModeButton.setBaseFill(raceMode ? ScreenArt.ROSE : new Color(0x2a201c));
-        mapButton.setBaseFill(new Color(0x3a2a24));
+        timeButton.setBaseFill(new Color(0x3a2a24));
         maxButton.setBaseFill(new Color(0x3a2a24));
-        mapButton.setText("맵: " + raceMap.label());
+        timeButton.setText("시간: " + raceMinutes + "분 (" + Math.max(1, raceMinutes / 5) + "스테이지)");
         maxButton.setText("인원: 최대 " + raceMax + "명");
         createButton.setText(raceMode ? "경쟁 방 만들기" : "방 만들기");
         repaint();
@@ -390,8 +390,8 @@ public class LobbyPanel extends JPanel {
     }
 
     /** 테스트용 */
-    void setRaceOptions(mommy.common.RaceMap map, int max) {
-        raceMap = map;
+    void setRaceOptions(int minutes, int max) {
+        raceMinutes = minutes;
         raceMax = max;
         updateModeButtons();
     }
@@ -429,7 +429,7 @@ public class LobbyPanel extends JPanel {
     static String statusText(RoomSummary r) {
         if (r.race()) {
             if (r.playerCount() >= r.maxPlayers()) return "꽉 참";
-            return r.playing() ? "경쟁 중 · 입장" : "경쟁 · 입장";
+            return r.playing() ? "경쟁 중 · 입장" : "대기 중 · 입장";
         }
         if (r.playing()) return "게임 중";
         if (r.playerCount() >= GameConfig.MAX_PLAYERS) return "꽉 참";
@@ -466,7 +466,7 @@ public class LobbyPanel extends JPanel {
             RoomSummary r = rooms.get(row);
             return switch (col) {
                 case 0 -> "#" + r.roomId();
-                case 1 -> r.race() ? "[경쟁 · " + (r.raceMap() != null ? r.raceMap().label() : "?") + "] " + r.name() : r.name();
+                case 1 -> r.race() ? "[경쟁 · " + r.raceMinutes() + "분] " + r.name() : r.name();
                 case 2 -> r.playerCount() + "/" + r.maxPlayers();
                 default -> statusText(r);
             };

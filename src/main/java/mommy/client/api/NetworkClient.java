@@ -159,16 +159,12 @@ public interface NetworkClient {
     }
 
     // ===== 경쟁 모드 (RACE) =====
-    /** ROOM_CREATE|이름|비번|RACE|맵|최대인원 */
-    default void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+    /** ROOM_CREATE|이름|비번|RACE|제한시간(분)|최대인원 */
+    default void createRaceRoom(String roomName, String password, int minutes, int maxPlayers) {
     }
 
-    /** RACE_FINISH (정상 도착) */
-    default void sendRaceFinish() {
-    }
-
-    /** RACE_RESTART (맨 아래에서 다시) */
-    default void sendRaceRestart() {
+    /** RACE_GO (방장: 판 시작) */
+    default void sendRaceGo() {
     }
 
     /** 경쟁 방 다른 사람들의 지금 모습 (playerId → 보간한 상태). STATE 는 보간 버퍼로만 간다 */
@@ -176,7 +172,7 @@ public interface NetworkClient {
         return java.util.Map.of();
     }
 
-    /** 경쟁 방 보간 버퍼 비우기 (나갈 때) */
+    /** 경쟁 방 보간 버퍼 비우기 (나갈 때, 맵이 바뀔 때) */
     default void clearRacers() {
     }
 

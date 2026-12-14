@@ -192,22 +192,37 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     @Override
-    public void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+    public void createRaceRoom(String roomName, String password, int minutes, int maxPlayers) {
         String pw = Protocol.cleanPassword(password);
-        uiLog("경쟁 방 만들기 " + roomName + " " + map + " 최대 " + maxPlayers + (pw.isEmpty() ? "" : " (비밀번호)"));
+        uiLog("경쟁 방 만들기 " + roomName + " " + minutes + "분 최대 " + maxPlayers + (pw.isEmpty() ? "" : " (비밀번호)"));
         String name = (roomName == null || roomName.isBlank()) ? myNickname + "의 경쟁" : roomName;
-        net.createRaceRoom(name, pw, map, maxPlayers);
+        net.createRaceRoom(name, pw, minutes, maxPlayers);
     }
 
     @Override
     public void restartRace() {
         RaceSession r = race;
-        if (r == null) return;
-        uiLog("경쟁 처음부터");
-        r.restart();
-        net.sendRaceRestart();
+        if (r == null || raceFrozen(r.phase())) return;
+        uiLog("경쟁 맨 아래에서 다시");
         game.restartRace();
         ui.playGameSound("swing", 0.6);
+    }
+
+    @Override
+    public void startRaceMatch() {
+        RaceSession r = race;
+        if (r == null || r.phase() != Protocol.RacePhase.WAIT) return;
+        if (!r.amOwner()) {
+            ui.showRaceLine("방장(" + r.ownerName() + ")만 시작할 수 있어요");
+            return;
+        }
+        uiLog("경쟁 판 시작 요청");
+        net.sendRaceGo();
+    }
+
+    /** 3·2·1, 쉬는 시간, 우승 화면 동안은 멈춰 있는다 */
+    private static boolean raceFrozen(Protocol.RacePhase p) {
+        return p == Protocol.RacePhase.COUNTDOWN || p == Protocol.RacePhase.BREAK || p == Protocol.RacePhase.RESULT;
     }
 
     @Override
@@ -504,7 +519,7 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     // ---------------- 경쟁 모드 (RACE) ----------------
 
-    /** RACE_START: 경쟁 방에 들어감 → 바로 맨 아래에서 출발 (컷신·3D 없음) */
+    /** RACE_START: 경쟁 방에 들어감. 맵은 곧 오는 RACE_PHASE 를 보고 세운다 */
     @Override
     public void onRaceStart(Protocol.RaceStart start) {
         if (start == null) return;
@@ -513,18 +528,68 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         opponent = null;
         myRole = start.look() != null ? start.look() : Role.MOM;
         net.clearRacers();
-        RaceSession r = new RaceSession(myId, start, net::sampleRacers);
-        race = r;
+        race = new RaceSession(myId, start, net::sampleRacers);
+        raceShownMap = null;
         inGame = true;
         climbing = true;
-        game.setRace(mommy.client.game.GameMaps.race(start.map()), start.slot());
+    }
+
+    /** 지금 등반 화면에 세운 경쟁 맵 (null = 아직) */
+    private mommy.common.RaceMap raceShownMap;
+
+    /**
+     * RACE_PHASE: 대기 → 3·2·1 → 스테이지 → 쉬는 시간 → … → 우승 화면 → 대기.
+     * 3·2·1 이 시작될 때, 맵이 바뀔 때, 우승 화면에서 대기로 돌아올 때 그 맵 맨 아래에서 다시 선다.
+     */
+    @Override
+    public void onRacePhase(Protocol.RacePhaseInfo ph) {
+        RaceSession r = race;
+        if (r == null || ph == null) return;
+        Protocol.RacePhase before = raceShownMap == null ? null : r.phase();
+        r.setPhase(ph);
+        boolean first = raceShownMap == null;
+        boolean reset = first || ph.map() != raceShownMap
+                || ph.phase() == Protocol.RacePhase.COUNTDOWN
+                || (ph.phase() == Protocol.RacePhase.WAIT && before == Protocol.RacePhase.RESULT);
+        if (reset) enterRaceMap(r, ph.map());
+        if (raceFrozen(ph.phase())) game.pause();
+        else game.resume();
+        if (first) {
+            ui.showRaceLine("'" + r.roomName() + "' 경쟁 방 · " + r.minutes() + "분 · 스테이지마다 맵이 바뀌어요");
+            if (ph.phase() == Protocol.RacePhase.WAIT) {
+                ui.showRaceLine(r.amOwner() ? "모두 모이면 [G] 로 시작하세요 (그동안 연습)" : "방장이 시작할 때까지 연습하세요");
+            }
+            if (auto != null) auto.onRaceStart();
+        } else if (ph.phase() != before) {
+            String stage = "스테이지 " + (ph.stage() + 1) + "/" + ph.stageCount();
+            switch (ph.phase()) {
+                case COUNTDOWN -> ui.showRaceLine("판 시작! " + ph.stageCount() + "스테이지 · 끝날 때 높이가 점수");
+                case PLAY -> {
+                    ui.showRaceLine(stage + " · " + ph.map().label() + " · "
+                            + mommy.client.game.RaceHazards.describe(ph.map()));
+                    ui.playGameSound("gate_open", 1.0);
+                }
+                case BREAK -> ui.showRaceLine(stage + " 끝!" + (ph.nextMap() != null ? " 다음 맵: " + ph.nextMap().label() : ""));
+                case RESULT -> ui.playGameSound("gate_open", 1.0);
+                case WAIT -> ui.showRaceLine("다시 대기실 · " + (r.amOwner() ? "[G] 로 새 판 시작" : "방장이 새 판을 시작할 때까지 연습"));
+            }
+        }
+        if (auto != null) auto.onRacePhase(ph);
+    }
+
+    /** 경쟁 맵을 (다시) 세우고 맨 아래에서 출발 */
+    private void enterRaceMap(RaceSession r, mommy.common.RaceMap map) {
+        net.stopStateStream();
+        game.shutdown();
+        net.clearRacers();
+        raceShownMap = map;
+        game.setRace(mommy.client.game.GameMaps.race(map), r.start().slot());
         game.setPushSource(() -> net.sampleRacers(System.nanoTime()));
+        game.setHazards(map, r::hazardClockMs);
         game.setup(myRole);
         ui.showRace(game, r, myNickname, myRole);
         game.resume();
         net.startStateStream(game::getLocalState);
-        ui.showRaceLine("'" + start.roomName() + "' 경쟁에 들어왔습니다 · " + start.map().label() + " · 정상까지 달려라!");
-        if (auto != null) auto.onRaceStart();
     }
 
     @Override
@@ -541,24 +606,9 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     }
 
     @Override
-    public void onRaceFinish(int playerId, String nickname, long ms, int rank, boolean personalBest) {
+    public void onRaceRecords(int minutes, List<Protocol.RaceRecord> records) {
         RaceSession r = race;
-        if (r == null) return;
-        String time = Protocol.formatRaceTime(ms);
-        String tail = rank > 0 ? " · 최고 기록 " + rank + "위" : personalBest ? " · 개인 최고" : "";
-        if (playerId == myId) {
-            r.confirmFinish(ms, rank, personalBest);
-            ui.showRaceLine("내가 정상 도착! " + time + tail);
-        } else {
-            ui.showRaceLine(nickname + "님 정상 도착! " + time + tail);
-            ui.playGameSound("btn_release", 0.6);
-        }
-    }
-
-    @Override
-    public void onRaceRecords(mommy.common.RaceMap map, List<Protocol.RaceRecord> records) {
-        RaceSession r = race;
-        if (r != null && (map == null || map == r.map())) r.setRecords(records);
+        if (r != null && minutes == r.minutes()) r.setRecords(records);
     }
 
     /** 테스트용 */
@@ -645,8 +695,6 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
 
     @Override
     public void onError(String code, String description) {
-        RaceSession r = race;
-        if (r != null && Protocol.ERR_RACE_FINISH.equals(code)) r.rejectFinish();
         ui.showError(description + " (" + code + ")");
         if (auto != null) auto.onError(code);
     }
@@ -803,11 +851,8 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
     @Override
     public void onCheckpointReached(int index) {
         RaceSession r = race;
-        if (r != null) { // 경쟁: 체크포인트는 서버에 알리지 않고, 정상만 RACE_FINISH
-            if (index == GameConfig.SUMMIT_INDEX && r.markFinished()) {
-                net.sendRaceFinish();
-                ui.playGameSound("gate_open", 1.0);
-            }
+        if (r != null) { // 경쟁: 체크포인트는 서버에 알리지 않는다 (점수는 스테이지가 끝날 때 높이)
+            if (index == GameConfig.SUMMIT_INDEX) ui.playGameSound("gate_open", 1.0);
             return;
         }
         net.reachCheckpoint(index); // 송신 메서드는 스레드 안전
@@ -856,9 +901,11 @@ public class ClientController implements UserActions, NetEventListener, ClimbLis
         game.shutdown();
         if (race != null) { // 경쟁 모드 정리 → 다음 판은 스토리 맵
             race = null;
+            raceShownMap = null;
             net.clearRacers();
         }
         game.setRace(null, 0);
+        game.setHazards(null, null);
         game.setPushSource(null);
     }
 

@@ -22,7 +22,8 @@ import mommy.common.Role;
 import mommy.common.RoomSummary;
 
 /**
- * 경쟁 모드 (RACE): 최대 8명, 하는 중에 들어오고 나가기, STATE 중계, 정상 도착 기록.
+ * 경쟁 모드 (RACE): 최대 8명, 하는 중에 들어오고 나가기, STATE 중계,
+ * 제한 시간·스테이지(끝날 때 높이 점수)·우승·역대 최고 총점.
  *
  * 담당: 서버팀(경쟁 모드)
  */
@@ -31,15 +32,16 @@ class RaceTest extends ServerTestBase {
     @TempDir
     Path tmp;
 
-    /** a 가 경쟁 방을 만들고 RACE_START·RACE_RECORDS·RACE_PLAYERS 를 받을 때까지. 방 번호를 돌려준다 */
-    private int createRace(TestClient a, RaceMap map, int max) throws Exception {
-        a.send(Protocol.roomCreateRace("오르기 대회", "", map, max));
+    /** a 가 경쟁 방을 만들고 RACE_START·RACE_PHASE·RACE_RECORDS·RACE_PLAYERS 를 받을 때까지. 방 번호를 돌려준다 */
+    private int createRace(TestClient a, int minutes, int max) throws Exception {
+        a.send(Protocol.roomCreateRace("오르기 대회", "", minutes, max));
         Message start = a.waitFor(Protocol.RACE_START);
         Protocol.RaceStart rs = Protocol.parseRaceStart(start);
-        assertEquals(map, rs.map());
+        assertEquals(minutes, rs.minutes());
         assertEquals(max, rs.maxPlayers());
         assertEquals(0, rs.slot());
         assertEquals(Role.MOM, rs.look());
+        a.waitFor(Protocol.RACE_PHASE);
         a.waitFor(Protocol.RACE_RECORDS);
         a.waitFor(Protocol.RACE_PLAYERS);
         return rs.roomId();
@@ -50,19 +52,19 @@ class RaceTest extends ServerTestBase {
     }
 
     @Test
-    void raceRoomShowsInLobbyWithModeMapAndMax() throws Exception {
+    void raceRoomShowsInLobbyWithModeMinutesAndMax() throws Exception {
         TestClient a = login("허윤");
         TestClient lobby = login("구경꾼");
-        int id = createRace(a, RaceMap.PIZZERIA, 6);
+        int id = createRace(a, 15, 6);
         Message list = lobby.waitFor(Protocol.ROOM_LIST, m -> m.intArg(0) == 1);
         RoomSummary s = Protocol.parseRoomList(list).get(0);
         assertEquals(id, s.roomId());
         assertTrue(s.race());
-        assertEquals(RaceMap.PIZZERIA, s.raceMap());
+        assertEquals(15, s.raceMinutes());
         assertEquals(6, s.maxPlayers());
         assertEquals(1, s.playerCount());
-        assertTrue(s.playing(), "오르는 중");
-        assertTrue(s.joinable(), "하는 중이어도 자리가 있으면 들어갈 수 있다");
+        assertFalse(s.playing(), "방장이 시작하기 전 = 대기 중");
+        assertTrue(s.joinable());
 
         // 예전 클라이언트(앞 5칸만 읽음)도 목록을 그대로 읽는다
         int n = list.intArg(0);
@@ -75,7 +77,7 @@ class RaceTest extends ServerTestBase {
         TestClient a = login("허윤");
         TestClient b = login("이성수");
         TestClient c = login("셋째");
-        int id = createRace(a, RaceMap.CLIFF, 8);
+        int id = createRace(a, 10, 8);
 
         // a 가 오르는 중에 b 가 들어옴
         a.send(Protocol.state(new PlayerState(5, 12, 0, 1, 1.5, 0, 0)));
@@ -126,7 +128,7 @@ class RaceTest extends ServerTestBase {
     @Test
     void fullRoomWrongPasswordAndOldClientsAreRefused() throws Exception {
         TestClient a = login("허윤");
-        a.send(Protocol.roomCreateRace("둘만", "1234", RaceMap.CLIFF, 2));
+        a.send(Protocol.roomCreateRace("둘만", "1234", 10, 2));
         int id = Protocol.parseRaceStart(a.waitFor(Protocol.RACE_START)).roomId();
 
         TestClient b = login("이성수");
@@ -152,144 +154,168 @@ class RaceTest extends ServerTestBase {
 
         // 최대 인원은 2 ~ 8 로 자른다
         TestClient e = login("열명");
-        e.send(Protocol.roomCreateRace("많이", "", RaceMap.CLIFF, 20));
-        assertEquals(GameConfig.RACE_MAX_PLAYERS, Protocol.parseRaceStart(e.waitFor(Protocol.RACE_START)).maxPlayers());
+        e.send(Protocol.roomCreateRace("많이", "", 7, 20));
+        Protocol.RaceStart big = Protocol.parseRaceStart(e.waitFor(Protocol.RACE_START));
+        assertEquals(GameConfig.RACE_MAX_PLAYERS, big.maxPlayers());
+        assertEquals(5, big.minutes(), "제한 시간은 5·10·15분 중 가까운 것");
     }
 
-    /** RACE_FINISH 가 정상 높이 STATE 보다 먼저 와도(20 Hz 라 흔함) 잠깐 기다렸다 인정하고, 너무 늦으면 오류로 알린다 */
-    @Test
-    void finishThatArrivesBeforeTheTopStateIsHeldBriefly() throws Exception {
-        TestClient a = login("허윤");
-        int id = createRace(a, RaceMap.PIZZERIA, 4);
-        RaceRoom room = server.findRace(id);
-        AtomicLong now = new AtomicLong(5_000_000);
-        room.setClock(now::get);
-        a.send(Protocol.raceRestart());
-        a.sync();
-        double top = RaceMap.PIZZERIA.finishY();
-
-        now.addAndGet(30_000);
-        a.send(Protocol.state(new PlayerState(10, 30, 0, 1, 1.5, 0, 0)));
-        a.send(Protocol.raceFinish()); // 아직 30 m 로 알고 있음 → 기다림
-        for (Message m : a.sync()) assertFalse(m.is(Protocol.RACE_FINISH));
-        now.addAndGet(50);
-        a.send(Protocol.state(new PlayerState(10, top, 0, 1, 1.5, 0, 0)));
-        Message fin = a.waitFor(Protocol.RACE_FINISH);
-        assertEquals(30_000, fin.longArg(2), "시간은 RACE_FINISH 를 받은 때로");
-
-        // 다시: 이번에는 정상 높이 STATE 가 끝내 안 옴 → 1.5초 지나 오류
-        a.send(Protocol.raceRestart());
-        a.sync();
-        now.addAndGet(40_000);
-        a.send(Protocol.state(new PlayerState(10, 30, 0, 1, 1.5, 0, 0)));
-        a.send(Protocol.raceFinish());
-        a.sync();
-        now.addAndGet(RaceRoom.RACE_FINISH_WAIT_MS + 1);
-        a.send(Protocol.state(new PlayerState(10, top, 0, 1, 1.5, 0, 0)));
-        Message err = a.waitFor(Protocol.ERROR);
-        assertEquals(Protocol.ERR_RACE_FINISH, err.arg(0));
-        for (Message m : a.sync()) assertFalse(m.is(Protocol.RACE_FINISH));
+    private static Protocol.RacePhaseInfo phase(TestClient c, Protocol.RacePhase want) throws InterruptedException {
+        return Protocol.parseRacePhase(c.waitFor(Protocol.RACE_PHASE,
+                m -> Protocol.parseRacePhase(m).phase() == want));
     }
 
+    private static Protocol.RacePlayer player(List<Protocol.RacePlayer> list, int id) {
+        return list.stream().filter(p -> p.playerId() == id).findFirst().orElseThrow();
+    }
+
+    /**
+     * 한 판 전체: 방장만 시작 → 3·2·1 → 스테이지 1 (끝날 때 "지금 높이" 점수) → 쉬는 시간(중간에 들어옴) →
+     * 스테이지 2 (새 맵, 예전 높이는 안 셈) → 우승 화면(역대 기록) → 대기실
+     */
     @Test
-    void reachingTheSummitRecordsTheTimeAndRanks() throws Exception {
+    void wholeMatchScoresCurrentHeightPerStageAndCrownsTheHighestTotal() throws Exception {
         TestClient a = login("허윤");
         TestClient b = login("이성수");
-        int id = createRace(a, RaceMap.CLIFF, 8);
+        a.send(Protocol.roomCreateRace("오르기 대회", "", 10, 8));
+        int id = Protocol.parseRaceStart(a.waitFor(Protocol.RACE_START)).roomId();
+        Protocol.RacePhaseInfo wait = phase(a, Protocol.RacePhase.WAIT);
+        assertEquals(2, wait.stageCount(), "10분 = 5분 스테이지 2개");
+        assertEquals(a.id, wait.ownerId());
         RaceRoom room = server.findRace(id);
         AtomicLong now = new AtomicLong(1_000_000);
         room.setClock(now::get);
-        a.send(Protocol.raceRestart()); // 바꾼 시계로 다시 출발 (시간 0)
-        b.send(Protocol.roomJoin(id));  // b 는 바꾼 시계로 들어옴
+        room.setStageMs(60_000);
+        room.setOrder(RaceMap.PIZZERIA, RaceMap.TOWER);
+        b.send(Protocol.roomJoin(id));
         b.waitFor(Protocol.RACE_START);
+        assertEquals(Protocol.RacePhase.WAIT, phase(b, Protocol.RacePhase.WAIT).phase());
         a.sync();
 
-        double top = RaceMap.CLIFF.finishY();
-        // 너무 빨리 (5초) 정상이라고 하면 믿지 않는다
-        now.addAndGet(5_000);
-        a.send(Protocol.state(new PlayerState(16, top, 0, 1, 1.5, 0, 0)));
-        a.send(Protocol.raceFinish());
-        for (Message m : a.sync()) assertFalse(m.is(Protocol.RACE_FINISH), "5초 만의 정상은 버림");
+        // 방장이 아니면 못 시작
+        b.send(Protocol.raceGo());
+        b.waitForError(Protocol.ERR_NOT_ROOM_OWNER);
+        a.send(Protocol.raceGo());
+        Protocol.RacePhaseInfo cd = phase(b, Protocol.RacePhase.COUNTDOWN);
+        assertEquals(RaceMap.PIZZERIA, cd.map());
+        assertEquals(GameConfig.RACE_COUNTDOWN_MS, cd.remainingMs(), 1);
+        assertTrue(server.findRace(id).summary().playing());
 
-        // 정상 근처가 아닌데 정상이라고 하면 믿지 않는다
-        now.addAndGet(60_000); // 65초
-        a.send(Protocol.state(new PlayerState(16, 40, 0, 1, 1.5, 0, 0)));
-        a.send(Protocol.raceFinish());
-        for (Message m : a.sync()) assertFalse(m.is(Protocol.RACE_FINISH), "높이 40 m 에서 정상은 버림");
+        now.addAndGet(GameConfig.RACE_COUNTDOWN_MS);
+        Protocol.RacePhaseInfo play = phase(a, Protocol.RacePhase.PLAY);
+        assertEquals(0, play.stage());
+        assertEquals(60_000, play.remainingMs(), 1);
+        phase(b, Protocol.RacePhase.PLAY);
 
-        // 정상에서 → 기록 65초, 1위, 개인 최고. 모두에게
-        a.send(Protocol.state(new PlayerState(16, top, 0, 1, 1.5, 0, 0)));
-        a.send(Protocol.raceFinish());
-        Message fin = b.waitFor(Protocol.RACE_FINISH);
-        assertEquals(a.id, fin.intArg(0));
-        assertEquals(65_000, fin.longArg(2));
-        assertEquals(1, fin.intArg(3));
-        assertTrue(fin.boolArg(4));
-        List<Protocol.RaceRecord> recs = Protocol.parseRaceRecords(b.waitFor(Protocol.RACE_RECORDS));
-        assertEquals(List.of(new Protocol.RaceRecord("허윤", 65_000)), recs);
-        a.waitFor(Protocol.RACE_FINISH);
-        Protocol.RacePlayer me = Protocol.parseRacePlayers(a.waitFor(Protocol.RACE_PLAYERS)).stream()
-                .filter(p -> p.playerId() == a.id).findFirst().orElseThrow();
-        assertEquals(65_000, me.bestMs());
-        assertEquals(1, me.finishes());
-
-        // 같은 도전에서 두 번 보내도 한 번만
-        a.send(Protocol.raceFinish());
-        for (Message m : a.sync()) assertFalse(m.is(Protocol.RACE_FINISH));
-
-        // b 는 더 느리게 → 2위
-        b.send(Protocol.state(new PlayerState(16, top, 0, 1, 1.5, 0, 0)));
-        b.send(Protocol.raceFinish());
-        Message finB = a.waitFor(Protocol.RACE_FINISH, m -> m.intArg(0) == b.id);
-        assertEquals(2, finB.intArg(3));
-
-        // a 가 R 로 다시 → 더 느리게 닿으면 순위 0, 개인 최고 아님 (예전 기록 유지)
-        a.send(Protocol.raceRestart());
+        double base = RaceMap.PIZZERIA.baseY();
+        a.send(Protocol.state(new PlayerState(5, base + 20, 0, 1, 1.5, 0, 0)));
+        b.send(Protocol.state(new PlayerState(5, base + 40, 0, 1, 1.5, 0, 0)));
+        b.send(Protocol.state(new PlayerState(5, base + 5, 0, 1, 1.5, 0, 0))); // 떨어짐 → 지금 높이로
         a.sync();
-        now.addAndGet(90_000);
-        a.send(Protocol.state(new PlayerState(16, top, 0, 1, 1.5, 0, 0)));
-        a.send(Protocol.raceFinish());
-        Message slow = b.waitFor(Protocol.RACE_FINISH, m -> m.intArg(0) == a.id);
-        assertEquals(90_000, slow.longArg(2));
-        assertEquals(0, slow.intArg(3));
-        assertFalse(slow.boolArg(4));
+        b.sync();
+        now.addAndGet(60_000);
+        Protocol.RacePhaseInfo brk = phase(a, Protocol.RacePhase.BREAK);
+        assertEquals(RaceMap.TOWER, brk.nextMap());
+        List<Protocol.RacePlayer> after1 = Protocol.parseRacePlayers(a.waitFor(Protocol.RACE_PLAYERS));
+        assertEquals(List.of(200), player(after1, a.id).stages());
+        assertEquals(List.of(50), player(after1, b.id).stages(), "최고 높이가 아니라 끝날 때 높이");
+        assertEquals(200, player(after1, a.id).total());
+
+        // 쉬는 동안 셋째가 들어옴 → 놓친 스테이지는 -1
+        TestClient c = login("셋째");
+        c.send(Protocol.roomJoin(id));
+        c.waitFor(Protocol.RACE_START);
+        assertEquals(Protocol.RacePhase.BREAK, Protocol.parseRacePhase(c.waitFor(Protocol.RACE_PHASE)).phase());
+        assertEquals(List.of(-1), player(Protocol.parseRacePlayers(c.waitFor(Protocol.RACE_PLAYERS)), c.id).stages());
+
+        now.addAndGet(GameConfig.RACE_BREAK_MS);
+        Protocol.RacePhaseInfo play2 = phase(c, Protocol.RacePhase.PLAY);
+        assertEquals(1, play2.stage());
+        assertEquals(RaceMap.TOWER, play2.map());
+        double tb = RaceMap.TOWER.baseY();
+        // a 는 새 맵에서 STATE 를 안 보냄 → 예전 맵 높이로 셈하지 않고 0
+        b.send(Protocol.state(new PlayerState(5, tb + 10, 0, 1, 1.5, 0, 0)));
+        c.send(Protocol.state(new PlayerState(5, tb + 50, 0, 1, 1.5, 0, 0)));
+        b.sync();
+        c.sync();
+        a.sync();
+        now.addAndGet(60_000);
+        Protocol.RacePhaseInfo res = phase(a, Protocol.RacePhase.RESULT);
+        assertEquals(GameConfig.RACE_RESULT_MS, res.remainingMs(), 1);
+        List<Protocol.RaceRecord> recs = Protocol.parseRaceRecords(a.waitFor(Protocol.RACE_RECORDS));
+        assertEquals(List.of(new Protocol.RaceRecord("셋째", 500), new Protocol.RaceRecord("허윤", 200),
+                new Protocol.RaceRecord("이성수", 150)), recs);
+        List<Protocol.RacePlayer> fin = Protocol.parseRacePlayers(b.waitFor(Protocol.RACE_PLAYERS,
+                m -> player(Protocol.parseRacePlayers(m), c.id).stages().size() == 2));
+        assertEquals(List.of(200, 0), player(fin, a.id).stages());
+        assertEquals(List.of(50, 100), player(fin, b.id).stages());
+        assertEquals(List.of(-1, 500), player(fin, c.id).stages());
+        assertEquals(500, player(fin, c.id).total());
+
+        // 우승 화면이 끝나면 대기실 (점수 비움, 다시 시작할 수 있음)
+        now.addAndGet(GameConfig.RACE_RESULT_MS);
+        phase(c, Protocol.RacePhase.WAIT);
+        List<Protocol.RacePlayer> reset = Protocol.parseRacePlayers(c.waitFor(Protocol.RACE_PLAYERS));
+        assertEquals(List.of(), player(reset, a.id).stages());
+        assertFalse(server.findRace(id).summary().playing());
+    }
+
+    @Test
+    void ownerLeavingHandsTheStartButtonToTheNextPlayer() throws Exception {
+        TestClient a = login("허윤");
+        TestClient b = login("이성수");
+        int id = createRace(a, 5, 4);
+        b.send(Protocol.roomJoin(id));
+        b.waitFor(Protocol.RACE_START);
+        assertEquals(a.id, phase(b, Protocol.RacePhase.WAIT).ownerId());
+        a.send(Protocol.leave());
+        assertEquals(b.id, phase(b, Protocol.RacePhase.WAIT).ownerId());
+        b.send(Protocol.raceGo());
+        Protocol.RacePhaseInfo cd = phase(b, Protocol.RacePhase.COUNTDOWN);
+        assertEquals(1, cd.stageCount(), "5분 = 스테이지 1개");
     }
 
     @Test
     void recordsSurviveARestartOfTheServer() throws Exception {
         Path file = tmp.resolve("records.txt");
         RaceRecords r = new RaceRecords(file, new ServerLog());
-        assertEquals(1, r.submit(RaceMap.CLIFF, "허윤", 300_000));
-        assertEquals(1, r.submit(RaceMap.CLIFF, "이성수", 200_000));
-        assertEquals(0, r.submit(RaceMap.CLIFF, "허윤", 400_000), "예전 기록보다 느리면 그대로");
-        assertEquals(2, r.submit(RaceMap.CLIFF, "허윤", 250_000), "더 빠르면 바꿈");
-        assertEquals(1, r.submit(RaceMap.PIZZERIA, "허윤", 90_000));
-        for (int i = 0; i < 12; i++) r.submit(RaceMap.CLIFF, "봇" + i, 500_000 + i);
-        assertEquals(GameConfig.RACE_RECORDS_KEEP, r.top(RaceMap.CLIFF).size());
+        assertEquals(1, r.submit(10, "허윤", 300));
+        assertEquals(1, r.submit(10, "이성수", 500));
+        assertEquals(0, r.submit(10, "허윤", 200), "예전 점수보다 낮으면 그대로");
+        assertEquals(1, r.submit(10, "허윤", 800), "더 높으면 바꿈");
+        assertEquals(1, r.submit(15, "허윤", 900));
+        assertEquals(0, r.submit(5, "영점", 0), "0점은 안 넣음");
+        for (int i = 0; i < 12; i++) r.submit(10, "봇" + i, 10 + i);
+        assertEquals(GameConfig.RACE_RECORDS_KEEP, r.top(10).size());
         assertTrue(Files.exists(file));
 
         RaceRecords again = new RaceRecords(file, new ServerLog());
-        assertEquals(r.top(RaceMap.CLIFF), again.top(RaceMap.CLIFF));
-        assertEquals(new Protocol.RaceRecord("이성수", 200_000), again.top(RaceMap.CLIFF).get(0));
-        assertEquals(90_000, again.bestOf(RaceMap.PIZZERIA, "허윤"));
-        assertEquals(-1, again.bestOf(RaceMap.PIZZERIA, "이성수"));
+        assertEquals(r.top(10), again.top(10));
+        assertEquals(new Protocol.RaceRecord("허윤", 800), again.top(10).get(0));
+        assertEquals(900, again.bestOf(15, "허윤"));
+        assertEquals(-1, again.bestOf(15, "이성수"));
+        assertEquals(List.of(), again.top(5));
     }
 
     @Test
     void storyRoomsStillWorkBesideRaceRooms() throws Exception {
         TestClient a = login("허윤");
         TestClient b = login("이성수");
-        createRace(login("경쟁"), RaceMap.CLIFF, 8);
+        createRace(login("경쟁"), 10, 8);
         startGame(a, b); // 스토리 방 (둘이 들어와 역할·준비 → START)
         assertEquals(1, server.getRoomSummaries().stream().filter(RoomSummary::race).count());
         assertEquals(1, server.getRoomSummaries().stream().filter(s -> !s.race()).count());
     }
 
     @Test
-    void timeFormat() {
-        assertEquals("1:05.00", Protocol.formatRaceTime(65_000));
-        assertEquals("0:09.87", Protocol.formatRaceTime(9_875));
-        assertEquals("12:00.01", Protocol.formatRaceTime(720_010));
-        assertEquals("-", Protocol.formatRaceTime(-1));
+    void clockAndPointsFormat() {
+        assertEquals("1:05", Protocol.formatClock(65_000));
+        assertEquals("0:01", Protocol.formatClock(400), "남은 시간은 올림");
+        assertEquals("0:00", Protocol.formatClock(0));
+        assertEquals("15:00", Protocol.formatClock(900_000));
+        assertEquals("120점", Protocol.formatPoints(120));
+        assertEquals("-", Protocol.formatPoints(-1));
+        assertEquals(0, RaceMap.CLIFF.points(RaceMap.CLIFF.baseY() - 2));
+        assertEquals(123, RaceMap.CLIFF.points(RaceMap.CLIFF.baseY() + 12.3));
     }
 }

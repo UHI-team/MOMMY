@@ -86,6 +86,13 @@ public class GameServer {
         this.records = new RaceRecords(null, log);
     }
 
+    /** 경쟁 스테이지 길이 (ms, 0 = 기본 5분). --race-stage-seconds (시연·시험용) */
+    private volatile long raceStageMs;
+
+    public void setRaceStageMs(long ms) {
+        this.raceStageMs = ms;
+    }
+
     /** 경쟁 기록을 이 파일에 남긴다 (ServerMain 이 start 전에 부름). null 이면 메모리에만 */
     public synchronized void setRecordsFile(java.nio.file.Path file) {
         this.records = new RaceRecords(file, log);
@@ -224,11 +231,12 @@ public class GameServer {
      * @return 만든 방. 만든 사람이 못 들어가는 일은 없다(빈 방, 같은 비밀번호)
      */
     public synchronized RaceRoom createRace(UserService creator, String name, String password,
-                                            mommy.common.RaceMap map, int maxPlayers) {
-        RaceRoom room = new RaceRoom(nextRoomId++, name, password, map, maxPlayers, records, log);
+                                            int minutes, int maxPlayers) {
+        RaceRoom room = new RaceRoom(nextRoomId++, name, password, minutes, maxPlayers, records, log);
+        if (raceStageMs > 0) room.setStageMs(raceStageMs);
         room.join(creator, Protocol.cleanPassword(password));
         races.put(room.id(), room);
-        log("경쟁 방 만들기: " + room.id() + "번 \"" + name + "\" " + room.map().label() + " 최대 "
+        log("경쟁 방 만들기: " + room.id() + "번 \"" + name + "\" " + room.minutes() + "분 최대 "
                 + RaceRoom.clampMax(maxPlayers) + "명 (" + creator.label() + ")"
                 + (Protocol.cleanPassword(password).isEmpty() ? "" : " 비밀번호 있음"));
         return room;

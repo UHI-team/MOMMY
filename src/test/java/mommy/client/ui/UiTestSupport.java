@@ -101,8 +101,13 @@ final class UiTestSupport {
         }
 
         @Override
-        public void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
-            calls.add("createRace " + roomName + " " + map + " " + maxPlayers);
+        public void createRaceRoom(String roomName, String password, int minutes, int maxPlayers) {
+            calls.add("createRace " + roomName + " " + minutes + " " + maxPlayers);
+        }
+
+        @Override
+        public void startRaceMatch() {
+            calls.add("startRaceMatch");
         }
 
         @Override

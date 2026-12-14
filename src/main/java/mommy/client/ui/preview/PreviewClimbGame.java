@@ -32,6 +32,28 @@ public class PreviewClimbGame implements ClimbGame {
     public static final double VIEW_HEIGHT_M = 9;
 
     private volatile MapData map;
+    /** 경쟁 맵 (미리보기·테스트). null 이면 PreviewData.map() */
+    private volatile MapData raceMap;
+    private volatile mommy.common.RaceMap hazardMap;
+    private volatile java.util.function.LongSupplier hazardClock;
+
+    @Override
+    public void setRace(MapData m, int slot) {
+        raceMap = m;
+    }
+
+    @Override
+    public void setHazards(mommy.common.RaceMap m, java.util.function.LongSupplier clock) {
+        hazardMap = m;
+        hazardClock = clock;
+    }
+
+    @Override
+    public java.util.List<mommy.client.game.RaceHazards.Hazard> hazards() {
+        mommy.common.RaceMap m = hazardMap;
+        java.util.function.LongSupplier c = hazardClock;
+        return m == null || c == null ? java.util.List.of() : mommy.client.game.RaceHazards.at(m, c.getAsLong());
+    }
     private volatile PlayerState state;
     private volatile CameraView camera;
     private volatile int reached;
@@ -51,7 +73,7 @@ public class PreviewClimbGame implements ClimbGame {
 
     @Override
     public void setup(Role myRole) {
-        map = PreviewData.map();
+        map = raceMap != null ? raceMap : PreviewData.map();
         state = new PlayerState(map.spawnX(myRole), map.spawnY(), 0, 0.5, 1.6, 0, 0);
         reached = 0;
         snapCamera();

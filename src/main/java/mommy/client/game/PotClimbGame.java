@@ -189,6 +189,13 @@ public class PotClimbGame implements ClimbGame {
     static final double PUSH_MAX = 0.45;
     /** 세게 맞은 뒤 다음 세게 맞을 때까지 원본 프레임 수 */
     static final int PUSH_HARD_GAP = 6;
+    /** 스테이지 장애물 (맵 종류, 스테이지 시계 ms). null 이면 없음 */
+    private volatile mommy.common.RaceMap hazardMap;
+    private volatile java.util.function.LongSupplier hazardClock;
+    /** 장애물에 마지막으로 맞은 원본 프레임 (한 번 맞으면 잠깐은 다시 안 맞음, lock) */
+    private long lastHazardHit = -1000;
+    static final int HAZARD_GAP = 20;
+
     /** 경쟁 출발 자리: 같은 모습(엄마/아빠)끼리 자리 번호 2 칸마다 이만큼 오른쪽으로 (m) */
     static final double RACE_SPAWN_STEP = 0.9;
 
@@ -461,6 +468,7 @@ public class PotClimbGame implements ClimbGame {
                 climber.hang(a[0] * ScratchClimber.PX_PER_M, a[1] * ScratchClimber.PX_PER_M);
             } else {
                 if (raceMap != null) applyPushesLocked(sounds); // 경쟁 모드: 남의 망치에 밀림
+                if (raceMap != null) applyHazardsLocked(sounds); // 경쟁 모드: 스테이지 장애물
                 double[] m = currentStageMouse();
                 if (bigHammer) m = heavyMouse(m); // 대개편: 큰 쇠망치는 무겁게
                 climber.frame(m[0], m[1]);
@@ -957,6 +965,37 @@ public class PotClimbGame implements ClimbGame {
     @Override
     public void restartRace() {
         respawnAt(0);
+    }
+
+    @Override
+    public void setHazards(mommy.common.RaceMap map, java.util.function.LongSupplier clock) {
+        hazardMap = map;
+        hazardClock = clock;
+    }
+
+    @Override
+    public List<RaceHazards.Hazard> hazards() {
+        mommy.common.RaceMap m = hazardMap;
+        java.util.function.LongSupplier c = hazardClock;
+        if (m == null || c == null) return List.of();
+        return RaceHazards.at(m, c.getAsLong());
+    }
+
+    /** 장애물(벽돌·나무통·쇠공)이 내 항아리에 닿으면 세게 밀고 "쾅" */
+    private void applyHazardsLocked(List<SoundEvent> sounds) {
+        if (climber == null || frameCount < pushGraceUntil || frameCount - lastHazardHit < HAZARD_GAP) return;
+        List<RaceHazards.Hazard> list = hazards();
+        if (list.isEmpty()) return;
+        double px = ScratchClimber.PX_PER_M;
+        double cx = climber.playerX() / px + PUSH_CX, cy = climber.playerY() / px + PUSH_CY;
+        for (RaceHazards.Hazard h : list) {
+            double[] p = RaceHazards.pushOf(h, cx, cy, PUSH_RX, PUSH_RY);
+            if (p == null) continue;
+            climber.push(p[0] * px, p[1] * px);
+            lastHazardHit = frameCount;
+            sounds.add(new SoundEvent(ClimbSounds.HARDHIT, 1.0));
+            return;
+        }
     }
 
     /** 출발 자리 (m). 경쟁 모드면 자리 번호만큼 비킨 자리 */

@@ -74,11 +74,15 @@ public interface UserActions {
     }
 
     // ===== 경쟁 모드 (RACE) =====
-    /** 경쟁 방 만들기 (맵, 최대 인원 2~8) */
-    default void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
+    /** 경쟁 방 만들기 (제한 시간 5·10·15분, 최대 인원 2~8) */
+    default void createRaceRoom(String roomName, String password, int minutes, int maxPlayers) {
     }
 
-    /** 경쟁: 맨 아래에서 다시 (R) */
+    /** 경쟁: 맨 아래에서 다시 (R, 내 쪽에서만) */
     default void restartRace() {
+    }
+
+    /** 경쟁: 방장이 판 시작 (G) */
+    default void startRaceMatch() {
     }
 }

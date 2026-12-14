@@ -331,13 +331,18 @@ public class GamePanel extends JPanel {
      * [Tab] 은 순위표, [R] 은 처음부터 다시.
      */
     public void startRace(ClimbGame newGame, mommy.client.api.RaceView view, String nickname, Role look) {
+        boolean sameRoom = race == view || lastRaceView == view; // 스테이지가 바뀌어 맵만 다시 세우는 경우
         needsReset = true;
         start(newGame, null, nickname, look);
         race = view;
+        lastRaceView = view;
         raceOverlay.reset();
-        chatLog.clear();
+        if (!sameRoom) chatLog.clear();
         repaint();
     }
+
+    /** 마지막으로 연 경쟁 방 (스테이지가 바뀔 때 채팅 기록을 지우지 않으려고) */
+    private mommy.client.api.RaceView lastRaceView;
 
     /** 경쟁 모드인지 (테스트·컨트롤러용) */
     public boolean isRace() {
@@ -555,7 +560,9 @@ public class GamePanel extends JPanel {
         if (!active) return;
         long now = clock.getAsLong();
         String want;
-        if (gameOver.isGameOver() || clearElapsedMs >= 0) {
+        if (race != null) {
+            want = raceMusic();
+        } else if (gameOver.isGameOver() || clearElapsedMs >= 0) {
             want = "";
         } else {
             int reached = game != null ? game.getReachedCheckpoint() : 0;
@@ -567,6 +574,24 @@ public class GamePanel extends JPanel {
         musicWant = want;
         if (want.isEmpty()) sound.stopMusic();
         else sound.music(Sfx.DRONE, want.split(","));
+    }
+
+    /**
+     * 경쟁 배경음악: 대기실은 lobby, 스테이지는 맵마다 다른 곡(낭떠러지 climb3, 피자가게 climb1, 탑 climb4),
+     * 마지막 30초는 chase, 우승 화면은 조용히(효과음만).
+     */
+    private String raceMusic() {
+        mommy.client.api.RaceView r = race;
+        Protocol.RacePhase ph = r.phase();
+        if (ph == Protocol.RacePhase.WAIT) return "lobby";
+        if (ph == Protocol.RacePhase.RESULT) return "";
+        String track = switch (r.map()) {
+            case CLIFF -> "climb3";
+            case PIZZERIA -> "climb1";
+            case TOWER -> "climb4";
+        };
+        if (ph == Protocol.RacePhase.PLAY && r.remainingMs() <= 30_000) return "chase," + track;
+        return track;
     }
 
     /** 테스트용: 지금 요청한 배경음악 */
@@ -853,8 +878,12 @@ public class GamePanel extends JPanel {
             Long rel = releasedWhen.get(code);
             if (rel != null && e.getWhen() - rel >= 0 && e.getWhen() - rel <= 1) repeat = true;
         }
-        if (race != null && code == KeyEvent.VK_R) { // 경쟁: 맨 아래에서 다시 (시간도 0부터)
+        if (race != null && code == KeyEvent.VK_R) { // 경쟁: 맨 아래에서 다시
             if (!repeat) actions.restartRace();
+            return true;
+        }
+        if (race != null && code == KeyEvent.VK_G) { // 경쟁: 방장이 판 시작
+            if (!repeat) actions.startRaceMatch();
             return true;
         }
         if (code == KeyEvent.VK_SPACE) {
@@ -1257,6 +1286,7 @@ public class GamePanel extends JPanel {
                     oppOnScreen = true;
                 }
             }
+            if (race != null) RaceOverlay.paintHazards(g, game.hazards(), cam, w, h, now);
             if (race != null) raceOverlay.paintNameTags(g, raceOthers, cam, w, h, now);
             if (me != null) CharacterPainter.paintNameTag(g, cam, w, h, me, "나", UiStyle.roleColor(myRole), 0.75f);
             if (oppOnScreen) paintBubble(g, cam, w, h, opp, oppBubble, UiStyle.roleColor(oppRole), now);
@@ -1276,7 +1306,8 @@ public class GamePanel extends JPanel {
         double oppH = opp != null ? opp.y() - base : Double.NaN;
         long stall = (pausedAt >= 0 ? pausedAt : now) - lastRiseAt;
         if (clearElapsedMs >= 0 || (game != null && game.isAtSummit())) stall = 0;
-        if (race != null) RaceOverlay.paintTopBar(g, w, race, myH, sound.isMuted());
+        if (race != null) RaceOverlay.paintTopBar(g, w, race, myH, me != null ? race.map().points(me.y()) : 0,
+                sound.isMuted());
         else HudPainter.paintTopBar(g, w, myH, oppRole.label(), oppH, stall, sound.isMuted());
         double range = Math.max(1, summitY - base);
         double[] cps = new double[map != null ? map.checkpoints().size() : 0];
@@ -1286,7 +1317,8 @@ public class GamePanel extends JPanel {
                 opp != null ? (opp.y() - base) / range : Double.NaN, UiStyle.roleColor(oppRole), cps, reached);
         if (race != null) {
             RaceOverlay.paintProgressDots(g, w, h, raceOthers, base, range);
-            RaceOverlay.paintKeyGuide(g, w, h, sound.isMuted());
+            RaceOverlay.paintKeyGuide(g, w, h, race, sound.isMuted());
+            RaceOverlay.paintLiveBoard(g, w, h, race, me);
         } else {
             HudPainter.paintKeyGuide(g, w, h, sound.isMuted(), mash.accepting(now), now);
         }
@@ -1294,7 +1326,7 @@ public class GamePanel extends JPanel {
         paintSpectate(g, w, h, now, map, cam, me, opp, oppRole, reached); // Tab: 오른쪽에 상대 화면
 
         // 9) 알림·채팅·손 내밀기·CLEAR
-        if (race != null) RaceOverlay.paintFinish(g, w, h, race, now); // 정상 도착 알림판
+        if (race != null) RaceOverlay.paintPhase(g, w, h, race, me, myRole, now); // 3·2·1, 결과판, 우승 화면
         ToastOverlay.paintToasts(g, notices, w, HudPainter.TOP_BAR_H + 10, now);
         paintChatLog(g, w, h, now);
         if (helpFrom != null) paintHelpBox(g, w, now);
@@ -1339,8 +1371,7 @@ public class GamePanel extends JPanel {
         if (spectateShown <= 0.001 || w < 200 || h < 200) return;
         if (spectateShown < 1) repaint(); // 밀려 나오는 동안 계속 다시 그린다
         if (race != null) { // 경쟁: Tab = 순위표
-            RaceOverlay.paintScoreboard(g, w, h, race, myNickname, me, map != null ? map.spawnY() : 0,
-                    1 - Math.pow(1 - spectateShown, 3));
+            RaceOverlay.paintScoreboard(g, w, h, race, myNickname, me, 1 - Math.pow(1 - spectateShown, 3));
             return;
         }
 

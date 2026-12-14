@@ -119,6 +119,15 @@ public interface ClimbGame extends ClimbView {
     default void setPushSource(java.util.function.Supplier<java.util.Map<Integer, PlayerState>> source) {
     }
 
+    /** 경쟁 모드: 스테이지 장애물 (그 맵 종류, 모두가 같은 스테이지 시계 ms). map 이 null 이면 없음 */
+    default void setHazards(mommy.common.RaceMap map, java.util.function.LongSupplier clock) {
+    }
+
+    /** 경쟁 모드: 지금 장애물들 (화면이 그린다). 아무 스레드에서 불러도 된다 */
+    default java.util.List<mommy.client.game.RaceHazards.Hazard> hazards() {
+        return java.util.List.of();
+    }
+
     /** 경쟁 모드: 맨 아래 출발 자리에서 다시 (R) */
     default void restartRace() {
         respawnAt(0);

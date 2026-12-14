@@ -284,6 +284,10 @@ public class ServerConnection implements NetworkClient {
                 Protocol.RaceStart rs = Protocol.parseRaceStart(m);
                 post(s, l -> l.onRaceStart(rs));
             }
+            case Protocol.RACE_PHASE -> {
+                Protocol.RacePhaseInfo ph = Protocol.parseRacePhase(m);
+                post(s, l -> l.onRacePhase(ph));
+            }
             case Protocol.RACE_PLAYERS -> {
                 List<Protocol.RacePlayer> players = Protocol.parseRacePlayers(m);
                 post(s, l -> l.onRacePlayers(players));
@@ -293,18 +297,10 @@ public class ServerConnection implements NetworkClient {
                 String nick = m.arg(1);
                 post(s, l -> l.onRaceJoined(id, nick));
             }
-            case Protocol.RACE_FINISH -> {
-                int id = m.intArg(0);
-                String nick = m.arg(1);
-                long ms = m.longArg(2);
-                int rank = m.intArg(3);
-                boolean pb = m.boolArg(4);
-                post(s, l -> l.onRaceFinish(id, nick, ms, rank, pb));
-            }
             case Protocol.RACE_RECORDS -> {
-                mommy.common.RaceMap map = mommy.common.RaceMap.parse(m.arg(0));
+                int minutes = m.intArg(0);
                 List<Protocol.RaceRecord> recs = Protocol.parseRaceRecords(m);
-                post(s, l -> l.onRaceRecords(map, recs));
+                post(s, l -> l.onRaceRecords(minutes, recs));
             }
             case Protocol.LOGIN_FAIL -> {
                 String reason = m.argOr(0, "");
@@ -686,23 +682,14 @@ public class ServerConnection implements NetworkClient {
     }
 
     @Override
-    public void createRaceRoom(String roomName, String password, mommy.common.RaceMap map, int maxPlayers) {
-        send(Protocol.roomCreateRace(roomName, password, map, maxPlayers));
+    public void createRaceRoom(String roomName, String password, int minutes, int maxPlayers) {
+        send(Protocol.roomCreateRace(roomName, password, minutes, maxPlayers));
     }
 
     @Override
-    public void sendRaceFinish() {
-        send(Protocol.raceFinish());
+    public void sendRaceGo() {
+        send(Protocol.raceGo());
     }
-
-    @Override
-    public void sendRaceRestart() {
-        send(Protocol.raceRestart());
-    }
-
-    // ==================================================================
-    // 보내기 (모두 Protocol 로 한 줄을 만들어 송신 큐에 넣는다)
-    // ==================================================================
 
     @Override
     public void login(String nickname) {

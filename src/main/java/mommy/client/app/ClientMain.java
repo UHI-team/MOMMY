@@ -59,7 +59,8 @@ public class ClientMain {
         File snap = null;
         int snapEvery = 0;
         String chat = null;
-        mommy.common.RaceMap raceMap = null;
+        int raceMinutes = 0;
+        int raceGo = 0;
         boolean noMash = false;
         boolean testMode = false;
         boolean escapeTest = false;
@@ -82,7 +83,8 @@ public class ClientMain {
                 case "--snap" -> { snap = new File(v); i++; }
                 case "--snap-every" -> { snapEvery = Integer.parseInt(v); i++; }
                 case "--chat" -> { chat = v; i++; }
-                case "--race" -> { raceMap = mommy.common.RaceMap.parse(v) != null ? mommy.common.RaceMap.parse(v) : mommy.common.RaceMap.CLIFF; i++; }
+                case "--race" -> { raceMinutes = parseIntOr(v, mommy.common.GameConfig.RACE_DEFAULT_MINUTES); i++; }
+                case "--race-go" -> { raceGo = parseIntOr(v, 0) * 1000; i++; }
                 case "--no-mash" -> noMash = true;
                 case "--start-at" -> { startAt = mommy.common.StartPoint.parse(v); i++; }
                 case "--test" -> testMode = true;
@@ -107,7 +109,7 @@ public class ClientMain {
         final int fPort = port;
         final AutoPilot auto = (autoMode == null) ? null
                 : new AutoPilot(autoMode, host, port, nick, room != null ? room : nick + "의 방",
-                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash).startAt(startAt).race(raceMap);
+                        role, sceneMs, autoClimb, climbStepMs, snap).snapEvery(snapEvery).chatOnClimb(chat).autoMash(!noMash).startAt(startAt).race(raceMinutes, raceGo);
 
         installInputLog(nick);
         SwingUtilities.invokeLater(() -> {
@@ -151,5 +153,13 @@ public class ClientMain {
             }
             System.out.println("[input " + nick + "] " + what);
         }, java.awt.AWTEvent.MOUSE_EVENT_MASK | java.awt.AWTEvent.WINDOW_EVENT_MASK);
+    }
+
+    private static int parseIntOr(String v, int fallback) {
+        try {
+            return Integer.parseInt(v.trim());
+        } catch (RuntimeException e) {
+            return fallback;
+        }
     }
 }

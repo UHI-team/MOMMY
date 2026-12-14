@@ -9,13 +9,13 @@ package mommy.common;
  * @param playing     게임 진행 중이면 true (스토리 방은 들어갈 수 없음. 경쟁 방은 하는 중에도 들어간다)
  * @param locked      비밀번호가 걸린 방이면 true (들어갈 때 비밀번호가 맞아야 함)
  * @param race        경쟁 모드 방이면 true (스토리 2인 방이면 false)
- * @param raceMap     경쟁 방의 맵 (스토리 방은 null)
+ * @param raceMinutes 경쟁 방 제한 시간 (분, 스토리 방은 0)
  * @param maxPlayers  최대 인원 (스토리 2, 경쟁 2~8)
  *
  * 담당: 팀장(공통 코드)
  */
 public record RoomSummary(int roomId, String name, int playerCount, boolean playing, boolean locked,
-                          boolean race, RaceMap raceMap, int maxPlayers) {
+                          boolean race, int raceMinutes, int maxPlayers) {
 
     public RoomSummary {
         if (maxPlayers <= 0) maxPlayers = GameConfig.MAX_PLAYERS;
@@ -23,7 +23,7 @@ public record RoomSummary(int roomId, String name, int playerCount, boolean play
 
     /** 스토리 방 */
     public RoomSummary(int roomId, String name, int playerCount, boolean playing, boolean locked) {
-        this(roomId, name, playerCount, playing, locked, false, null, GameConfig.MAX_PLAYERS);
+        this(roomId, name, playerCount, playing, locked, false, 0, GameConfig.MAX_PLAYERS);
     }
 
     /** 비밀번호 없는 스토리 방 */

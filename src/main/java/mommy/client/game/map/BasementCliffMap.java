@@ -922,24 +922,34 @@ public final class BasementCliffMap {
         }
     }
 
-    /** route() 를 적는 도구: 서 있는 자리·망치 걸 곳의 y 를 지형 윗면에 맞춘다 */
-    private static final class RouteBuilder {
+    /** route() 를 적는 도구: 서 있는 자리·망치 걸 곳의 y 를 지형 윗면에 맞춘다 (경쟁 맵들도 씀) */
+    public static final class RouteBuilder {
         final MapData map;
         final List<RouteStep> steps = new ArrayList<>();
         int section = 1;
         /** 다음 걸음 하나에만 쓰는 장치 id */
         String nextDevice;
 
-        RouteBuilder(MapData map) {
+        /** 지금까지 적은 걸음 */
+        public List<RouteStep> steps() {
+            return List.copyOf(steps);
+        }
+
+        /** 틈 건너편 모서리에 망치를 걸어 건너가기 */
+        public void gap(String name, double x, double g, double hx, double hg) {
+            add(name, Move.GAP, x, g, hx, hg, 0);
+        }
+
+        public RouteBuilder(MapData map) {
             this.map = map;
         }
 
-        void section(int s) {
+        public void section(int s) {
             section = s;
         }
 
         /** 다음 걸음은 이 장치가 켜진 채로 간다 */
-        RouteBuilder device(String id) {
+        public RouteBuilder device(String id) {
             nextDevice = id;
             return this;
         }
@@ -980,27 +990,27 @@ public final class BasementCliffMap {
             steps.add(new RouteStep(steps.size(), section, name, move, x, y, hx, hy, dir, cp, dev, hard));
         }
 
-        void start(String name, double x, double g) {
+        public void start(String name, double x, double g) {
             add(name, Move.START, x, g, Double.NaN, Double.NaN, 0);
         }
 
-        void walk(String name, double x, double g) {
+        public void walk(String name, double x, double g) {
             add(name, Move.WALK, x, g, Double.NaN, Double.NaN, 0);
         }
 
-        void climb(String name, double x, double g) {
+        public void climb(String name, double x, double g) {
             add(name, Move.CLIMB, x, g, Double.NaN, Double.NaN, 0);
         }
 
-        void crawl(String name, double x, double g) {
+        public void crawl(String name, double x, double g) {
             add(name, Move.CRAWL, x, g, Double.NaN, Double.NaN, 0);
         }
 
-        void hook(String name, double x, double g, double hx, double hg) {
+        public void hook(String name, double x, double g, double hx, double hg) {
             add(name, Move.HOOK, x, g, hx, hg, 0);
         }
 
-        void checkpoint(String name, int index, double x, double g) {
+        public void checkpoint(String name, int index, double x, double g) {
             add(name, Move.WALK, x, g, Double.NaN, Double.NaN, index);
         }
     }
