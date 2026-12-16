@@ -155,6 +155,10 @@ public class AutoPilot {
             later(raceGoMs, () -> c.startRaceMatch());
         }
         if (ph.phase() == mommy.common.Protocol.RacePhase.PLAY && autoClimb) later(500, this::onClimbStart);
+        // 3·2·1·쉬는 시간·우승 화면에는 오르지 않는다 (맨 아래에서 다시 설 때 미리 올라가 있지 않게)
+        if (ph.phase() != mommy.common.Protocol.RacePhase.PLAY && ph.phase() != mommy.common.Protocol.RacePhase.WAIT) {
+            stopClimbTimer();
+        }
     }
 
     /** 첫 등반이 시작되면 이 채팅을 한 번 보낸다 (null 이면 안 함) */

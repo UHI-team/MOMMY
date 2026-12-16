@@ -86,6 +86,7 @@ public class ClientMain {
                 case "--race" -> { raceMinutes = parseIntOr(v, mommy.common.GameConfig.RACE_DEFAULT_MINUTES); i++; }
                 case "--race-go" -> { raceGo = parseIntOr(v, 0) * 1000; i++; }
                 case "--no-mash" -> noMash = true;
+                case "--bot" -> System.setProperty("mommy.bot", "true"); // 봇 창: 소리 끔, 창은 내려 둠
                 case "--start-at" -> { startAt = mommy.common.StartPoint.parse(v); i++; }
                 case "--test" -> testMode = true;
                 case "--escape-test" -> escapeTest = true;

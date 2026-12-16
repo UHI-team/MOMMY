@@ -257,6 +257,35 @@ class RaceScreenTest {
         });
     }
 
+    /** 경쟁 배경음악: 대기실·맵마다·마지막 30초·순위 화면. 새 곡(race_*)이 없으면 예전 곡으로 대신한다 */
+    @Test
+    void raceMusicFollowsPhaseAndMapWithOldTracksAsFallback() {
+        UiTestSupport.onEdt(() -> {
+            PreviewClimbGame game = new PreviewClimbGame();
+            game.setup(Role.MOM);
+            FakeRace race = new FakeRace();
+            GamePanel panel = new GamePanel(new UiTestSupport.RecordingActions(), SoundManager.silent());
+            panel.setSize(W, H);
+            panel.startRace(game, race, "허윤", Role.MOM);
+            race.phase = Protocol.RacePhase.WAIT;
+            assertEquals("race_lobby,lobby", panel.raceMusic());
+            race.phase = Protocol.RacePhase.PLAY;
+            race.map = RaceMap.CLIFF;
+            race.stage = 0;
+            race.remaining = 120_000;
+            assertEquals("race_cliff1,race_cliff2,climb3", panel.raceMusic());
+            race.map = RaceMap.TOWER;
+            race.stage = 1;
+            assertEquals("race_tower2,race_tower1,climb4", panel.raceMusic(), "두 번째 스테이지는 다른 버전부터");
+            race.remaining = 20_000;
+            assertEquals("race_final,chase,race_tower2,race_tower1,climb4", panel.raceMusic(), "마지막 30초");
+            race.phase = Protocol.RacePhase.BREAK;
+            assertTrue(panel.raceMusic().startsWith("race_rank,escape_dread,"), "쉬는 시간 결과판은 긴장감 있는 곡");
+            race.phase = Protocol.RacePhase.RESULT;
+            assertEquals("race_rank,escape_dread,lobby", panel.raceMusic(), "최종 순위 화면");
+        });
+    }
+
     /** 대기실: [경쟁] 을 고르면 제한 시간·인원 칸이 나오고, 경쟁 방은 하고 있어도 들어갈 수 있다 */
     @Test
     void lobbyCreatesRaceRoomsAndListsThem() {

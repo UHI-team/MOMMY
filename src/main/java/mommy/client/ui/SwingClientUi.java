@@ -76,7 +76,8 @@ public class SwingClientUi implements ClientUi {
     @Override
     public void init(UserActions actions, String defaultHost, int defaultPort, String defaultNickname) {
         UiStyle.installDefaults();
-        sound = new SoundManager();
+        // --bot 으로 켠 창(같이 놀 봇)은 소리를 내지 않는다 (사람 창 음악과 겹치지 않게)
+        sound = Boolean.getBoolean("mommy.bot") ? SoundManager.silent() : new SoundManager();
 
         connectPanel = new ConnectPanel(actions, defaultHost, defaultPort, defaultNickname);
         lobbyPanel = new LobbyPanel(actions);
@@ -121,6 +122,7 @@ public class SwingClientUi implements ClientUi {
 
         showCard(CONNECT, "접속");
         frame.setVisible(true);
+        if (Boolean.getBoolean("mommy.bot")) frame.setExtendedState(java.awt.Frame.ICONIFIED); // 봇 창은 Dock 으로
     }
 
     /** 등반 화면이 보일 때 창 안의 모든 키 입력을 GamePanel 에 먼저 보여 준다 */

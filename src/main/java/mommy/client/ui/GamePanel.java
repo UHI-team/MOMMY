@@ -577,20 +577,26 @@ public class GamePanel extends JPanel {
     }
 
     /**
-     * 경쟁 배경음악: 대기실은 lobby, 스테이지는 맵마다 다른 곡(낭떠러지 climb3, 피자가게 climb1, 탑 climb4),
-     * 마지막 30초는 chase, 우승 화면은 조용히(효과음만).
+     * 경쟁 배경음악 (sound/<이름>.wav, 앞 이름부터 있는 것을 튼다 — 없으면 예전 곡으로):
+     *   대기실 race_lobby, 스테이지는 맵마다 race_cliff · race_pizzeria · race_tower (곡이 둘이면 스테이지 번호로 번갈아 1·2),
+     *   스테이지 마지막 30초는 race_final, 순위가 나오는 화면(쉬는 시간 결과판·최종 우승 화면)은 긴장감 있는 race_rank.
+     *   새 곡이 아직 없으면 예전 곡으로 대신한다: 맵 climb3·climb1·climb4, 대기실 lobby, 마지막 30초 chase, 순위 escape_dread.
      */
-    private String raceMusic() {
+    String raceMusic() {
         mommy.client.api.RaceView r = race;
         Protocol.RacePhase ph = r.phase();
-        if (ph == Protocol.RacePhase.WAIT) return "lobby";
-        if (ph == Protocol.RacePhase.RESULT) return "";
-        String track = switch (r.map()) {
+        if (ph == Protocol.RacePhase.WAIT) return "race_lobby,lobby";
+        if (ph == Protocol.RacePhase.RESULT) return "race_rank,escape_dread,lobby";
+        String name = "race_" + r.map().name().toLowerCase(java.util.Locale.ROOT);
+        String old = switch (r.map()) {
             case CLIFF -> "climb3";
             case PIZZERIA -> "climb1";
             case TOWER -> "climb4";
         };
-        if (ph == Protocol.RacePhase.PLAY && r.remainingMs() <= 30_000) return "chase," + track;
+        String first = r.stage() % 2 == 0 ? "1" : "2", second = r.stage() % 2 == 0 ? "2" : "1";
+        String track = name + first + "," + name + second + "," + old;
+        if (ph == Protocol.RacePhase.PLAY && r.remainingMs() <= 30_000) return "race_final,chase," + track;
+        if (ph == Protocol.RacePhase.BREAK) return "race_rank,escape_dread," + track;
         return track;
     }
 
