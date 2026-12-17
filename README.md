@@ -176,7 +176,9 @@ MOMMY/
 
 | 라이브러리 | 용도 | 라이선스 |
 |---|---|---|
-| [dyn4j](https://dyn4j.org) 5.0.2 | 2D 물리 계산 (충돌, 중력) | BSD 3-Clause |
-| [OpenJFX](https://openjfx.io) 21 | 컷신 재생 (`JFXPanel`로 Swing 창 안에 표시) | GPL v2 + Classpath Exception |
+| [dyn4j](https://dyn4j.org) 5.0.2 | 지형 볼록 분해·충돌 검사 (`TerrainCollider`) | BSD 3-Clause |
+| [OpenJFX](https://openjfx.io) 21 | 컷신 영상 재생, 3D 탈출 화면 (`JFXPanel`로 Swing 창 안에 표시) | GPL v2 + Classpath Exception |
+| griffpatch, Scratch [Getting Over It v1.4](https://scratch.mit.edu/projects/389464290) | 항아리·망치 조작·중력·충돌 블록을 Java 로 옮김 (`ScratchClimber`) | CC BY-SA 2.0 |
 
-네트워크, 프로토콜, 동기화, 게임 진행, 항아리 조작, 맵, 화면, 컷신 연출은 직접 구현했다. 그림과 소리는 모두 코드로 직접 그리고 합성했다(외부 에셋 없음).
+네트워크(서버·클라이언트 소켓, 프로토콜, 위치 동기화, 방·게임 진행·판정), 맵, 화면, 3D 탈출은 직접 구현했다.
+컷신 영상·목소리·배경음악은 생성형 AI 도구(Grok Imagine, Higgsfield, Suno)로 만들었고, 효과음 일부는 Epidemic Sound 를 썼다. 자세한 출처는 `docs/credits.md`.
